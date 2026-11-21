@@ -24,8 +24,9 @@ impl Workspace {
             match entries {
                 Ok(entries) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this.recent_revision == revision {
+                        if this.recent_revision == revision && this.recent_files != entries {
                             this.recent_files = entries;
+                            this.refresh_file_menu(cx);
                             cx.notify();
                         }
                     });

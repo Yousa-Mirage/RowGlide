@@ -2,6 +2,7 @@
 
 use super::{TabMode, Workspace};
 use crate::clipboard::CopyRequested;
+use crate::menu::{CloseTab, OpenFiles, OpenRecent};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
 use gpui_kit::*;
 use rowglide_core::CopyFormat;
@@ -26,10 +27,6 @@ pub(super) struct Find;
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
 pub(super) struct RunSql;
-/// Close the active file while leaving the application window open.
-#[derive(Clone, PartialEq, Debug, Default, Action)]
-#[action(namespace = rowglide, no_json)]
-pub(super) struct CloseTab;
 /// Dismiss one workspace panel or selection after focused popups have handled Escape.
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
@@ -148,6 +145,10 @@ impl Workspace {
                 } else {
                     cx.propagate();
                 }
+            }))
+            .on_action(cx.listener(|this, _: &OpenFiles, window, cx| this.open_files(window, cx)))
+            .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
+                this.open_paths(vec![action.0.clone()], window, cx);
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let Some(tab) = this.tabs.get(this.active_tab) {

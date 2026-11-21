@@ -2,6 +2,8 @@
   "_version": 1,
   "menu": {
     "file": "文件",
+    "recent": "最近打开的文件",
+    "close_tab": "关闭当前标签页",
     "quit": "退出",
     "help": "帮助"
   },

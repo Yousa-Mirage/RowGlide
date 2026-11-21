@@ -363,9 +363,18 @@ impl Workspace {
             this.run(window, cx);
         }
         this.focus_content(window, cx);
+        this.refresh_file_menu(cx);
         this.load_recent(cx);
         this.open_paths(files, window, cx);
         this
+    }
+
+    /// Synchronize the native menu or reload the in-window bar after file state changes.
+    fn refresh_file_menu(&self, cx: &mut Context<Self>) {
+        crate::menu::refresh(&self.recent_files, !self.tabs.is_empty(), cx);
+        if let Some(bar) = &self.menu_bar {
+            bar.update(cx, |bar, cx| bar.reload(cx));
+        }
     }
 
     /// Borrow the selected tab for rendering or query coordination.

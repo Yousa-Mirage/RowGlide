@@ -290,6 +290,81 @@ async fn mixed_drop_keeps_failure_notification(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// Dispatch the installed recent-file item and check close availability across the last tab.
+#[gpui_kit::test]
+async fn file_menu_reopens_and_closes_recent(cx: &mut TestAppContext) {
+    use gpui_kit::OwnedMenuItem;
+    let outcome = async {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("recent.parquet");
+        std::fs::write(&path, "fixture")?;
+        let path = path.canonicalize()?;
+        let history = Arc::new(rowglide_core::RecentFiles::at(
+            directory.path().join("history.json"),
+        ));
+        history.record(&path)?;
+        let fixture = fixture_with_history(Some(history), cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            !fixture.view.read(cx).recent_files.is_empty()
+        })
+        .await;
+        let file_items = |cx: &gpui_kit::App| {
+            let menus = if cfg!(target_os = "macos") {
+                cx.get_menus().unwrap_or_default()
+            } else {
+                gpui_kit::base::GlobalState::global(cx).app_menus().to_vec()
+            };
+            menus
+                .into_iter()
+                .find(|menu| menu.name == crate::i18n::tr!("menu.file"))
+                .map(|menu| menu.items)
+                .unwrap_or_default()
+        };
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let items = file_items(cx);
+            assert!(matches!(
+                items.get(2),
+                Some(OwnedMenuItem::Action { disabled: true, .. })
+            ));
+            let Some(OwnedMenuItem::Submenu(recent)) = items.get(1) else {
+                return Err("Missing recent submenu");
+            };
+            let [OwnedMenuItem::Action { name, action, .. }] = recent.items.as_slice() else {
+                return Err("Missing recent file");
+            };
+            assert!(name.starts_with("recent.parquet — "));
+            window.dispatch_action(action.boxed_clone(), cx);
+            Ok(())
+        })??;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            fixture.view.read(cx).tabs.len() == 1
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            window.render_frame(cx);
+            let items = file_items(cx);
+            let Some(OwnedMenuItem::Action {
+                action,
+                disabled: false,
+                ..
+            }) = items.get(2)
+            else {
+                return Err("Close tab unavailable");
+            };
+            window.dispatch_action(action.boxed_clone(), cx);
+            Ok(())
+        })??;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            fixture.view.read(cx).tabs.is_empty()
+        })
+        .await;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Startup history renders five entries; clicking one reuses opening, and closing returns home.
 #[gpui_kit::test]
 async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {

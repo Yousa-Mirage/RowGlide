@@ -2,26 +2,84 @@
 
 use crate::i18n::tr;
 use gpui_kit::*;
+use std::path::{Path, PathBuf};
+
+/// Show the workspace's native multi-file picker.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct OpenFiles;
+
+/// Reopen the exact path represented by a recent-file menu item.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct OpenRecent(
+    /// Canonical source path passed to the shared asynchronous file opener.
+    pub(crate) PathBuf,
+);
+
+/// Close the active file while leaving the application window open.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct CloseTab;
 
 /// Exit the entire application, including all open file tabs.
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
 struct Quit;
 
-/// Register the localized menus before any window creates its menu bar.
+/// Register application-wide quit handling and keyboard shortcuts.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    let open_key = if cfg!(target_os = "macos") {
+        "cmd-o"
+    } else {
+        "ctrl-o"
+    };
+    cx.bind_keys([KeyBinding::new(open_key, OpenFiles, Some("Rowglide"))]);
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+    }
+}
+
+/// Publish the workspace's current file commands to the platform menu presenter.
+pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
+    let recent = Menu::new(tr!("menu.recent"))
+        .items(
+            paths
+                .iter()
+                .take(5)
+                .map(|path| MenuItem::action(recent_label(path), OpenRecent(path.clone()))),
+        )
+        .disabled(paths.is_empty());
     let menus = [
-        Menu::new(tr!("menu.file")).items([MenuItem::action(tr!("menu.quit"), Quit)]),
+        Menu::new(tr!("menu.file")).items([
+            MenuItem::action(tr!("files.open"), OpenFiles),
+            MenuItem::submenu(recent),
+            MenuItem::action(tr!("menu.close_tab"), CloseTab).disabled(!has_tabs),
+            MenuItem::separator(),
+            MenuItem::action(tr!("menu.quit"), Quit),
+        ]),
         Menu::new(tr!("menu.help")),
     ];
 
     if cfg!(target_os = "macos") {
-        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         // AppKit uses the first submenu as the application menu; keep File in its own slot.
         cx.set_menus(std::iter::once(Menu::new("Rowglide")).chain(menus));
     } else {
         base::GlobalState::global_mut(cx)
             .set_app_menus(menus.into_iter().map(Menu::owned).collect());
+    }
+}
+
+/// Identify a recent file by its name and parent directory in a compact menu label.
+fn recent_label(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let parent = path.parent().map(|parent| parent.display().to_string());
+    match parent {
+        Some(parent) if !parent.is_empty() => format!("{name} — {parent}"),
+        _ => name.into_owned(),
     }
 }

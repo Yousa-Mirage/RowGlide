@@ -111,6 +111,7 @@ impl Workspace {
 
         super::state::remove_tab(&mut self.tabs, &mut self.active_tab, index);
         if self.tabs.is_empty() {
+            self.refresh_file_menu(cx);
             self.filter_editors.clear();
             self.query = Default::default();
             self.sql_open = false;
@@ -240,9 +241,13 @@ impl Workspace {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.recent_revision += 1;
-                if let Some(entries) = recent_files {
+                let history_changed = recent_files.is_some_and(|entries| {
+                    if this.recent_files == entries {
+                        return false;
+                    }
                     this.recent_files = entries;
-                }
+                    true
+                });
                 let had_tabs = !this.tabs.is_empty();
                 let mut opened = None;
                 let mut errors = Vec::new();
@@ -282,6 +287,9 @@ impl Workspace {
                     }
                     this.tabs_scroll.scroll_to_item(index);
                     this.focus_content(window, cx);
+                }
+                if history_changed || (!had_tabs && opened.is_some()) {
+                    this.refresh_file_menu(cx);
                 }
                 if !errors.is_empty() {
                     let message = errors.join("; ");
