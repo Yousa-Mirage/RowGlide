@@ -27,9 +27,15 @@ pub(crate) struct CloseTab;
 #[action(namespace = rowglide, no_json)]
 struct Quit;
 
-/// Register application-wide quit handling and keyboard shortcuts.
+/// Open the RowGlide repository in the system's default browser.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+struct OpenRepository;
+
+/// Register application-wide menu actions and keyboard shortcuts.
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &OpenRepository, cx| cx.open_url("https://github.com/Yousa-Mirage/RowGlide"));
     let open_key = if cfg!(target_os = "macos") {
         "cmd-o"
     } else {
@@ -59,7 +65,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(tr!("menu.quit"), Quit),
         ]),
-        Menu::new(tr!("menu.help")),
+        Menu::new(tr!("menu.help")).items([MenuItem::action("GitHub", OpenRepository)]),
     ];
 
     if cfg!(target_os = "macos") {
