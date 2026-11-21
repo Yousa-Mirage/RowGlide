@@ -214,7 +214,11 @@ impl Workspace {
         });
         let offset = cx.new(|cx| InputState::new(window, cx).default_value("0"));
         let sql = cx.new(|cx| {
-            EditorState::new(window, cx).default_value("SELECT * FROM current_file LIMIT 100;")
+            EditorState::new(window, cx)
+                // The compact query pane has no scrollable blank rows below the SQL.
+                .scroll_beyond_last_line(Some(0))
+                .scroll_bounce(false)
+                .default_value("SELECT * FROM current_file LIMIT 100;")
         });
 
         let mut subscriptions = vec![

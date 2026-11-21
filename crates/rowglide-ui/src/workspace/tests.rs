@@ -184,6 +184,38 @@ fn sql_shortcuts_respect_mode(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// Scrolling to the bottom moves a long query but keeps a three-line query at the top.
+#[gpui_kit::test]
+fn sql_scroll_respects_content_height(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px};
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| view.switch_mode(window, cx));
+            let editor = view.read(cx).sql.clone();
+            for (query, overflows) in [
+                ("SELECT 1;\n".repeat(30), true),
+                ("SELECT *\nFROM current_file\nLIMIT 100;".to_owned(), false),
+            ] {
+                editor.update(cx, |state, cx| state.set_value(query, window, cx));
+                window.render_frame(cx);
+                editor.update(cx, |state, cx| {
+                    state.set_scroll_offset(point(px(0.), px(-1000.)), cx)
+                });
+                window.render_frame(cx);
+                let y = editor.read(cx).scroll_offset().y;
+                if overflows {
+                    assert!(y < px(0.));
+                } else {
+                    assert_eq!(y, px(0.));
+                }
+            }
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// The tab group is one stop; arrows switch files and toolbar traversal exposes localized names.
 #[gpui_kit::test]
 fn tab_group_and_toolbar_focus(cx: &mut TestAppContext) {
