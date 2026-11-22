@@ -164,7 +164,9 @@ impl Workspace {
                 crate::i18n::set_language(action.0, cx);
                 this.refresh_file_menu(cx);
                 cx.notify();
-                this.sync_controls_from_tab(window, cx);
+                if !this.tabs.is_empty() {
+                    this.sync_controls_from_tab(window, cx);
+                }
             }))
             .on_action(cx.listener(|_, _: &OpenSqlHelp, window, cx| {
                 crate::sql_help::open(window, cx);
