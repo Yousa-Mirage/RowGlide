@@ -1,6 +1,6 @@
 //! Browse input validation and background query lifecycle.
 
-use crate::i18n::tr_string;
+use super::Status;
 
 use super::state::{BrowseDraft, PageSummary, RequestKey};
 use super::{TabMode, Workspace};
@@ -113,7 +113,7 @@ impl Workspace {
                 self.run(window, cx);
             }
             Err(error) => {
-                self.status = crate::i18n::query_error(&error);
+                self.status = Status::Error(error.into());
                 self.error = true;
                 cx.notify();
             }
@@ -157,7 +157,7 @@ impl Workspace {
             }
             Err(error) => {
                 self.error = true;
-                self.status = crate::i18n::query_error(&error);
+                self.status = Status::Error(error.into());
                 cx.notify();
             }
         }
@@ -208,7 +208,7 @@ impl Workspace {
         result.page = None;
         self.busy = true;
         self.error = false;
-        self.status = tr_string!("query.loading");
+        self.status = Status::Message("query.loading");
         self.selected = None;
         self.pending_cell = None;
         self.expanded.clear();
@@ -266,7 +266,7 @@ impl Workspace {
         self.active_tab_mut().browse_result.initialized = true;
         self.busy = true;
         self.error = false;
-        self.status = tr_string!("query.loading");
+        self.status = Status::Message("query.loading");
         self.table.update(cx, |table, cx| {
             table.delegate_mut().loading = !table.delegate().has_result();
             cx.notify();
@@ -311,8 +311,7 @@ impl Workspace {
                         }
                         this.active_tab_mut().browse = candidate.clone();
                         this.active_tab_mut().browse_result.page = Some(page);
-                        this.status =
-                            format!("{} · {:.0} ms", page.label(), elapsed.as_secs_f64() * 1000.);
+                        this.status = Status::Browse(page, elapsed);
                         this.selected = None;
                         this.pending_cell = None;
                         this.expanded.clear();
@@ -352,9 +351,9 @@ impl Workspace {
     fn finish_query_error(&mut self, error: QueryError, cx: &mut Context<Self>) {
         self.busy = false;
         self.error = !matches!(error, QueryError::Cancelled);
-        self.status = crate::i18n::query_error(&error);
+        self.status = Status::Error(error.into());
         if !self.sql_open && self.table.read(cx).delegate().has_result() {
-            self.status = tr_string!("filters.previous", error = self.status);
+            self.status = Status::Previous(Box::new(self.status.clone()));
         }
         self.table.update(cx, |table, cx| {
             table.delegate_mut().loading = false;
@@ -375,11 +374,11 @@ impl Workspace {
         self.generation += 1;
         self.busy = false;
         self.error = false;
-        self.status = tr_string!("query.cancelled");
+        self.status = Status::Message("query.cancelled");
         if !self.sql_open && !self.tabs.is_empty() {
             self.query = self.active_tab().browse.clone();
             if self.table.read(cx).delegate().has_result() {
-                self.status = tr_string!("filters.previous", error = self.status);
+                self.status = Status::Previous(Box::new(self.status.clone()));
             }
         }
         if let Some(result) = &self.table.read(cx).delegate().sql_result {

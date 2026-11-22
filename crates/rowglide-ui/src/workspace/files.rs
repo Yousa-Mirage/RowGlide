@@ -3,7 +3,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::i18n::{tr, tr_string};
+use super::Status;
+use crate::i18n::tr;
 
 use super::{Workspace, state::TabState};
 use gpui_kit::base::TestSupportExt;
@@ -66,10 +67,7 @@ impl Workspace {
             return;
         };
         if let Err(error) = self.backend.close(source) {
-            self.status = tr_string!(
-                "errors.close_file",
-                error = crate::i18n::query_error(&error)
-            );
+            self.status = Status::Close(error.into());
             self.error = true;
             cx.notify();
             return;
@@ -116,7 +114,7 @@ impl Workspace {
             self.query = Default::default();
             self.sql_open = false;
             self.error = false;
-            self.status = tr_string!("common.ready");
+            self.status = Status::Message("common.ready");
             self.search
                 .update(cx, |state, cx| state.set_value("", window, cx));
             self.limit
@@ -167,7 +165,7 @@ impl Workspace {
                 Ok(Ok(None)) => return,
                 error => {
                     let _ = this.update(cx, |this, cx| {
-                        this.status = tr_string!("errors.picker", error = format!("{error:?}"));
+                        this.status = Status::Picker(format!("{error:?}"));
                         this.error = true;
                         cx.notify();
                     });
@@ -204,7 +202,7 @@ impl Workspace {
         let backend = self.backend.clone();
         let recent = self.recent_store.clone();
         if self.tabs.is_empty() {
-            self.status = tr_string!("files.inspecting");
+            self.status = Status::Message("files.inspecting");
         }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -269,11 +267,7 @@ impl Workspace {
                             };
                             opened = Some(index);
                         }
-                        Err(error) => errors.push(format!(
-                            "{}: {}",
-                            path.display(),
-                            crate::i18n::query_error(&error)
-                        )),
+                        Err(error) => errors.push((path, error)),
                     }
                 }
                 if let Some(index) = opened {
@@ -292,9 +286,10 @@ impl Workspace {
                     this.refresh_file_menu(cx);
                 }
                 if !errors.is_empty() {
-                    let message = errors.join("; ");
+                    let status = Status::Open(errors.into());
+                    let message = status.to_string();
                     if !this.busy {
-                        this.status = message.clone();
+                        this.status = status;
                         this.error = true;
                     }
                     // Keep opening failures independent of an in-flight query's status.

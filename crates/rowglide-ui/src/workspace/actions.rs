@@ -165,7 +165,9 @@ impl Workspace {
                 this.refresh_file_menu(cx);
                 cx.notify();
                 if !this.tabs.is_empty() {
-                    this.sync_controls_from_tab(window, cx);
+                    this.search.update(cx, |input, cx| {
+                        input.set_placeholder(crate::i18n::tr!("filter.placeholder"), window, cx)
+                    });
                 }
             }))
             .on_action(cx.listener(|_, _: &OpenSqlHelp, window, cx| {

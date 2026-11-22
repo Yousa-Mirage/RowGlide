@@ -13,11 +13,14 @@ mod query;
 mod sizing;
 mod sql;
 mod state;
+mod status;
+
+use status::Status;
 #[cfg(test)]
 mod tests;
 mod welcome;
 
-use crate::i18n::{tr, tr_string};
+use crate::i18n::tr;
 use crate::theme;
 
 use state::{TabMode, TabState};
@@ -136,7 +139,7 @@ pub(crate) struct Workspace {
     /// Whether a query is awaiting completion; file inspection has a separate lifecycle.
     busy: bool,
     /// Current user-facing progress, range, cancellation or failure message.
-    status: String,
+    status: Status,
     /// Whether the current status should use the error color.
     error: bool,
 
@@ -350,7 +353,7 @@ impl Workspace {
             opening_cancel: Cancellation::default(),
             generation: 0,
             busy: false,
-            status: tr_string!("common.ready"),
+            status: Status::Message("common.ready"),
             error: false,
             sql_open: false,
             file_info: file_info::InfoView::new(window, cx),

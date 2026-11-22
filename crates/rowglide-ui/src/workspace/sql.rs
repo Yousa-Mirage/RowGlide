@@ -1,5 +1,6 @@
 //! SQL result lifecycle and coalesced GUI updates; all disk work remains in core.
 
+use super::Status;
 use crate::i18n::tr_string;
 
 use super::{Workspace, state::TabMode};
@@ -47,7 +48,7 @@ impl Workspace {
                     }
                     this.busy = snapshot.phase == ResultPhase::Running;
                     this.error = matches!(snapshot.phase, ResultPhase::Failed(_));
-                    this.status = status(&snapshot);
+                    this.status = Status::Sql(snapshot.clone());
                     this.table.update(cx, |table, cx| {
                         let grid = table.delegate_mut();
                         let first_schema = grid
@@ -97,7 +98,7 @@ impl Workspace {
 }
 
 /// Describe generated rows without implying completeness before a successful terminal event.
-fn status(snapshot: &ResultSnapshot) -> String {
+pub(super) fn status(snapshot: &ResultSnapshot) -> String {
     match &snapshot.phase {
         ResultPhase::Running if snapshot.schema.is_none() => tr_string!("sql.executing"),
         ResultPhase::Running => tr_string!("sql.loading", rows = snapshot.rows),

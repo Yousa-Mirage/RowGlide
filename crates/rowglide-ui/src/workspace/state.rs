@@ -1,5 +1,6 @@
 //! Per-file browse and SQL sessions with bounded result retention.
 
+use super::Status;
 use crate::i18n::tr_string;
 
 use arrow_array::ArrayRef;
@@ -157,19 +158,24 @@ impl PageSummary {
     ///
     /// Empty pages report zero rows and their requested offset. Nonempty pages show
     /// End of results only when lookahead found no further row.
-    pub(super) fn label(self) -> String {
+    pub(super) fn label(self, locale: &str) -> String {
         if self.rows == 0 {
-            tr_string!("browse.empty", offset = self.range.offset())
+            tr_string!(
+                "browse.empty",
+                locale = locale,
+                offset = self.range.offset()
+            )
         } else {
             tr_string!(
                 "browse.range",
+                locale = locale,
                 start = self.range.offset() + 1,
                 end = self.range.offset() + self.rows,
                 rows = self.rows,
                 ending = if self.has_next {
                     String::new()
                 } else {
-                    tr_string!("browse.end")
+                    tr_string!("browse.end", locale = locale)
                 }
             )
         }
@@ -292,8 +298,8 @@ pub(super) struct ResultState {
     pub(super) sql_result: Option<Arc<QueryResult>>,
     /// Completed Browse navigation metadata; absent for SQL and invalidated pages.
     pub(super) page: Option<PageSummary>,
-    /// Saved user-facing status text restored with this session.
-    pub(super) status: String,
+    /// Saved status message data restored with this session and translated when rendered.
+    pub(super) status: Status,
     /// Whether the saved status is displayed as an error.
     pub(super) error: bool,
     /// Inspector column label, shared Arrow array and row within that array.
@@ -315,7 +321,7 @@ impl Default for ResultState {
             preview: None,
             sql_result: None,
             page: None,
-            status: tr_string!("common.ready"),
+            status: Status::Message("common.ready"),
             error: false,
             selected: None,
             expanded: HashSet::new(),
@@ -376,7 +382,7 @@ pub(super) fn trim_cache(tabs: &mut [TabState]) {
         result.page = None;
         result.selected = None;
         result.expanded.clear();
-        result.status = tr_string!("query.released");
+        result.status = Status::Message("query.released");
         result.error = false;
     }
 }
@@ -529,7 +535,11 @@ mod tests {
         first.mode = TabMode::Browse;
         assert!(first.can_turn_page(false, false, &draft));
         assert_eq!(
-            first.browse_result.page.map(PageSummary::label).as_deref(),
+            first
+                .browse_result
+                .page
+                .map(|page| page.label("en"))
+                .as_deref(),
             Some("Rows 1001–1050 · 50 rows · End of results")
         );
         assert!(tab(1).browse_result.page.is_none());

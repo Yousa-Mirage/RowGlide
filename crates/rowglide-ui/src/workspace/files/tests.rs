@@ -229,8 +229,8 @@ async fn invalid_drop_preserves_existing_tabs(cx: &mut TestAppContext) {
         cx.update_window(fixture.window, |_, _, cx| {
             let view = fixture.view.read(cx);
             assert_eq!(view.tabs.len(), 1);
-            assert!(view.status.contains("folder"));
-            assert!(view.status.contains("bad.parquet"));
+            assert!(view.status.to_string().contains("folder"));
+            assert!(view.status.to_string().contains("bad.parquet"));
         })?;
         Ok::<(), Box<dyn std::error::Error>>(())
     }
