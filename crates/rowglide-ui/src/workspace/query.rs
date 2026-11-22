@@ -450,6 +450,8 @@ impl Workspace {
         self.query = self.active_tab().active_query();
         self.sql_open = self.active_tab().mode == TabMode::Sql;
         self.sync_controls_from_tab(window, cx);
+        let source = Some(&self.active_tab().source);
+        crate::sql_completion::install(&self.sql, source, cx);
         let result = self.active_tab_mut().result_mut();
         let initial = !result.initialized;
         let visible = result.visible.take();

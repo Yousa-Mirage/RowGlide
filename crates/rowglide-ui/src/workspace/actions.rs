@@ -4,6 +4,7 @@ use super::{TabMode, Workspace};
 use crate::clipboard::CopyRequested;
 use crate::menu::{CloseTab, OpenFiles, OpenRecent, OpenSqlHelp, SetLanguage, SetTheme};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
+use gpui_kit::component::input::ShowCompletions;
 use gpui_kit::*;
 use rowglide_core::CopyFormat;
 
@@ -55,6 +56,15 @@ pub(super) fn init(cx: &mut App) {
         ),
         KeyBinding::new("tab", NextControl, Some("RowglideSql > Input")),
         KeyBinding::new("shift-tab", PreviousControl, Some("RowglideSql > Input")),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-space"
+            } else {
+                "ctrl-space"
+            },
+            ShowCompletions,
+            Some("RowglideSql > Input"),
+        ),
         KeyBinding::new("escape", Dismiss, Some("RowglideInfo > DataTable")),
         KeyBinding::new(
             if cfg!(target_os = "macos") {

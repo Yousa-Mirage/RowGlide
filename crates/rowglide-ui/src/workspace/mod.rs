@@ -368,6 +368,8 @@ impl Workspace {
         if !this.tabs.is_empty() {
             this.query = this.active_tab().active_query();
             this.sync_controls_from_tab(window, cx);
+            let source = Some(&this.active_tab().source);
+            crate::sql_completion::install(&this.sql, source, cx);
             this.run(window, cx);
         }
         this.focus_content(window, cx);

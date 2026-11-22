@@ -9,6 +9,7 @@ mod cells;
 mod clipboard;
 mod i18n;
 mod menu;
+mod sql_completion;
 mod sql_help;
 mod table;
 mod theme;
