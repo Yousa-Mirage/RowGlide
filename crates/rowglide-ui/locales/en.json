@@ -5,7 +5,11 @@
     "recent": "Open Recent",
     "close_tab": "Close Current Tab",
     "quit": "Quit",
-    "help": "Help"
+    "help": "Help",
+    "theme": "Theme",
+    "follow_system": "Follow System",
+    "light": "Light",
+    "dark": "Dark"
   },
   "welcome": {
     "subtitle": "Explore your data, one file at a time.",

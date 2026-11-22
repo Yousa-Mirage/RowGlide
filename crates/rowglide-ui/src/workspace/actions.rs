@@ -2,7 +2,7 @@
 
 use super::{TabMode, Workspace};
 use crate::clipboard::CopyRequested;
-use crate::menu::{CloseTab, OpenFiles, OpenRecent};
+use crate::menu::{CloseTab, OpenFiles, OpenRecent, SetTheme};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
 use gpui_kit::*;
 use rowglide_core::CopyFormat;
@@ -154,6 +154,11 @@ impl Workspace {
                 if let Some(tab) = this.tabs.get(this.active_tab) {
                     this.close_tab(tab.source.id, window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, action: &SetTheme, window, cx| {
+                crate::theme::set_preference(action.0, cx);
+                crate::theme::sync_selected_theme(window, cx);
+                this.refresh_file_menu(cx);
             }))
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &CopyCell, window, cx| {

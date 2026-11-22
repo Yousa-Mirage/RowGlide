@@ -43,6 +43,7 @@ pub fn run(
         init(cx);
         workspace::init(cx);
         menu::init(cx);
+        theme::initialize(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -68,7 +69,7 @@ pub fn run(
         if let Err(error) = open_window(options, cx, move |window, cx| {
             // Apply the OS appearance before constructing the view so the first
             // frame already uses the correct light or dark palette.
-            theme::sync_system_theme(window, cx);
+            theme::sync_selected_theme(window, cx);
             cx.new(|cx| workspace::Workspace::new(backend, results, files, recent, window, cx))
         }) {
             eprintln!("{}", i18n::tr!("errors.open_window", error = error));

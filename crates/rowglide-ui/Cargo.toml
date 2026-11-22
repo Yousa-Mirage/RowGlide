@@ -16,6 +16,7 @@ sysinfo.workspace = true
 tokio.workspace = true
 rust-i18n.workspace = true
 sys-locale.workspace = true
+dirs.workspace = true
 
 [lints]
 workspace = true

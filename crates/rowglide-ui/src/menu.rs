@@ -1,6 +1,7 @@
 //! Application commands shared by the native macOS menu and the in-window menu bar.
 
 use crate::i18n::tr;
+use crate::theme::ThemePreference;
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,14 @@ pub(crate) struct OpenRecent(
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
 pub(crate) struct CloseTab;
+
+/// Select the application's light, dark, or system-following appearance policy.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct SetTheme(
+    /// Appearance policy requested by the user.
+    pub(crate) ThemePreference,
+);
 
 /// Exit the entire application, including all open file tabs.
 #[derive(Clone, PartialEq, Debug, Default, Action)]
@@ -57,6 +66,15 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
                 .map(|path| MenuItem::action(recent_label(path), OpenRecent(path.clone()))),
         )
         .disabled(paths.is_empty());
+    let selected = crate::theme::preference(cx);
+    let themes = Menu::new(tr!("menu.theme")).items([
+        MenuItem::action(tr!("menu.follow_system"), SetTheme(ThemePreference::System))
+            .checked(selected == ThemePreference::System),
+        MenuItem::action(tr!("menu.light"), SetTheme(ThemePreference::Light))
+            .checked(selected == ThemePreference::Light),
+        MenuItem::action(tr!("menu.dark"), SetTheme(ThemePreference::Dark))
+            .checked(selected == ThemePreference::Dark),
+    ]);
     let menus = [
         Menu::new(tr!("menu.file")).items([
             MenuItem::action(tr!("files.open"), OpenFiles),
@@ -65,6 +83,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(tr!("menu.quit"), Quit),
         ]),
+        themes,
         Menu::new(tr!("menu.help")).items([MenuItem::action("GitHub", OpenRepository)]),
     ];
 

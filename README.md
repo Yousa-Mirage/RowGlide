@@ -136,11 +136,11 @@ Reloading a changed file clears filters tied to the old source schema.
 
 ## Theme
 
-Rowglide follows the operating system's light or dark appearance. The matching
-GPUI Kit theme is applied before the workspace is created, and changing the
-system appearance updates the open window immediately. There is no separate
-in-app theme selector or persisted override; app-owned surfaces and GPUI Kit
-controls use the same active semantic theme.
+Rowglide follows the operating system's light or dark appearance by default. The
+Theme menu also provides Light and Dark overrides; the selected policy is saved
+in the user's configuration directory and restored on the next launch. System
+appearance changes update the open window while Follow System is active.
+App-owned surfaces and GPUI Kit controls use the same active semantic theme.
 
 ## Copying cells
 

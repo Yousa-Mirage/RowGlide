@@ -5,7 +5,11 @@
     "recent": "最近打开的文件",
     "close_tab": "关闭当前标签页",
     "quit": "退出",
-    "help": "帮助"
+    "help": "帮助",
+    "theme": "主题",
+    "follow_system": "跟随系统",
+    "light": "浅色",
+    "dark": "深色"
   },
   "welcome": {
     "subtitle": "打开文件，轻松探索数据。",
