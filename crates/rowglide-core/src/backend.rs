@@ -146,6 +146,28 @@ pub trait Backend: Send + Sync {
             "This backend cannot open local files".into(),
         ))
     }
+    /// List top-level columns when opening this path requires an interactive choice.
+    /// Called off the GUI thread; already open files and ordinary files skip the picker.
+    fn column_choices(
+        &self,
+        _path: &Path,
+        _cancel: &Cancellation,
+    ) -> Result<Option<Vec<String>>, QueryError> {
+        Ok(None)
+    }
+
+    /// Open a source exposing only the named columns, in file order, to Browse and SQL.
+    fn open_columns(
+        &self,
+        _path: &Path,
+        _columns: Vec<String>,
+        _cancel: Cancellation,
+    ) -> Result<Source, QueryError> {
+        Err(QueryError::Invalid(
+            "Column selection is unavailable".into(),
+        ))
+    }
+
     /// Unregister a source without modifying its file or waiting for running queries.
     /// Callers cancel associated work separately. Implementations must avoid file I/O
     /// and engine waits here; already-started cursors retain their owned resources.

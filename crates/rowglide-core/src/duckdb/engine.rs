@@ -27,6 +27,8 @@ pub(super) struct FileSource {
     pub(super) path: PathBuf,
     /// Source schema captured when the file was first registered.
     pub(super) schema: SchemaRef,
+    /// Selected top-level names for every subsequent scan; None exposes the full file.
+    pub(super) columns: Option<Arc<[String]>>,
     /// Metadata baseline captured before schema inspection.
     stamp: FileStamp,
     /// Shared with running workers; a detected change requires explicit reload.
@@ -82,6 +84,7 @@ impl DuckDbBackend {
         path: &Path,
         cancel: Cancellation,
         replacing: Option<usize>,
+        columns: Option<Arc<[String]>>,
     ) -> Result<Source, QueryError> {
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -119,7 +122,7 @@ impl DuckDbBackend {
         let temp = crate::temporary::Directory::create()?;
         let conn = connection(temp.path())?;
         let _interrupt = stream::Interrupt::new(&conn, cancel.clone())?;
-        register(&conn, &path, format)?;
+        register(&conn, &path, format, None)?;
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         let schema = statement.stream_arrow([])?.get_schema();
         drop(statement);
@@ -128,6 +131,27 @@ impl DuckDbBackend {
             (Some(rows), Some(summary))
         } else {
             (None, None)
+        };
+        let schema = if let Some(names) = &columns {
+            if format != "PARQUET" || names.is_empty() {
+                return Err(QueryError::Invalid(
+                    "Select at least one Parquet column".into(),
+                ));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let indices = names
+                .iter()
+                .map(|name| {
+                    let index = schema.index_of(name)?;
+                    if !seen.insert(index) {
+                        return Err(QueryError::Invalid("Duplicate selected column".into()));
+                    }
+                    Ok(index)
+                })
+                .collect::<Result<Vec<_>, QueryError>>()?;
+            Arc::new(schema.project(&indices)?)
+        } else {
+            schema
         };
         cancel.check()?;
         if FileStamp::read(&path)? != stamp {
@@ -165,6 +189,7 @@ impl DuckDbBackend {
             info: info.clone(),
             path,
             schema,
+            columns,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
         });
@@ -212,13 +237,18 @@ pub(super) fn connection(temp: &Path) -> Result<Connection, QueryError> {
 /// Binds the UTF-8 path through a DuckDB variable rather than SQL interpolation.
 /// `PARQUET` selects the Parquet reader; registry-validated CSV sources use bounded
 /// automatic inference. Returns errors for non-UTF-8 paths or reader/view setup.
-pub(super) fn register(conn: &Connection, path: &Path, format: &str) -> Result<(), QueryError> {
+pub(super) fn register(
+    conn: &Connection,
+    path: &Path,
+    format: &str,
+    columns: Option<&[String]>,
+) -> Result<(), QueryError> {
     let path = path
         .to_str()
         .ok_or_else(|| QueryError::Invalid("File path must be valid UTF-8".into()))?;
     conn.execute("SET VARIABLE source_path = ?", [path])?;
     if format == "PARQUET" {
-        parquet::register(conn)
+        parquet::register(conn, columns)
     } else {
         Ok(conn.execute_batch("CREATE VIEW current_file AS SELECT * FROM read_csv(getvariable('source_path'), sample_size=20480)")?)
     }
@@ -275,7 +305,61 @@ impl Backend for DuckDbBackend {
     /// Errors include unsupported formats, missing files, cancellation and DuckDB
     /// inspection failures. Parquet totals come from the footer; CSV totals remain unknown.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
-        self.inspect(path, cancel, None)
+        self.inspect(path, cancel, None, None)
+    }
+
+    /// Read names only for unopened Parquet files larger than one GiB.
+    fn column_choices(
+        &self,
+        path: &Path,
+        cancel: &Cancellation,
+    ) -> Result<Option<Vec<String>>, QueryError> {
+        cancel.check()?;
+        let path = path.canonicalize()?;
+        let parquet = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("parquet") || s.eq_ignore_ascii_case("pq"));
+        if !parquet
+            || path.metadata()?.len() <= 1 << 30
+            || self
+                .registry()?
+                .iter()
+                .flatten()
+                .any(|file| file.path == path)
+        {
+            return Ok(None);
+        }
+        // Use the same binder as open: duplicate or unusual names must match current_file.
+        let _guard = lock_engine(&self.gate, cancel)?;
+        let temp = crate::temporary::Directory::create()?;
+        let conn = connection(temp.path())?;
+        let _interrupt = stream::Interrupt::new(&conn, cancel.clone())?;
+        register(&conn, &path, "PARQUET", None)?;
+        let mut stmt = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
+        let schema = stmt.stream_arrow([])?.get_schema();
+        cancel.check()?;
+        Ok(Some(
+            schema.fields().iter().map(|f| f.name().clone()).collect(),
+        ))
+    }
+
+    /// Validate selected names against fresh metadata before publishing the projected source.
+    fn open_columns(
+        &self,
+        path: &Path,
+        columns: Vec<String>,
+        cancel: Cancellation,
+    ) -> Result<Source, QueryError> {
+        let canonical = path.canonicalize()?;
+        let source = self
+            .registry()?
+            .iter()
+            .flatten()
+            .find(|file| file.path == canonical)
+            .map(|file| file.info.id)
+            .ok_or_else(|| QueryError::Invalid("File is no longer registered".into()))?;
+        self.inspect(&canonical, cancel, Some(source), Some(columns.into()))
     }
 
     /// Check the registered fingerprint without blocking on DuckDB execution.
@@ -291,7 +375,7 @@ impl Backend for DuckDbBackend {
             .get(source)
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::Invalid("File is no longer available".into()))?;
-        self.inspect(&file.path, cancel, Some(source))
+        self.inspect(&file.path, cancel, Some(source), file.columns)
     }
 
     /// Remove registry metadata without taking the engine gate or touching the file.

@@ -146,7 +146,9 @@ impl Workspace {
     /// Opening a picker cancels earlier inspection; cancelled or superseded pickers
     /// do not change tabs. Picker failures are displayed only for the current request.
     pub(super) fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.column_picker = None;
         self.opening_cancel.cancel();
+        cx.notify();
         self.opening_cancel = Cancellation::default();
         let cancel = self.opening_cancel.clone();
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -196,7 +198,9 @@ impl Workspace {
         if paths.is_empty() {
             return;
         }
+        self.column_picker = None;
         self.opening_cancel.cancel();
+        cx.notify();
         self.opening_cancel = Cancellation::default();
         let cancel = self.opening_cancel.clone();
         let backend = self.backend.clone();
@@ -206,32 +210,93 @@ impl Workspace {
         }
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let worker_cancel = cancel.clone();
-            let (results, recent_files) = cx
+            let mut results = Vec::new();
+            for path in paths {
+                if cancel.check().is_err() {
+                    return;
+                }
+                let worker_backend = backend.clone();
+                let worker_cancel = cancel.clone();
+                let input = path.clone();
+                let choices = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let names = worker_backend.column_choices(&input, &worker_cancel)?;
+                        Ok::<_, rowglide_core::QueryError>(names.map(|names| {
+                            let settings = super::columns::Preference::for_path(&input);
+                            let saved = settings.as_ref().and_then(|s| s.read());
+                            (names, settings, saved)
+                        }))
+                    })
+                    .await;
+                if cancel.check().is_err() {
+                    return;
+                }
+                let decision = match choices {
+                    Err(error) => {
+                        results.push((path, Err(error)));
+                        continue;
+                    }
+                    Ok(None) => None,
+                    Ok(Some((names, settings, saved))) => {
+                        let (send, receive) = tokio::sync::oneshot::channel();
+                        if this
+                            .update(cx, |view, cx| {
+                                view.column_picker = Some(super::columns::ColumnPicker::new(
+                                    &path, names, saved, send,
+                                ));
+                                cx.notify();
+                            })
+                            .is_err()
+                        {
+                            return;
+                        }
+                        match cancel.until_cancelled(receive).await {
+                            Ok(Ok(Some(choice))) => Some((choice, settings)),
+                            Ok(_) => continue,
+                            Err(_) => return,
+                        }
+                    }
+                };
+                let worker_backend = backend.clone();
+                let worker_cancel = cancel.clone();
+                let history = recent.clone();
+                let input = path.clone();
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let source = match decision {
+                            Some(((names, remember), settings)) => {
+                                let source = worker_backend.open_columns(
+                                    &input,
+                                    names.clone(),
+                                    worker_cancel.clone(),
+                                )?;
+                                worker_cancel.check()?;
+                                if let Some(settings) = settings
+                                    && let Err(error) = settings.write(remember.then_some(names))
+                                {
+                                    eprintln!("{error}");
+                                }
+                                source
+                            }
+                            None => worker_backend.open(&input, worker_cancel.clone())?,
+                        };
+                        if worker_cancel.check().is_ok()
+                            && let Some(history) = history
+                            && let Err(error) = history.record(&input)
+                        {
+                            eprintln!("{error}");
+                        }
+                        Ok(source)
+                    })
+                    .await;
+                results.push((path, result));
+            }
+            let recent_files = cx
                 .background_executor()
                 .spawn(async move {
-                    let results = paths
-                        .into_iter()
-                        .map(|path| {
-                            let result = backend.open(&path, worker_cancel.clone());
-                            if result.is_ok()
-                                && worker_cancel.check().is_ok()
-                                && let Some(recent) = &recent
-                                && let Err(error) = recent.record(&path)
-                            {
-                                eprintln!("{error}");
-                            }
-                            (path, result)
-                        })
-                        .collect::<Vec<_>>();
-                    let entries = recent.and_then(|recent| match recent.entries() {
-                        Ok(entries) => Some(entries),
-                        Err(error) => {
-                            eprintln!("{error}");
-                            None
-                        }
-                    });
-                    (results, entries)
+                    recent.and_then(|recent| recent.entries().map_err(|e| eprintln!("{e}")).ok())
                 })
                 .await;
             if cancel.check().is_err() {

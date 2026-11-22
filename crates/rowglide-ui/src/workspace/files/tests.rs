@@ -36,6 +36,28 @@ impl Backend for OpeningBackend {
             .collect()
     }
 
+    /// Simulate metadata requiring confirmation without creating large disk fixtures.
+    fn column_choices(
+        &self,
+        path: &Path,
+        _: &Cancellation,
+    ) -> Result<Option<Vec<String>>, QueryError> {
+        Ok(path
+            .starts_with("large.parquet")
+            .then(|| vec!["id".into(), "city".into()]))
+    }
+
+    /// Accept only the subset selected by the headless interaction test.
+    fn open_columns(
+        &self,
+        path: &Path,
+        names: Vec<String>,
+        cancel: Cancellation,
+    ) -> Result<Source, QueryError> {
+        assert_eq!(names, ["city"]);
+        self.open(path, cancel)
+    }
+
     /// Register a named fixture, reuse duplicates and reject the designated invalid paths.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
         cancel.check()?;
@@ -429,6 +451,44 @@ async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {
             saved[0].file_name().and_then(|name| name.to_str()),
             Some("4.parquet")
         );
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// A queued large file is not registered until confirmation; skipping it continues the batch.
+#[gpui_kit::test]
+async fn large_file_confirmation_precedes_registration(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        for apply in [false, true] {
+            drop_paths(&fixture, &["large.parquet", "small.pq"], cx)?;
+            cx.wait_for(fixture.window, Duration::from_secs(2), |_, cx| {
+                fixture.view.read(cx).column_picker.is_some()
+            })
+            .await;
+            assert!(
+                !fixture
+                    .backend
+                    .sources()
+                    .iter()
+                    .any(|s| s.name == "large.parquet")
+            );
+            cx.update_window(fixture.window, |_, window, cx| {
+                window.render_frame(cx);
+                if apply {
+                    window.click(("column-checkbox", 0usize), cx);
+                    window.click("columns-apply", cx);
+                } else {
+                    window.click("columns-cancel", cx);
+                }
+            })?;
+            cx.wait_for(fixture.window, Duration::from_secs(2), |_, cx| {
+                fixture.view.read(cx).tabs.len() == if apply { 2 } else { 1 }
+            })
+            .await;
+        }
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;

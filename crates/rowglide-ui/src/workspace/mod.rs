@@ -2,6 +2,7 @@
 
 mod actions;
 mod clipboard;
+mod columns;
 mod controls;
 mod file_info;
 mod files;
@@ -36,7 +37,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rowglide_core::{Backend, BrowsePage, Cancellation, Query};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 /// Identifies which right-side panel a divider drag resizes.
 #[derive(Clone)]
@@ -68,7 +69,7 @@ pub(crate) struct Workspace {
     /// Open file sessions in Folder Tabs order.
     tabs: Vec<TabState>,
     /// Newest successful file paths, capped at five and displayed only on the welcome page.
-    recent_files: Vec<std::path::PathBuf>,
+    recent_files: Vec<PathBuf>,
     /// Optional persistent preferences; tests can omit disk-backed history.
     recent_store: Option<Arc<rowglide_core::RecentFiles>>,
     /// Rejects a startup history snapshot after newer opening results have been applied.
@@ -158,6 +159,8 @@ pub(crate) struct Workspace {
     pending_cell: Option<(usize, usize)>,
     /// Expanded inspector node paths for the active result.
     expanded: HashSet<String>,
+    /// Large-file projection dialog awaiting user confirmation.
+    column_picker: Option<columns::ColumnPicker>,
 }
 
 impl Workspace {
@@ -173,7 +176,7 @@ impl Workspace {
     pub(crate) fn new(
         backend: Arc<dyn Backend>,
         results: Arc<rowglide_core::ResultStore>,
-        files: Vec<std::path::PathBuf>,
+        files: Vec<PathBuf>,
         recent_store: Option<Arc<rowglide_core::RecentFiles>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -363,6 +366,7 @@ impl Workspace {
             file_info_width: px(480.),
             pending_cell: None,
             expanded: HashSet::new(),
+            column_picker: None,
         };
 
         if !this.tabs.is_empty() {
@@ -463,6 +467,17 @@ impl Render for Workspace {
                         .child(bar),
                 )
             });
+        if self.column_picker.is_some() {
+            return root
+                .bg(cx.theme().background)
+                .text_color(cx.theme().foreground)
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(self.render_column_picker(cx))
+                .child(self.render_file_drop_hint(cx))
+                .into_any_element();
+        }
         if self.tabs.is_empty() {
             return root
                 .bg(cx.theme().background)

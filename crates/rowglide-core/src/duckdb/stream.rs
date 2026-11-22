@@ -229,7 +229,7 @@ fn produce(
     let temp = crate::temporary::Directory::create()?;
     let conn = engine::connection(temp.path())?;
     let _interrupt = Interrupt::new(&conn, cancel.clone())?;
-    engine::register(&conn, &file.path, file.info.format)?;
+    engine::register(&conn, &file.path, file.info.format, file.columns.as_deref())?;
     let (sql, params) = sql::build(&query, &file.schema)?;
     cancel.check()?;
     let mut statement = conn.prepare(&sql)?;

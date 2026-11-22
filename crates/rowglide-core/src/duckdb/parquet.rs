@@ -8,10 +8,18 @@ use crate::{Cancellation, ParquetSummary, QueryError, SchemaRow};
 use duckdb::Connection;
 
 /// Bind the already parameterized source path to the connection-local data view.
-pub(super) fn register(conn: &Connection) -> Result<(), QueryError> {
-    Ok(conn.execute_batch(
-        "CREATE VIEW current_file AS SELECT * FROM read_parquet(getvariable('source_path'))",
-    )?)
+pub(super) fn register(conn: &Connection, columns: Option<&[String]>) -> Result<(), QueryError> {
+    let projection = columns.map_or_else(
+        || "*".to_owned(),
+        |names| {
+            names
+                .iter()
+                .map(|name| super::sql::identifier(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    );
+    Ok(conn.execute_batch(&format!("CREATE VIEW current_file AS SELECT {projection} FROM read_parquet(getvariable('source_path'))"))?)
 }
 
 /// Read footer row counts and file properties without scanning data or running COUNT.

@@ -41,6 +41,11 @@
     "placeholder": "筛选文本列…"
   },
   "files": {
+    "choose_columns": "选择要加载的列",
+    "choose_columns_hint": "此 Parquet 文件大于 1 GiB，减少列数可以降低内存占用。",
+    "select_all": "选择全部",
+    "clear_all": "清空选择",
+    "remember_columns": "记住此文件的选择",
     "changed_tab": "%{name} · 已变更",
     "empty": "打开 Parquet 文件",
     "open": "打开文件…",
