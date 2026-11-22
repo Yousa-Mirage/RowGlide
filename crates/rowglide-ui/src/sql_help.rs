@@ -149,7 +149,7 @@ struct SqlHelp {
     /// Search field used to filter section titles, examples and notes.
     search: Entity<InputState>,
     /// Keeps the page reactive while the search field changes.
-    _search_subscription: Subscription,
+    _search_subscription: Option<Subscription>,
 }
 
 /// Open the SQL handbook in a separate window without changing the active file tab.
@@ -170,11 +170,14 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
     let result = open_window(options, cx, |window, cx| {
         theme::sync_selected_theme(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("sql.help_search")));
-        let subscription = cx.observe(&search, |entity, cx| cx.notify(entity.entity_id()));
-        cx.new(|_| SqlHelp {
-            search,
-            _search_subscription: subscription,
-        })
+        let help = cx.new(|_| SqlHelp {
+            search: search.clone(),
+            _search_subscription: None,
+        });
+        let help_id = help.entity_id();
+        let subscription = cx.observe(&search, move |_, cx| cx.notify(help_id));
+        help.update(cx, |help, _| help._search_subscription = Some(subscription));
+        help
     });
     if let Err(error) = result {
         eprintln!("failed to open SQL handbook: {error}");
@@ -297,7 +300,7 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
         )
         .child(
             div().mt_2().child(
-                Button::new("copy-sql")
+                Button::new(format!("copy-sql-{}", entry.title))
                     .small()
                     .ghost()
                     .label(tr!("sql.help_copy"))
