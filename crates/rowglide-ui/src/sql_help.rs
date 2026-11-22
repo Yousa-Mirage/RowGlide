@@ -12,135 +12,152 @@ use gpui_kit::*;
 
 /// One compact SQL example shown in the handbook.
 struct Entry {
-    /// Short user-facing purpose of the example.
-    title: &'static str,
+    /// Translation key for the purpose of the example.
+    title_key: &'static str,
     /// Complete or clause-level SQL snippet.
     sql: &'static str,
-    /// Practical note about the example's behavior.
-    note: &'static str,
+    /// Translation key for a practical note about the example's behavior.
+    note_key: &'static str,
+}
+
+impl Entry {
+    /// Match a normalized query against SQL and both catalogs so changing language preserves results.
+    fn matches(&self, section_key: &str, query: &str) -> bool {
+        query.is_empty()
+            || self.sql.to_lowercase().contains(query)
+            || ["en", "zh-CN"].iter().any(|locale| {
+                [section_key, self.title_key, self.note_key]
+                    .iter()
+                    .any(|key| {
+                        rust_i18n::t!(*key, locale = *locale)
+                            .to_lowercase()
+                            .contains(query)
+                    })
+            })
+    }
 }
 
 /// One handbook section containing related SQL examples.
 struct Section {
-    /// Section heading used by the page and search filter.
-    title: &'static str,
+    /// Translation key for the section heading used by the page and search filter.
+    title_key: &'static str,
     /// Examples in display order.
     entries: &'static [Entry],
 }
 
 const SECTIONS: &[Section] = &[
     Section {
-        title: "Select and preview / 选列与预览",
+        title_key: "handbook.preview.title",
         entries: &[
             Entry {
-                title: "Choose columns and aliases / 选择列并重命名",
+                title_key: "handbook.columns.title",
                 sql: "SELECT title, year AS year_label FROM current_file LIMIT 100;",
-                note: "Only return the fields you need.",
+                note_key: "handbook.columns.note",
             },
             Entry {
-                title: "Exclude a few columns / 排除少数列",
+                title_key: "handbook.exclude.title",
                 sql: "SELECT * EXCLUDE (id, authors) FROM current_file LIMIT 100;",
-                note: "DuckDB syntax for wide Parquet files.",
+                note_key: "handbook.exclude.note",
             },
             Entry {
-                title: "Unique values / 唯一值",
+                title_key: "handbook.distinct.title",
                 sql: "SELECT DISTINCT source FROM current_file ORDER BY source;",
-                note: "Quickly inspect a category column.",
+                note_key: "handbook.distinct.note",
             },
             Entry {
-                title: "Random sample / 随机抽样",
+                title_key: "handbook.sample.title",
                 sql: "SELECT * FROM current_file USING SAMPLE 50 ROWS;",
-                note: "See a broader sample than the first rows.",
+                note_key: "handbook.sample.note",
             },
         ],
     },
     Section {
-        title: "Filtering / 条件筛选",
+        title_key: "handbook.filtering.title",
         entries: &[
             Entry {
-                title: "Ranges and sets / 范围与集合",
+                title_key: "handbook.range.title",
                 sql: "WHERE year BETWEEN 1954 AND 1960\n  AND source IN ('A', 'B')",
-                note: "BETWEEN includes both endpoints.",
+                note_key: "handbook.range.note",
             },
             Entry {
-                title: "Wildcard text / 通配符文本",
+                title_key: "handbook.wildcard.title",
                 sql: "WHERE title ILIKE '%rust%'",
-                note: "% matches any number of characters; _ matches one.",
+                note_key: "handbook.wildcard.note",
             },
             Entry {
-                title: "Regular expressions / 正则表达式",
+                title_key: "handbook.regex.title",
                 sql: "WHERE regexp_matches(title, 'first|second')",
-                note: "Useful for several alternatives or patterns.",
+                note_key: "handbook.regex.note",
             },
             Entry {
-                title: "NULL versus empty text / NULL 与空字符串",
+                title_key: "handbook.nulls.title",
                 sql: "WHERE authors IS NOT NULL\n  AND trim(authors) <> ''",
-                note: "Use IS NULL; never compare NULL with =.",
+                note_key: "handbook.nulls.note",
             },
             Entry {
-                title: "Combined logic / 组合逻辑",
+                title_key: "handbook.logic.title",
                 sql: "WHERE (year = 1954 OR year = 1955)\n  AND authors IS NOT NULL",
-                note: "Use parentheses when mixing AND and OR.",
+                note_key: "handbook.logic.note",
             },
         ],
     },
     Section {
-        title: "Sort and limit / 排序与分页",
+        title_key: "handbook.sorting.title",
         entries: &[
             Entry {
-                title: "Stable multi-column sorting / 多列排序",
+                title_key: "handbook.order.title",
                 sql: "ORDER BY year DESC, id ASC NULLS LAST",
-                note: "Add a tie breaker when paging results.",
+                note_key: "handbook.order.note",
             },
             Entry {
-                title: "Limit and offset / 限制与偏移",
+                title_key: "handbook.pagination.title",
                 sql: "LIMIT 100 OFFSET 200",
-                note: "SQL mode controls its own result range.",
+                note_key: "handbook.pagination.note",
             },
         ],
     },
     Section {
-        title: "Counts and groups / 统计与分组",
+        title_key: "handbook.statistics.title",
         entries: &[
             Entry {
-                title: "Count rows and non-NULL values / 统计行数",
+                title_key: "handbook.count.title",
                 sql: "SELECT COUNT(*) AS total, COUNT(authors) AS with_authors\nFROM current_file;",
-                note: "COUNT(column) ignores NULL.",
+                note_key: "handbook.count.note",
             },
             Entry {
-                title: "Group and rank / 分组计数",
+                title_key: "handbook.group.title",
                 sql: "SELECT source, COUNT(*) AS n\nFROM current_file\nGROUP BY ALL\nORDER BY n DESC;",
-                note: "GROUP BY ALL is a DuckDB convenience.",
+                note_key: "handbook.group.note",
             },
             Entry {
-                title: "Filter groups / 筛选分组",
+                title_key: "handbook.having.title",
                 sql: "... GROUP BY source\nHAVING COUNT(*) > 10",
-                note: "WHERE filters rows; HAVING filters groups.",
+                note_key: "handbook.having.note",
             },
         ],
     },
     Section {
-        title: "Cleaning and nested data / 清洗与嵌套数据",
+        title_key: "handbook.cleaning.title",
         entries: &[
             Entry {
-                title: "Safe conversion / 安全转换",
+                title_key: "handbook.cast.title",
                 sql: "TRY_CAST(date AS DATE) >= DATE '1954-01-16'",
-                note: "Invalid values become NULL instead of failing the query.",
+                note_key: "handbook.cast.note",
             },
             Entry {
-                title: "Text cleanup / 文本处理",
+                title_key: "handbook.text.title",
                 sql: "trim(title), lower(title), length(title), replace(title, 'old', 'new')",
-                note: "Useful for inspecting and normalizing text.",
+                note_key: "handbook.text.note",
             },
             Entry {
-                title: "Lists and structs / 列表与结构体",
+                title_key: "handbook.nested.title",
                 sql: "list_contains(tags, 'ai'), tags[1], meta.author",
-                note: "DuckDB list indexes start at 1; use SQL for nested fields.",
+                note_key: "handbook.nested.note",
             },
             Entry {
-                title: "CTE template / WITH 模板",
+                title_key: "handbook.cte.title",
                 sql: "WITH filtered AS (\n  SELECT * FROM current_file WHERE authors IS NOT NULL\n)\nSELECT year, COUNT(*) FROM filtered GROUP BY ALL;",
-                note: "Break a complex exploration into readable steps.",
+                note_key: "handbook.cte.note",
             },
         ],
     },
@@ -152,8 +169,8 @@ struct SqlHelp {
     search: Entity<InputState>,
     /// Shared offset and viewport for the examples and their vertical scrollbar.
     content_scroll: ScrollHandle,
-    /// Keeps the page reactive while the search field changes.
-    _search_subscription: Option<Subscription>,
+    /// Keep search and language updates active for the lifetime of this window.
+    _subscriptions: [Subscription; 2],
 }
 
 /// Open the SQL handbook in a separate window without changing the active file tab.
@@ -174,15 +191,24 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
     let result = open_window(options, cx, |window, cx| {
         theme::sync_selected_theme(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("sql.help_search")));
-        let help = cx.new(|_| SqlHelp {
-            search: search.clone(),
-            content_scroll: ScrollHandle::new(),
-            _search_subscription: None,
-        });
-        let help_id = help.entity_id();
-        let subscription = cx.observe(&search, move |_, cx| cx.notify(help_id));
-        help.update(cx, |help, _| help._search_subscription = Some(subscription));
-        help
+        cx.new(|cx: &mut Context<SqlHelp>| {
+            let edited = cx.observe(&search, |_, _, cx| cx.notify());
+            let language = cx.observe_global_in::<crate::i18n::LanguageSettings>(
+                window,
+                |help, window, cx| {
+                    window.set_window_title(&tr!("sql.help_title"));
+                    help.search.update(cx, |input, cx| {
+                        input.set_placeholder(tr!("sql.help_search"), window, cx)
+                    });
+                    cx.notify();
+                },
+            );
+            SqlHelp {
+                search,
+                content_scroll: ScrollHandle::new(),
+                _subscriptions: [edited, language],
+            }
+        })
     });
     if let Err(error) = result {
         eprintln!("failed to open SQL handbook: {error}");
@@ -245,17 +271,7 @@ impl Render for SqlHelp {
                                     let entries: Vec<_> = section
                                         .entries
                                         .iter()
-                                        .filter(|entry| {
-                                            query.is_empty()
-                                                || [
-                                                    entry.title,
-                                                    entry.sql,
-                                                    entry.note,
-                                                    section.title,
-                                                ]
-                                                .iter()
-                                                .any(|text| text.to_lowercase().contains(&query))
-                                        })
+                                        .filter(|entry| entry.matches(section.title_key, &query))
                                         .collect();
                                     if entries.is_empty() {
                                         return None;
@@ -282,7 +298,7 @@ impl Render for SqlHelp {
                                                         div()
                                                             .text_lg()
                                                             .font_weight(FontWeight::BOLD)
-                                                            .child(section.title),
+                                                            .child(tr!(section.title_key)),
                                                     )
                                                     .child(
                                                         div()
@@ -340,10 +356,10 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
                     div()
                         .text_sm()
                         .font_weight(FontWeight::BOLD)
-                        .child(entry.title),
+                        .child(tr!(entry.title_key)),
                 )
                 .child(
-                    Button::new(format!("copy-sql-{}", entry.title))
+                    Button::new(format!("copy-sql-{}", entry.title_key))
                         .small()
                         .ghost()
                         .label(tr!("sql.help_copy"))
@@ -366,6 +382,30 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
                 .mt_2()
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
-                .child(entry.note),
+                .child(tr!(entry.note_key)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SECTIONS;
+
+    /// Every SQL card and section resolves to distinct translations in both supported languages.
+    #[test]
+    fn handbook_keys_resolve_in_both_catalogs() {
+        for section in SECTIONS {
+            for key in std::iter::once(section.title_key).chain(
+                section
+                    .entries
+                    .iter()
+                    .flat_map(|entry| [entry.title_key, entry.note_key]),
+            ) {
+                let english = rust_i18n::t!(key, locale = "en");
+                let chinese = rust_i18n::t!(key, locale = "zh-CN");
+                assert_ne!(english, key);
+                assert_ne!(chinese, key);
+                assert_ne!(english, chinese);
+            }
+        }
+    }
 }

@@ -79,6 +79,95 @@
     "source_counts": "Source %{rows} rows · %{columns} columns",
     "not_recorded": "Not recorded"
   },
+  "handbook": {
+    "preview": {
+      "title": "Select and preview"
+    },
+    "columns": {
+      "title": "Choose columns and aliases",
+      "note": "Only return the fields you need."
+    },
+    "exclude": {
+      "title": "Exclude a few columns",
+      "note": "DuckDB syntax for wide Parquet files."
+    },
+    "distinct": {
+      "title": "Unique values",
+      "note": "Quickly inspect a category column."
+    },
+    "sample": {
+      "title": "Random sample",
+      "note": "See a broader sample than the first rows."
+    },
+    "filtering": {
+      "title": "Filtering"
+    },
+    "range": {
+      "title": "Ranges and sets",
+      "note": "BETWEEN includes both endpoints."
+    },
+    "wildcard": {
+      "title": "Wildcard text",
+      "note": "% matches any number of characters; _ matches one."
+    },
+    "regex": {
+      "title": "Regular expressions",
+      "note": "Useful for several alternatives or patterns."
+    },
+    "nulls": {
+      "title": "NULL versus empty text",
+      "note": "Use IS NULL; never compare NULL with =."
+    },
+    "logic": {
+      "title": "Combined logic",
+      "note": "Use parentheses when mixing AND and OR."
+    },
+    "sorting": {
+      "title": "Sort and limit"
+    },
+    "order": {
+      "title": "Stable multi-column sorting",
+      "note": "Add a tie breaker when paging results."
+    },
+    "pagination": {
+      "title": "Limit and offset",
+      "note": "SQL mode controls its own result range."
+    },
+    "statistics": {
+      "title": "Counts and groups"
+    },
+    "count": {
+      "title": "Count rows and non-NULL values",
+      "note": "COUNT(column) ignores NULL."
+    },
+    "group": {
+      "title": "Group and rank",
+      "note": "GROUP BY ALL is a DuckDB convenience."
+    },
+    "having": {
+      "title": "Filter groups",
+      "note": "WHERE filters rows; HAVING filters groups."
+    },
+    "cleaning": {
+      "title": "Cleaning and nested data"
+    },
+    "cast": {
+      "title": "Safe conversion",
+      "note": "Invalid values become NULL instead of failing the query."
+    },
+    "text": {
+      "title": "Text cleanup",
+      "note": "Useful for inspecting and normalizing text."
+    },
+    "nested": {
+      "title": "Lists and structs",
+      "note": "DuckDB list indexes start at 1; use SQL for nested fields."
+    },
+    "cte": {
+      "title": "CTE template",
+      "note": "Break a complex exploration into readable steps."
+    }
+  },
   "sql": {
     "run": "Run query",
     "help_title": "SQL Quick Reference",

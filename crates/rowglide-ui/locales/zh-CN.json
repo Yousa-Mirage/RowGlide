@@ -79,6 +79,95 @@
     "source_counts": "源文件 %{rows} 行 · %{columns} 列",
     "not_recorded": "未记录"
   },
+  "handbook": {
+    "preview": {
+      "title": "选列与预览"
+    },
+    "columns": {
+      "title": "选择列并重命名",
+      "note": "只返回需要查看的字段。"
+    },
+    "exclude": {
+      "title": "排除少数列",
+      "note": "列很多时，可以用 EXCLUDE 排除少数列，保留其余字段。"
+    },
+    "distinct": {
+      "title": "唯一值",
+      "note": "用 DISTINCT 查看分类列有哪些不同的值。"
+    },
+    "sample": {
+      "title": "随机抽样",
+      "note": "从整个文件随机取样，而非只查看开头几行。"
+    },
+    "filtering": {
+      "title": "条件筛选"
+    },
+    "range": {
+      "title": "范围与集合",
+      "note": "BETWEEN 包含区间的两个端点。"
+    },
+    "wildcard": {
+      "title": "通配符文本",
+      "note": "% 匹配任意数量的字符，_ 匹配单个字符。"
+    },
+    "regex": {
+      "title": "正则表达式",
+      "note": "用竖线（|）分隔多个备选模式，匹配其中任意一个。"
+    },
+    "nulls": {
+      "title": "NULL 与空字符串",
+      "note": "用 IS NULL 判断空值；与 NULL 比较时不能用等号。"
+    },
+    "logic": {
+      "title": "组合逻辑",
+      "note": "混用 AND 和 OR 时，用括号明确条件的组合顺序。"
+    },
+    "sorting": {
+      "title": "排序与分页"
+    },
+    "order": {
+      "title": "多列排序",
+      "note": "翻页时，追加唯一列作为排序条件，让并列行的顺序保持稳定。"
+    },
+    "pagination": {
+      "title": "限制与偏移",
+      "note": "SQL 查询的返回范围由语句中的 LIMIT 和 OFFSET 决定。"
+    },
+    "statistics": {
+      "title": "统计与分组"
+    },
+    "count": {
+      "title": "统计行数",
+      "note": "COUNT(列名) 只统计非 NULL 值。"
+    },
+    "group": {
+      "title": "分组计数",
+      "note": "DuckDB 的 GROUP BY ALL 会按所选的非聚合列分组。"
+    },
+    "having": {
+      "title": "筛选分组",
+      "note": "WHERE 在分组前筛选行，HAVING 在分组后筛选组。"
+    },
+    "cleaning": {
+      "title": "清洗与嵌套数据"
+    },
+    "cast": {
+      "title": "安全转换",
+      "note": "无法转换的值会变成 NULL，查询会继续执行。"
+    },
+    "text": {
+      "title": "文本处理",
+      "note": "可用这些函数去除首尾空格、转为小写、计算长度或替换文本。"
+    },
+    "nested": {
+      "title": "列表与结构体",
+      "note": "DuckDB 的列表下标从 1 开始；用点号访问结构体字段。"
+    },
+    "cte": {
+      "title": "WITH 模板",
+      "note": "用 WITH 为中间结果命名，将复杂查询拆成几个步骤。"
+    }
+  },
   "sql": {
     "run": "执行查询",
     "help_title": "SQL 速查",
