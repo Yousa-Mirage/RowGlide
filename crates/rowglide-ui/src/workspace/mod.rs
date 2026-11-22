@@ -218,6 +218,7 @@ impl Workspace {
         let offset = cx.new(|cx| InputState::new(window, cx).default_value("0"));
         let sql = cx.new(|cx| {
             EditorState::new(window, cx)
+                .language("sql")
                 // The compact query pane has no scrollable blank rows below the SQL.
                 .scroll_beyond_last_line(Some(0))
                 .scroll_bounce(false)

@@ -1,11 +1,13 @@
 //! Searchable SQL reference for read-only DuckDB exploration of `current_file`.
 
 use crate::{i18n::tr, theme};
+use std::collections::HashMap;
+
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
-    input::{Input, InputState},
+    input::{Editor, EditorState, Input, InputState},
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,7 +16,7 @@ use gpui_kit::*;
 struct Entry {
     /// Translation key for the purpose of the example.
     title_key: &'static str,
-    /// Complete or clause-level SQL snippet.
+    /// Complete SQL statement shown in the handbook and copied to the clipboard.
     sql: &'static str,
     /// Translation key for a practical note about the example's behavior.
     note_key: &'static str,
@@ -76,27 +78,27 @@ const SECTIONS: &[Section] = &[
         entries: &[
             Entry {
                 title_key: "handbook.range.title",
-                sql: "WHERE year BETWEEN 1954 AND 1960\n  AND source IN ('A', 'B')",
+                sql: "SELECT * FROM current_file\nWHERE year BETWEEN 1954 AND 1960\n  AND source IN ('A', 'B');",
                 note_key: "handbook.range.note",
             },
             Entry {
                 title_key: "handbook.wildcard.title",
-                sql: "WHERE title ILIKE '%rust%'",
+                sql: "SELECT * FROM current_file\nWHERE title ILIKE '%rust%';",
                 note_key: "handbook.wildcard.note",
             },
             Entry {
                 title_key: "handbook.regex.title",
-                sql: "WHERE regexp_matches(title, 'first|second')",
+                sql: "SELECT * FROM current_file\nWHERE regexp_matches(title, 'first|second');",
                 note_key: "handbook.regex.note",
             },
             Entry {
                 title_key: "handbook.nulls.title",
-                sql: "WHERE authors IS NOT NULL\n  AND trim(authors) <> ''",
+                sql: "SELECT * FROM current_file\nWHERE authors IS NOT NULL\n  AND trim(authors) <> '';",
                 note_key: "handbook.nulls.note",
             },
             Entry {
                 title_key: "handbook.logic.title",
-                sql: "WHERE (year = 1954 OR year = 1955)\n  AND authors IS NOT NULL",
+                sql: "SELECT * FROM current_file\nWHERE (year = 1954 OR year = 1955)\n  AND authors IS NOT NULL;",
                 note_key: "handbook.logic.note",
             },
         ],
@@ -106,12 +108,12 @@ const SECTIONS: &[Section] = &[
         entries: &[
             Entry {
                 title_key: "handbook.order.title",
-                sql: "ORDER BY year DESC, id ASC NULLS LAST",
+                sql: "SELECT * FROM current_file\nORDER BY year DESC, id ASC NULLS LAST\nLIMIT 100;",
                 note_key: "handbook.order.note",
             },
             Entry {
                 title_key: "handbook.pagination.title",
-                sql: "LIMIT 100 OFFSET 200",
+                sql: "SELECT * FROM current_file\nLIMIT 100 OFFSET 200;",
                 note_key: "handbook.pagination.note",
             },
         ],
@@ -131,7 +133,7 @@ const SECTIONS: &[Section] = &[
             },
             Entry {
                 title_key: "handbook.having.title",
-                sql: "... GROUP BY source\nHAVING COUNT(*) > 10",
+                sql: "SELECT source, COUNT(*) AS n\nFROM current_file\nGROUP BY source\nHAVING COUNT(*) > 10;",
                 note_key: "handbook.having.note",
             },
         ],
@@ -141,17 +143,17 @@ const SECTIONS: &[Section] = &[
         entries: &[
             Entry {
                 title_key: "handbook.cast.title",
-                sql: "TRY_CAST(date AS DATE) >= DATE '1954-01-16'",
+                sql: "SELECT * FROM current_file\nWHERE TRY_CAST(date AS DATE) >= DATE '1954-01-16';",
                 note_key: "handbook.cast.note",
             },
             Entry {
                 title_key: "handbook.text.title",
-                sql: "trim(title), lower(title), length(title), replace(title, 'old', 'new')",
+                sql: "SELECT trim(title), lower(title), length(title),\n       replace(title, 'old', 'new')\nFROM current_file\nLIMIT 100;",
                 note_key: "handbook.text.note",
             },
             Entry {
                 title_key: "handbook.nested.title",
-                sql: "list_contains(tags, 'ai'), tags[1], meta.author",
+                sql: "SELECT list_contains(tags, 'ai'), tags[1], meta.author\nFROM current_file\nLIMIT 100;",
                 note_key: "handbook.nested.note",
             },
             Entry {
@@ -167,6 +169,8 @@ const SECTIONS: &[Section] = &[
 struct SqlHelp {
     /// Search field used to filter section titles, examples and notes.
     search: Entity<InputState>,
+    /// Read-only SQL editors cached by example key so filtering does not recreate parsers.
+    snippets: HashMap<&'static str, Entity<EditorState>>,
     /// Shared offset and viewport for the examples and their vertical scrollbar.
     content_scroll: ScrollHandle,
     /// Keep search and language updates active for the lifetime of this window.
@@ -192,6 +196,23 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
     let result = open_window(options, cx, |window, cx| {
         theme::sync_selected_theme(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("sql.help_search")));
+        let snippets = SECTIONS
+            .iter()
+            .flat_map(|section| section.entries)
+            .map(|entry| {
+                let state = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        .language("sql")
+                        .line_number(false)
+                        .folding(false)
+                        .soft_wrap(false)
+                        .scroll_beyond_last_line(Some(0))
+                        .scroll_bounce(false)
+                        .default_value(entry.sql)
+                });
+                (entry.title_key, state)
+            })
+            .collect();
         cx.new(|cx: &mut Context<SqlHelp>| {
             let edited = cx.observe(&search, |_, _, cx| cx.notify());
             let language = cx.observe_global_in::<crate::i18n::LanguageSettings>(
@@ -206,6 +227,7 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
             );
             SqlHelp {
                 search,
+                snippets,
                 content_scroll: ScrollHandle::new(),
                 _subscriptions: [edited, language],
             }
@@ -325,7 +347,12 @@ impl Render for SqlHelp {
                                                     ),
                                             )
                                             .children(entries.into_iter().map(|entry| {
-                                                render_entry(entry, cx).into_any_element()
+                                                render_entry(
+                                                    entry,
+                                                    self.snippets.get(entry.title_key),
+                                                    cx,
+                                                )
+                                                .into_any_element()
                                             })),
                                     )
                                 },
@@ -350,9 +377,31 @@ impl Render for SqlHelp {
 }
 
 /// Render one SQL example with copy and editor-friendly text actions.
-fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
+fn render_entry(
+    entry: &Entry,
+    snippet: Option<&Entity<EditorState>>,
+    cx: &mut Context<SqlHelp>,
+) -> impl IntoElement {
     let sql = entry.sql.to_string();
     let copy = sql.clone();
+    let code_height = px(24. * entry.sql.lines().count().max(1) as f32 + 12.);
+    let code = snippet
+        .map(|state| {
+            Editor::new(state)
+                .readonly(true)
+                .appearance(false)
+                .bordered(false)
+                .tab_index(0)
+                .h(code_height)
+                .into_any_element()
+        })
+        .unwrap_or_else(|| {
+            div()
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_sm()
+                .child(sql.clone())
+                .into_any_element()
+        });
     div()
         .mb_3()
         .p_3()
@@ -382,15 +431,7 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
                         }),
                 ),
         )
-        .child(
-            div()
-                .mt_2()
-                .p_3()
-                .bg(cx.theme().muted)
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_sm()
-                .child(sql),
-        )
+        .child(div().mt_2().p_3().bg(cx.theme().muted).child(code))
         .child(
             div()
                 .mt_2()
@@ -419,6 +460,20 @@ mod tests {
                 assert_ne!(english, key);
                 assert_ne!(chinese, key);
                 assert_ne!(english, chinese);
+            }
+        }
+    }
+
+    /// Keep every highlighted and copied handbook example parseable as a statement.
+    #[test]
+    fn handbook_snippets_are_complete_statements() {
+        for section in SECTIONS {
+            for entry in section.entries {
+                let sql = entry.sql.trim_start();
+                assert!(
+                    sql.starts_with("SELECT") || sql.starts_with("WITH"),
+                    "handbook example is not a complete statement: {sql}"
+                );
             }
         }
     }
