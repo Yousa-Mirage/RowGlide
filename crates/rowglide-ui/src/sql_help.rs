@@ -213,13 +213,6 @@ impl Render for SqlHelp {
                     )
                     .child(
                         div()
-                            .mt_1()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr!("sql.help_intro")),
-                    )
-                    .child(
-                        div()
                             .mt_3()
                             .p_3()
                             .bg(cx.theme().muted)

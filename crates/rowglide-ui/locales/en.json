@@ -78,7 +78,6 @@
   "sql": {
     "run": "Run query",
     "help_title": "SQL Quick Reference",
-    "help_intro": "Read-only DuckDB examples for exploring the current Parquet file.",
     "help_rules": "Use current_file as the table name. Text uses single quotes, column names use double quotes, and NULL requires IS NULL or IS NOT NULL. SQL results are loaded in full; add LIMIT when trying a large query.",
     "help_search": "Search SQL examples",
     "help_copy": "Copy SQL",
