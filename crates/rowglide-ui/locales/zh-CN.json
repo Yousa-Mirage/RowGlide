@@ -10,6 +10,10 @@
     "follow_system": "跟随系统",
     "light": "浅色",
     "dark": "深色",
+    "theme_group": "主题",
+    "language_group": "语言",
+    "english": "English",
+    "chinese": "中文",
     "sql_help": "SQL 速查"
   },
   "welcome": {

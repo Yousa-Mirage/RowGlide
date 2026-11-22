@@ -2,7 +2,7 @@
 
 use super::{TabMode, Workspace};
 use crate::clipboard::CopyRequested;
-use crate::menu::{CloseTab, OpenFiles, OpenRecent, OpenSqlHelp, SetTheme};
+use crate::menu::{CloseTab, OpenFiles, OpenRecent, OpenSqlHelp, SetLanguage, SetTheme};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
 use gpui_kit::*;
 use rowglide_core::CopyFormat;
@@ -159,6 +159,12 @@ impl Workspace {
                 crate::theme::set_preference(action.0, cx);
                 crate::theme::sync_selected_theme(window, cx);
                 this.refresh_file_menu(cx);
+            }))
+            .on_action(cx.listener(|this, action: &SetLanguage, window, cx| {
+                crate::i18n::set_language(action.0, cx);
+                this.refresh_file_menu(cx);
+                cx.notify();
+                this.sync_controls_from_tab(window, cx);
             }))
             .on_action(cx.listener(|_, _: &OpenSqlHelp, window, cx| {
                 crate::sql_help::open(window, cx);

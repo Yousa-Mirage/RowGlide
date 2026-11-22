@@ -10,6 +10,10 @@
     "follow_system": "Follow System",
     "light": "Light",
     "dark": "Dark",
+    "theme_group": "Theme",
+    "language_group": "Language",
+    "english": "English",
+    "chinese": "中文",
     "sql_help": "SQL Quick Reference"
   },
   "welcome": {

@@ -1,5 +1,6 @@
 //! Application commands shared by the native macOS menu and the in-window menu bar.
 
+use crate::i18n::Language;
 use crate::i18n::tr;
 use crate::theme::ThemePreference;
 use gpui_kit::*;
@@ -29,6 +30,14 @@ pub(crate) struct CloseTab;
 pub(crate) struct SetTheme(
     /// Appearance policy requested by the user.
     pub(crate) ThemePreference,
+);
+
+/// Select the interface language used by menus and translated controls.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct SetLanguage(
+    /// Language selected by the user.
+    pub(crate) Language,
 );
 
 /// Open the built-in SQL reference window.
@@ -72,13 +81,21 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
         )
         .disabled(paths.is_empty());
     let selected = crate::theme::preference(cx);
+    let selected_language = crate::i18n::language(cx);
     let themes = Menu::new(tr!("menu.theme")).items([
+        MenuItem::action(tr!("menu.theme_group"), NoAction).disabled(true),
         MenuItem::action(tr!("menu.follow_system"), SetTheme(ThemePreference::System))
             .checked(selected == ThemePreference::System),
         MenuItem::action(tr!("menu.light"), SetTheme(ThemePreference::Light))
             .checked(selected == ThemePreference::Light),
         MenuItem::action(tr!("menu.dark"), SetTheme(ThemePreference::Dark))
             .checked(selected == ThemePreference::Dark),
+        MenuItem::separator(),
+        MenuItem::action(tr!("menu.language_group"), NoAction).disabled(true),
+        MenuItem::action(tr!("menu.english"), SetLanguage(Language::English))
+            .checked(selected_language == Language::English),
+        MenuItem::action(tr!("menu.chinese"), SetLanguage(Language::Chinese))
+            .checked(selected_language == Language::Chinese),
     ]);
     let menus = [
         Menu::new(tr!("menu.file")).items([

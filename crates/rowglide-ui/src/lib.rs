@@ -32,15 +32,16 @@ pub fn run(
     results: Arc<rowglide_core::ResultStore>,
     files: Vec<PathBuf>,
 ) {
-    i18n::initialize();
-    let recent = match rowglide_core::RecentFiles::for_user() {
-        Ok(store) => Some(Arc::new(store)),
-        Err(error) => {
-            eprintln!("{error}");
-            None
-        }
-    };
+    // Load the persisted language before any translated controls are created.
     application().with_assets(assets::Assets).run(move |cx| {
+        i18n::initialize(cx);
+        let recent = match rowglide_core::RecentFiles::for_user() {
+            Ok(store) => Some(Arc::new(store)),
+            Err(error) => {
+                eprintln!("{error}");
+                None
+            }
+        };
         init(cx);
         workspace::init(cx);
         menu::init(cx);

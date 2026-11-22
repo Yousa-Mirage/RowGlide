@@ -3,9 +3,35 @@
 //! Catalogs are embedded by rust-i18n at compile time. Initialize once before GPUI
 //! constructs controls; no translation files or locale environment changes are needed.
 
+use gpui_kit::App;
 use gpui_kit::SharedString;
 use rowglide_core::QueryError;
 use std::borrow::Cow;
+use std::fs;
+use std::path::PathBuf;
+
+/// User-selectable interface language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Language {
+    /// English interface.
+    #[default]
+    English,
+    /// Simplified Chinese interface.
+    Chinese,
+}
+
+/// Application-global language preference used by the menu and localization layer.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LanguageSettings {
+    /// Language currently selected by the user.
+    pub(crate) language: Language,
+}
+
+impl gpui_kit::Global for LanguageSettings {}
+
+fn settings_path() -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| dir.join("rowglide").join("language"))
+}
 
 /// Translate an embedded message for GPUI, retaining static catalog text without copying.
 macro_rules! tr {
@@ -49,8 +75,60 @@ fn supported_locale(preferred: Option<&str>) -> &'static str {
 /// Choose the desktop language before constructing controls and synchronize GPUI Kit.
 /// sys-locale reads the native first preference on macOS/Windows and locale settings
 /// on Unix. Chinese variants share the initial Simplified Chinese catalog.
-pub(crate) fn initialize() {
-    let locale = supported_locale(sys_locale::get_locale().as_deref());
+pub(crate) fn initialize(cx: &mut App) {
+    let language = settings_path()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|value| match value.trim() {
+            "zh-CN" => Language::Chinese,
+            _ => Language::English,
+        })
+        .unwrap_or_else(|| {
+            if supported_locale(sys_locale::get_locale().as_deref()) == "zh-CN" {
+                Language::Chinese
+            } else {
+                Language::English
+            }
+        });
+    cx.set_global(LanguageSettings { language });
+    apply(language);
+}
+
+/// Return the selected interface language, defaulting to English for headless callers.
+pub(crate) fn language(cx: &App) -> Language {
+    cx.try_global::<LanguageSettings>()
+        .map(|settings| settings.language)
+        .unwrap_or_default()
+}
+
+/// Persist and immediately apply a user-selected interface language.
+pub(crate) fn set_language(language: Language, cx: &mut App) {
+    cx.set_global(LanguageSettings { language });
+    apply(language);
+    if let Some(path) = settings_path() {
+        if let Some(parent) = path.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            eprintln!("failed to create language settings directory: {error}");
+            return;
+        }
+        if let Err(error) = fs::write(path, language.locale()) {
+            eprintln!("failed to persist language preference: {error}");
+        }
+    }
+}
+
+impl Language {
+    /// Return the stable locale identifier used by both translation catalogs.
+    pub(crate) const fn locale(self) -> &'static str {
+        match self {
+            Self::English => "en",
+            Self::Chinese => "zh-CN",
+        }
+    }
+}
+
+fn apply(language: Language) {
+    let locale = language.locale();
     rust_i18n::set_locale(locale);
     gpui_kit::component::set_locale(locale);
 }
