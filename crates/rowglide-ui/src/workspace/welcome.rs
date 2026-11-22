@@ -69,7 +69,7 @@ impl Workspace {
                                 div()
                                     .text_3xl()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Rowglide"),
+                                    .child("RowGlide"),
                             )
                             .child(
                                 div()

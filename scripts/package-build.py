@@ -40,14 +40,14 @@ def package(root: Path, target: str) -> Path:
         staging.mkdir()
         destination = staging / executable
         if macos:
-            contents = staging / "Rowglide.app" / "Contents"
+            contents = staging / "RowGlide.app" / "Contents"
             (contents / "MacOS").mkdir(parents=True)
             destination = contents / "MacOS" / executable
             with (contents / "Info.plist").open("wb") as stream:
                 plistlib.dump(
                     {
-                        "CFBundleName": "Rowglide",
-                        "CFBundleDisplayName": "Rowglide",
+                        "CFBundleName": "RowGlide",
+                        "CFBundleDisplayName": "RowGlide",
                         "CFBundleIdentifier": "dev.rowglide.app",
                         "CFBundleExecutable": "rowglide",
                         "CFBundlePackageType": "APPL",

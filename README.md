@@ -47,8 +47,8 @@ section. Artifacts are retained for 30 days and contain a second archive:
 | --- | --- | --- |
 | Linux x64 | `rowglide-x86_64-unknown-linux-gnu` | `.tar.gz` with `rowglide` |
 | Windows x64 | `rowglide-x86_64-pc-windows-msvc` | `.zip` with `rowglide.exe` |
-| macOS Apple Silicon | `rowglide-aarch64-apple-darwin` | `.tar.gz` with `Rowglide.app` |
-| macOS Intel | `rowglide-x86_64-apple-darwin` | `.tar.gz` with `Rowglide.app` |
+| macOS Apple Silicon | `rowglide-aarch64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
+| macOS Intel | `rowglide-x86_64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
 
 Extract both archives before running. Unix archives retain executable permissions.
 Each package includes the license, this README, and `build-info.json` identifying
@@ -87,7 +87,7 @@ macOS development bundle (requires Rust and Xcode command-line tools):
 
 ```sh
 sh scripts/bundle-macos.sh
-open target/Rowglide.app
+open target/RowGlide.app
 ```
 
 Use **Open files…** to select local Parquet files (`.parquet` or `.pq`). Files open
