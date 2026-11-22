@@ -1,6 +1,7 @@
 //! Searchable SQL reference for read-only DuckDB exploration of `current_file`.
 
 use crate::{i18n::tr, theme};
+use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
@@ -148,6 +149,8 @@ const SECTIONS: &[Section] = &[
 struct SqlHelp {
     /// Search field used to filter section titles, examples and notes.
     search: Entity<InputState>,
+    /// Shared offset and viewport for the examples and their vertical scrollbar.
+    content_scroll: ScrollHandle,
     /// Keeps the page reactive while the search field changes.
     _search_subscription: Option<Subscription>,
 }
@@ -172,6 +175,7 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("sql.help_search")));
         let help = cx.new(|_| SqlHelp {
             search: search.clone(),
+            content_scroll: ScrollHandle::new(),
             _search_subscription: None,
         });
         let help_id = help.entity_id();
@@ -230,42 +234,62 @@ impl Render for SqlHelp {
             )
             .child(
                 div()
-                    .id("sql-help-content")
+                    .flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_5()
-                    .children(SECTIONS.iter().filter_map(|section| {
-                        let entries: Vec<_> = section
-                            .entries
-                            .iter()
-                            .filter(|entry| {
-                                query.is_empty()
-                                    || [entry.title, entry.sql, entry.note, section.title]
-                                        .iter()
-                                        .any(|text| text.to_lowercase().contains(&query))
-                            })
-                            .collect();
-                        if entries.is_empty() {
-                            return None;
-                        }
-                        Some(
-                            div()
-                                .mb_6()
-                                .child(
+                    .child(
+                        div()
+                            .id("sql-help-content")
+                            .flex_1()
+                            .min_h_0()
+                            .track_scroll(&self.content_scroll)
+                            .overflow_y_scroll()
+                            .p_5()
+                            .children(SECTIONS.iter().filter_map(|section| {
+                                let entries: Vec<_> = section
+                                    .entries
+                                    .iter()
+                                    .filter(|entry| {
+                                        query.is_empty()
+                                            || [entry.title, entry.sql, entry.note, section.title]
+                                                .iter()
+                                                .any(|text| text.to_lowercase().contains(&query))
+                                    })
+                                    .collect();
+                                if entries.is_empty() {
+                                    return None;
+                                }
+                                Some(
                                     div()
-                                        .text_lg()
-                                        .font_weight(FontWeight::BOLD)
-                                        .mb_2()
-                                        .child(section.title),
+                                        .mb_6()
+                                        .child(
+                                            div()
+                                                .text_lg()
+                                                .font_weight(FontWeight::BOLD)
+                                                .mb_2()
+                                                .child(section.title),
+                                        )
+                                        .children(entries.into_iter().map(|entry| {
+                                            render_entry(entry, cx).into_any_element()
+                                        })),
                                 )
-                                .children(
-                                    entries
-                                        .into_iter()
-                                        .map(|entry| render_entry(entry, cx).into_any_element()),
-                                ),
-                        )
-                    })),
+                            })),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .bottom_0()
+                            .w(Scrollbar::width())
+                            .child(
+                                Scrollbar::vertical(&self.content_scroll)
+                                    .id("sql-help-scrollbar")
+                                    .viewport_from_layout()
+                                    .mode(ScrollbarMode::Always),
+                            ),
+                    ),
             )
     }
 }
