@@ -82,6 +82,7 @@
     "help_rules": "Use current_file as the table name. Text uses single quotes, column names use double quotes, and NULL requires IS NULL or IS NOT NULL. SQL results are loaded in full; add LIMIT when trying a large query.",
     "help_search": "Search SQL examples",
     "help_copy": "Copy SQL",
+    "help_examples": "%{count} examples",
     "help": "Query current_file with SELECT or WITH. All returned rows are loaded; Cancel stops execution.",
     "loading": "%{rows} rows loaded · Loading…",
     "complete": "%{rows} rows · Complete",

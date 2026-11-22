@@ -7,6 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 /// One compact SQL example shown in the handbook.
@@ -246,35 +247,66 @@ impl Render for SqlHelp {
                             .track_scroll(&self.content_scroll)
                             .overflow_y_scroll()
                             .p_5()
-                            .children(SECTIONS.iter().filter_map(|section| {
-                                let entries: Vec<_> = section
-                                    .entries
-                                    .iter()
-                                    .filter(|entry| {
-                                        query.is_empty()
-                                            || [entry.title, entry.sql, entry.note, section.title]
+                            .children(SECTIONS.iter().enumerate().filter_map(
+                                |(section_index, section)| {
+                                    let entries: Vec<_> = section
+                                        .entries
+                                        .iter()
+                                        .filter(|entry| {
+                                            query.is_empty()
+                                                || [
+                                                    entry.title,
+                                                    entry.sql,
+                                                    entry.note,
+                                                    section.title,
+                                                ]
                                                 .iter()
                                                 .any(|text| text.to_lowercase().contains(&query))
-                                    })
-                                    .collect();
-                                if entries.is_empty() {
-                                    return None;
-                                }
-                                Some(
-                                    div()
-                                        .mb_6()
-                                        .child(
-                                            div()
-                                                .text_lg()
-                                                .font_weight(FontWeight::BOLD)
-                                                .mb_2()
-                                                .child(section.title),
-                                        )
-                                        .children(entries.into_iter().map(|entry| {
-                                            render_entry(entry, cx).into_any_element()
-                                        })),
-                                )
-                            })),
+                                        })
+                                        .collect();
+                                    if entries.is_empty() {
+                                        return None;
+                                    }
+                                    Some(
+                                        div()
+                                            .mb_8()
+                                            .when(section_index > 0, |section| {
+                                                section
+                                                    .border_t_1()
+                                                    .border_color(cx.theme().border)
+                                                    .pt_6()
+                                            })
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2()
+                                                    .mb_3()
+                                                    .pl_3()
+                                                    .border_l_2()
+                                                    .border_color(cx.theme().accent)
+                                                    .child(
+                                                        div()
+                                                            .text_lg()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .child(section.title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(tr!(
+                                                                "sql.help_examples",
+                                                                count = entries.len()
+                                                            )),
+                                                    ),
+                                            )
+                                            .children(entries.into_iter().map(|entry| {
+                                                render_entry(entry, cx).into_any_element()
+                                            })),
+                                    )
+                                },
+                            )),
                     )
                     .child(
                         div()
@@ -301,6 +333,7 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
     div()
         .mb_3()
         .p_3()
+        .bg(cx.theme().background)
         .border_1()
         .border_color(cx.theme().border)
         .rounded_md()
