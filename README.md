@@ -142,6 +142,13 @@ in the user's configuration directory and restored on the next launch. System
 appearance changes update the open window while Follow System is active.
 App-owned surfaces and GPUI Kit controls use the same active semantic theme.
 
+## SQL quick reference
+
+The Help menu opens a searchable SQL quick reference for read-only DuckDB
+exploration. It covers selection, filtering, grouping, sorting, safe casts,
+text cleanup, and nested Parquet values. Examples use the `current_file` table
+name and can be copied directly into the SQL editor.
+
 ## Copying cells
 
 Right-click a table cell or an inspector node and choose **Copy value** or

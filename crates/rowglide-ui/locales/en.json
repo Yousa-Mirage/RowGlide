@@ -9,7 +9,8 @@
     "theme": "Theme",
     "follow_system": "Follow System",
     "light": "Light",
-    "dark": "Dark"
+    "dark": "Dark",
+    "sql_help": "SQL Quick Reference"
   },
   "welcome": {
     "subtitle": "Explore your data, one file at a time.",
@@ -76,6 +77,11 @@
   },
   "sql": {
     "run": "Run query",
+    "help_title": "SQL Quick Reference",
+    "help_intro": "Read-only DuckDB examples for exploring the current Parquet file.",
+    "help_rules": "Use current_file as the table name. Text uses single quotes, column names use double quotes, and NULL requires IS NULL or IS NOT NULL. SQL results are loaded in full; add LIMIT when trying a large query.",
+    "help_search": "Search SQL examples",
+    "help_copy": "Copy SQL",
     "help": "Query current_file with SELECT or WITH. All returned rows are loaded; Cancel stops execution.",
     "loading": "%{rows} rows loaded · Loading…",
     "complete": "%{rows} rows · Complete",

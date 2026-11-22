@@ -9,7 +9,8 @@
     "theme": "主题",
     "follow_system": "跟随系统",
     "light": "浅色",
-    "dark": "深色"
+    "dark": "深色",
+    "sql_help": "SQL 速查"
   },
   "welcome": {
     "subtitle": "打开文件，轻松探索数据。",
@@ -76,6 +77,11 @@
   },
   "sql": {
     "run": "执行查询",
+    "help_title": "SQL 速查",
+    "help_intro": "用于探索当前 Parquet 文件的只读 DuckDB 示例。",
+    "help_rules": "表名固定为 current_file。文本使用单引号，列名使用双引号，NULL 必须使用 IS NULL 或 IS NOT NULL。SQL 结果会完整加载，处理大文件时建议加上 LIMIT。",
+    "help_search": "搜索 SQL 示例",
+    "help_copy": "复制 SQL",
     "help": "使用 SELECT 或 WITH 查询 current_file。加载所有返回行；点击“取消”可停止执行。",
     "loading": "已加载 %{rows} 行 · 加载中…",
     "complete": "%{rows} 行 · 已完成",

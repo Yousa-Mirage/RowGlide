@@ -31,6 +31,11 @@ pub(crate) struct SetTheme(
     pub(crate) ThemePreference,
 );
 
+/// Open the built-in SQL reference window.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct OpenSqlHelp;
+
 /// Exit the entire application, including all open file tabs.
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
@@ -84,7 +89,10 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             MenuItem::action(tr!("menu.quit"), Quit),
         ]),
         themes,
-        Menu::new(tr!("menu.help")).items([MenuItem::action("GitHub", OpenRepository)]),
+        Menu::new(tr!("menu.help")).items([
+            MenuItem::action(tr!("menu.sql_help"), OpenSqlHelp),
+            MenuItem::action("GitHub", OpenRepository),
+        ]),
     ];
 
     if cfg!(target_os = "macos") {
