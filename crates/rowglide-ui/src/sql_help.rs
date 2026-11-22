@@ -181,6 +181,7 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
             size(px(1080.), px(760.)),
             cx,
         ))),
+        kind: WindowKind::Dialog,
         window_min_size: Some(size(px(720.), px(520.))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr!("sql.help_title")),
