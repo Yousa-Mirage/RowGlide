@@ -191,9 +191,12 @@ impl Render for SqlHelp {
         div()
             .id("sql-help")
             .size_full()
+            .flex()
+            .flex_col()
             .bg(cx.theme().background)
             .child(
                 div()
+                    .flex_shrink_0()
                     .p_5()
                     .border_b_1()
                     .border_color(cx.theme().border)
@@ -229,6 +232,7 @@ impl Render for SqlHelp {
                 div()
                     .id("sql-help-content")
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .p_5()
                     .children(SECTIONS.iter().filter_map(|section| {
