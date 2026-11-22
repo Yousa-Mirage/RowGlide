@@ -25,6 +25,7 @@
     "open_recent": "Open %{path}"
   },
   "common": {
+    "close": "Close",
     "ready": "Ready",
     "loading": "Loading…",
     "unavailable": "Unavailable",

@@ -25,6 +25,7 @@
     "open_recent": "打开 %{path}"
   },
   "common": {
+    "close": "关闭",
     "ready": "就绪",
     "loading": "加载中…",
     "unavailable": "不可用",

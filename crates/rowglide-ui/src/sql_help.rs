@@ -181,7 +181,7 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
             size(px(1080.), px(760.)),
             cx,
         ))),
-        kind: WindowKind::Dialog,
+        kind: WindowKind::Normal,
         window_min_size: Some(size(px(720.), px(520.))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr!("sql.help_title")),
@@ -234,9 +234,22 @@ impl Render for SqlHelp {
                     .border_color(cx.theme().border)
                     .child(
                         div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(tr!("sql.help_title")),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(tr!("sql.help_title")),
+                            )
+                            .child(
+                                Button::new("close-sql-help")
+                                    .small()
+                                    .ghost()
+                                    .label(tr!("common.close"))
+                                    .on_click(|_, window, _| window.remove_window()),
+                            ),
                     )
                     .child(
                         div()
