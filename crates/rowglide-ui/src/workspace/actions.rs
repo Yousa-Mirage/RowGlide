@@ -54,7 +54,7 @@ pub(super) fn init(cx: &mut App) {
             Find,
             Some("RowglideBrowse > Input"),
         ),
-        KeyBinding::new("tab", NextControl, Some("RowglideSql > Input")),
+        KeyBinding::new("tab", ShowCompletions, Some("RowglideSql > Input")),
         KeyBinding::new("shift-tab", PreviousControl, Some("RowglideSql > Input")),
         KeyBinding::new(
             if cfg!(target_os = "macos") {

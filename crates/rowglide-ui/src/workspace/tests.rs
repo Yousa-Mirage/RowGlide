@@ -312,9 +312,8 @@ fn editor_traversal_and_input_escape(cx: &mut TestAppContext) {
             window.render_frame(cx);
             view.read(cx).sql.focus_handle(cx).focus(window, cx);
             window.press("tab", cx);
-            assert!(view.read(cx).table.focus_handle(cx).is_focused(window));
-            window.press("shift-tab", cx);
             assert!(view.read(cx).sql.focus_handle(cx).is_focused(window));
+            window.press("escape", cx);
             window.press("shift-tab", cx);
             assert_eq!(window.find("run").focused(), Some(true));
         })?;
