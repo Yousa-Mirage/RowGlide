@@ -62,7 +62,7 @@ pub fn run(
             ))),
             window_min_size: Some(size(px(920.), px(600.))),
             titlebar: Some(TitlebarOptions {
-                title: Some("Rowglide".into()),
+                title: Some("RowGlide".into()),
                 ..Default::default()
             }),
             ..Default::default()

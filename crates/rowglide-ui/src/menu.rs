@@ -114,7 +114,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
 
     if cfg!(target_os = "macos") {
         // AppKit uses the first submenu as the application menu; keep File in its own slot.
-        cx.set_menus(std::iter::once(Menu::new("Rowglide")).chain(menus));
+        cx.set_menus(std::iter::once(Menu::new("RowGlide")).chain(menus));
     } else {
         base::GlobalState::global_mut(cx)
             .set_app_menus(menus.into_iter().map(Menu::owned).collect());
