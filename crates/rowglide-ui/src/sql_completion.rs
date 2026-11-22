@@ -1,9 +1,10 @@
 //! Context-aware SQL completion for the DuckDB editor.
 
-use gpui_kit::component::input::{CompletionProvider, EditorState, Rope};
+use gpui_kit::component::input::{CompletionProvider, EditorState, Rope, RopeExt};
 use gpui_kit::{App, Task, Window};
 use lsp_types::{
-    CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, InsertTextFormat,
+    CompletionContext, CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit,
+    InsertTextFormat, TextEdit,
 };
 use rowglide_core::Source;
 use std::rc::Rc;
@@ -170,7 +171,18 @@ impl CompletionProvider for SqlCompletionProvider {
         _cx: &mut App,
     ) -> Task<anyhow::Result<CompletionResponse>> {
         let source = text.to_string();
-        let (_, items) = self.matching_items(&source, offset);
+        let (start, mut items) = self.matching_items(&source, offset);
+        let range = lsp_types::Range {
+            start: text.offset_to_position(start),
+            end: text.offset_to_position(offset.min(text.len())),
+        };
+        for completion in &mut items {
+            let new_text = completion
+                .insert_text
+                .clone()
+                .unwrap_or_else(|| completion.label.clone());
+            completion.text_edit = Some(CompletionTextEdit::Edit(TextEdit { range, new_text }));
+        }
         let _ = trigger;
         Task::ready(Ok(CompletionResponse::Array(items)))
     }
