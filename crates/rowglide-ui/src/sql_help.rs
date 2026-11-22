@@ -339,9 +339,25 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
         .rounded_md()
         .child(
             div()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(entry.title),
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .child(entry.title),
+                )
+                .child(
+                    Button::new(format!("copy-sql-{}", entry.title))
+                        .small()
+                        .ghost()
+                        .label(tr!("sql.help_copy"))
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
+                        }),
+                ),
         )
         .child(
             div()
@@ -358,16 +374,5 @@ fn render_entry(entry: &Entry, cx: &mut Context<SqlHelp>) -> impl IntoElement {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(entry.note),
-        )
-        .child(
-            div().mt_2().child(
-                Button::new(format!("copy-sql-{}", entry.title))
-                    .small()
-                    .ghost()
-                    .label(tr!("sql.help_copy"))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
-                    }),
-            ),
         )
 }
