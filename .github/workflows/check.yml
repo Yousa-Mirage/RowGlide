@@ -46,6 +46,9 @@ jobs:
           key: ci-ubuntu-24.04
           cache-workspace-crates: false
 
+      - name: Check restored DuckDB sources
+        run: bash scripts/check-duckdb-cache.sh "target"
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 

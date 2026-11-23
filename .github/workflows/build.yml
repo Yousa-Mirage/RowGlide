@@ -68,6 +68,9 @@ jobs:
           key: ${{ matrix.target }}-release
           cache-workspace-crates: false
 
+      - name: Check restored DuckDB sources
+        run: bash scripts/check-duckdb-cache.sh "target/${{ matrix.target }}"
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
