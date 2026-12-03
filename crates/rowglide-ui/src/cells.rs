@@ -4,7 +4,7 @@ use crate::i18n::{tr, tr_string};
 use gpui_kit::SharedString;
 
 use arrow_array::{
-    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float64Array, Int64Array, LargeListArray,
+    Array, ArrayRef, BooleanArray, FixedSizeListArray, Int64Array, LargeListArray,
     LargeStringArray, ListArray, MapArray, StringArray, StringViewArray, StructArray,
 };
 
@@ -12,8 +12,8 @@ use arrow_array::{
 ///
 /// `row` is an index within `array`; out-of-range rows yield an empty string and
 /// nulls yield `null`. Text/fallback strings are limited to 240 Unicode characters,
-/// Float64 values use two decimal places, and nested values show counts. Unsupported
-/// scalar types use Arrow formatting, falling back to the type name on failure.
+/// and nested values show counts. Numbers and other scalar types use Arrow
+/// formatting at full precision, falling back to the type name on failure.
 /// This is a display summary, not a lossless value export.
 pub(crate) fn summary(array: &ArrayRef, row: usize) -> String {
     if row >= array.len() {
@@ -45,10 +45,6 @@ pub(crate) fn summary(array: &ArrayRef, row: usize) -> String {
     }
     if let Some(a) = array.as_any().downcast_ref::<Int64Array>() {
         return a.value(row).to_string();
-    }
-
-    if let Some(a) = array.as_any().downcast_ref::<Float64Array>() {
-        return format!("{:.2}", a.value(row));
     }
 
     if let Some(a) = array.as_any().downcast_ref::<BooleanArray>() {
@@ -154,7 +150,7 @@ pub(crate) fn type_label(data_type: &arrow_schema::DataType) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::summary;
-    use arrow_array::{ArrayRef, TimestampMicrosecondArray};
+    use arrow_array::{Array, ArrayRef, Float32Array, Float64Array, TimestampMicrosecondArray};
     use std::sync::Arc;
 
     /// Build a one-row microsecond timestamp for 2024-01-02 03:04:05 UTC in `zone`.
@@ -174,5 +170,26 @@ mod tests {
             summary(&timestamp("+08:00"), 0),
             "2024-01-02T11:04:05+08:00"
         );
+    }
+
+    /// Float64 keeps full precision like Float32 and copying; nothing rounds to 0.00.
+    #[test]
+    fn floats_display_full_precision() {
+        let doubles: ArrayRef = Arc::new(Float64Array::from(vec![
+            0.001,
+            1.5e20,
+            2.5,
+            1.0 / 3.0,
+            f64::NAN,
+        ]));
+        let shown = (0..doubles.len())
+            .map(|row| summary(&doubles, row))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            shown,
+            ["0.001", "1.5e20", "2.5", "0.3333333333333333", "NaN"]
+        );
+        let single: ArrayRef = Arc::new(Float32Array::from(vec![0.001_f32]));
+        assert_eq!(summary(&single, 0), shown[0]);
     }
 }
