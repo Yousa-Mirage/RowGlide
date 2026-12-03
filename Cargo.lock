@@ -6449,6 +6449,7 @@ dependencies = [
  "rowglide-core",
  "rowglide-ui",
  "sysinfo 0.40.3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

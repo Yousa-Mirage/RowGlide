@@ -9,6 +9,20 @@ mod config;
 use rowglide_core::{DuckDbBackend, QueryError, ResultStore, cleanup_temporary_storage};
 use std::sync::Arc;
 
+/// Fatal startup failure reported before the GUI opens.
+///
+/// Configuration and result-store failures remain separately typed so the process
+/// exit message preserves the original cause instead of a flattened query error.
+#[derive(Debug, thiserror::Error)]
+enum StartupError {
+    /// An environment override for result-cache budgets was malformed.
+    #[error(transparent)]
+    Config(#[from] config::ConfigError),
+    /// The shared SQL result store rejected its budgets or could not start.
+    #[error(transparent)]
+    Results(#[from] QueryError),
+}
+
 /// Construct the local-file DuckDB backend and start the native UI on the main thread.
 ///
 /// Backend selection happens here so the UI can also be launched with another
@@ -16,7 +30,7 @@ use std::sync::Arc;
 /// Startup cache recovery runs in the background and preserves other live instances.
 /// Parse startup paths first so help, version and argument errors do not initialize
 /// the backend or GUI. File validation and loading belong to the UI's background opener.
-fn main() -> Result<(), QueryError> {
+fn main() -> Result<(), StartupError> {
     let files = match arguments::files(std::env::args_os()) {
         Ok(files) => files,
         Err(exit) if exit.status.is_ok() => {

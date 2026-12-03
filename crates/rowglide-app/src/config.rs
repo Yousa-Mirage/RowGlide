@@ -1,13 +1,33 @@
 //! Startup SQL cache policy and validated environment overrides.
 
-use rowglide_core::{CacheLimits, QueryError};
+use rowglide_core::CacheLimits;
 use std::{env, ffi::OsStr};
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
+
+/// Invalid startup cache override supplied through an environment variable.
+///
+/// Configuration failures are distinct from query failures; each variant names the
+/// variable so startup can report exactly which override must be corrected.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ConfigError {
+    /// The value is not valid UTF-8, not a plain positive integer, or overflows bytes.
+    #[error("{name} must be a positive integer within the supported byte range")]
+    InvalidSize {
+        /// Environment variable whose value was rejected.
+        name: &'static str,
+    },
+    /// The byte count is valid but cannot be represented by this platform's `usize`.
+    #[error("{name} exceeds this platform's address range")]
+    AddressRange {
+        /// Environment variable whose value was rejected.
+        name: &'static str,
+    },
+}
 
 /// Detect total RAM once and apply explicit cache overrides before opening the GUI.
 /// Detection failure uses 512 MiB; malformed overrides fail startup with a named error.
 /// Only RAM is refreshed, avoiding an unnecessary system-wide process scan.
-pub(crate) fn cache_limits() -> Result<CacheLimits, QueryError> {
+pub(crate) fn cache_limits() -> Result<CacheLimits, ConfigError> {
     let total = match System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
     ) {
@@ -30,13 +50,11 @@ fn configured_limits(
     total: Option<u64>,
     memory: Option<&OsStr>,
     disk: Option<&OsStr>,
-) -> Result<CacheLimits, QueryError> {
+) -> Result<CacheLimits, ConfigError> {
     let mut limits = CacheLimits::for_total_memory(total);
     if let Some(bytes) = parse_bytes("ROWGLIDE_MEMORY_LIMIT_MIB", memory, 1 << 20)? {
-        limits.memory_bytes = usize::try_from(bytes).map_err(|_| {
-            QueryError::Invalid(
-                "ROWGLIDE_MEMORY_LIMIT_MIB exceeds this platform's address range".into(),
-            )
+        limits.memory_bytes = usize::try_from(bytes).map_err(|_| ConfigError::AddressRange {
+            name: "ROWGLIDE_MEMORY_LIMIT_MIB",
         })?;
     }
     if let Some(bytes) = parse_bytes("ROWGLIDE_DISK_LIMIT_GIB", disk, 1 << 30)? {
@@ -47,7 +65,11 @@ fn configured_limits(
 
 /// Parse an optional positive integer in fixed binary units without silently using defaults.
 /// Invalid encoding, non-integer text, zero and multiplication overflow are explicit errors.
-fn parse_bytes(name: &str, value: Option<&OsStr>, unit: u64) -> Result<Option<u64>, QueryError> {
+fn parse_bytes(
+    name: &'static str,
+    value: Option<&OsStr>,
+    unit: u64,
+) -> Result<Option<u64>, ConfigError> {
     let Some(value) = value else {
         return Ok(None);
     };
@@ -63,11 +85,7 @@ fn parse_bytes(name: &str, value: Option<&OsStr>, unit: u64) -> Result<Option<u6
                 .checked_mul(unit)
                 .filter(|bytes| *bytes > 0)
         })
-        .ok_or_else(|| {
-            QueryError::Invalid(format!(
-                "{name} must be a positive integer within the supported byte range"
-            ))
-        })?;
+        .ok_or(ConfigError::InvalidSize { name })?;
     Ok(Some(bytes))
 }
 
@@ -77,7 +95,7 @@ mod tests {
 
     /// Automatic policy scales with RAM while explicit overrides replace only their own field.
     #[test]
-    fn automatic_and_explicit_limits() -> Result<(), QueryError> {
+    fn automatic_and_explicit_limits() -> Result<(), ConfigError> {
         let automatic = configured_limits(Some(64 << 30), None, None)?;
         assert_eq!(automatic.memory_bytes as u64, 4 << 30);
         assert_eq!(automatic.disk_bytes, 32 << 30);

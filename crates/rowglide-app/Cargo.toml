@@ -10,6 +10,7 @@ argh.workspace = true
 rowglide-core.workspace = true
 rowglide-ui.workspace = true
 sysinfo.workspace = true
+thiserror.workspace = true
 
 [[bin]]
 name = "rowglide"
