@@ -68,11 +68,8 @@ impl Workspace {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        tab.browse_result.request.stop(stamp);
-        tab.sql_result.request.stop(stamp);
-        if let Some(result) = &tab.sql_result.sql_result {
-            result.cancel();
-        }
+        tab.stop_mode(TabMode::Browse, stamp);
+        tab.stop_mode(TabMode::Sql, stamp);
     }
 
     /// Whether the displayed tab mode has a Browse page or SQL result in progress.
@@ -636,10 +633,7 @@ impl Workspace {
         }
         self.save_session(cx);
         if let Some(tab) = self.active_tab_mut() {
-            tab.mode = match tab.mode {
-                TabMode::Browse => TabMode::Sql,
-                TabMode::Sql => TabMode::Browse,
-            };
+            tab.mode = tab.mode.other();
         }
         self.restore_session(window, cx);
     }

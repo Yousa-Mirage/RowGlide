@@ -21,6 +21,16 @@ pub(super) enum TabMode {
     Sql,
 }
 
+impl TabMode {
+    /// The other mode of the same tab.
+    pub(super) fn other(self) -> Self {
+        match self {
+            Self::Browse => Self::Sql,
+            Self::Sql => Self::Browse,
+        }
+    }
+}
+
 /// Identity of the only background request allowed to update the active view.
 ///
 /// Generation changes invalidate replaced/cancelled requests. Stable source IDs and
@@ -245,6 +255,22 @@ impl TabState {
         match mode {
             TabMode::Browse => &self.browse_result,
             TabMode::Sql => &self.sql_result,
+        }
+    }
+
+    /// Cancel `mode`'s request, invalidating late completions with `stamp`.
+    ///
+    /// A SQL result retained in this tab stops generating; retained pages and rows stay
+    /// available. A displayed SQL result lives in the shared table instead and is
+    /// cancelled through `Workspace::cancel`.
+    pub(super) fn stop_mode(&mut self, mode: TabMode, stamp: u64) {
+        let state = match mode {
+            TabMode::Browse => &mut self.browse_result,
+            TabMode::Sql => &mut self.sql_result,
+        };
+        state.request.stop(stamp);
+        if let Some(result) = &state.sql_result {
+            result.cancel();
         }
     }
 

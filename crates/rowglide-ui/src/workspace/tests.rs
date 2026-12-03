@@ -971,3 +971,30 @@ fn empty_workspace_ignores_tab_actions(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// A file change stops the active tab's background mode as well as its displayed one.
+///
+/// Work running in the hidden mode would otherwise hold an engine slot until the
+/// end-of-stream file check failed.
+#[gpui_kit::test]
+fn changed_file_stops_both_modes_of_active_tab(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, _, cx| {
+            view.update(cx, |view, cx| {
+                let stamp = view.next_generation();
+                let tab = view.current_mut();
+                // The tab shows SQL while a Browse page is still loading in the background.
+                tab.mode = TabMode::Sql;
+                let browse = tab.browse_result.request.restart(stamp);
+                let source = tab.source.id;
+                view.mark_changed(&[source], cx);
+                assert!(browse.check().is_err());
+                assert!(!view.current().browse_result.request.busy);
+                assert!(view.current().changed);
+            });
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

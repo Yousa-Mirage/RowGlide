@@ -3,7 +3,10 @@
 #[cfg(test)]
 mod tests;
 
-use super::{Workspace, state::TabState};
+use super::{
+    Workspace,
+    state::{TabMode, TabState},
+};
 use crate::i18n::tr;
 use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, WindowExt, button::Button, notification::Notification,
@@ -77,24 +80,23 @@ impl Workspace {
 
     /// Latch warnings per source and cancel reads while preserving retained data.
     ///
-    /// The active tab cancels through the normal UI path; hidden changed tabs stop their
-    /// Browse and SQL requests directly. Closed IDs and repeated samples do nothing;
-    /// inactive tabs keep their own warning.
+    /// The active tab's displayed mode cancels through the normal UI path; its other
+    /// mode and hidden changed tabs stop their requests directly. Closed IDs and repeated
+    /// samples do nothing; inactive tabs keep their own warning.
     pub(super) fn mark_changed(&mut self, sources: &[usize], cx: &mut Context<Self>) {
         let mut active_changed = false;
-        let mut hidden = Vec::new();
+        let stamp = self.next_generation();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             if sources.contains(&tab.source.id) && !tab.changed {
                 tab.changed = true;
                 if index == self.active_tab {
                     active_changed = true;
+                    tab.stop_mode(tab.mode.other(), stamp);
                 } else {
-                    hidden.push(index);
+                    tab.stop_mode(TabMode::Browse, stamp);
+                    tab.stop_mode(TabMode::Sql, stamp);
                 }
             }
-        }
-        for index in hidden {
-            self.stop_requests(index);
         }
         if active_changed {
             if self.busy() {
