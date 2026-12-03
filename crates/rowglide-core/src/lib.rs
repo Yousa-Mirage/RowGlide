@@ -20,7 +20,7 @@ pub use backend::{Backend, BatchCursor, Cancellation, QueryError};
 pub use duckdb::DuckDbBackend;
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
-pub use model::{Preview, Query, Sort, Source, SourceFormat};
+pub use model::{BrowseQuery, Preview, Query, Sort, Source, SourceFormat, SqlQuery};
 pub use pagination::{BrowsePage, PageResult};
 
 mod session;

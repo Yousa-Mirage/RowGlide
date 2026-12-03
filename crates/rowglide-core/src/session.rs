@@ -119,6 +119,7 @@ fn produce(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BrowseQuery;
     use crate::MockBackend;
 
     /// Schema precedes batches and explicit completion follows every row, including empty data.
@@ -127,11 +128,11 @@ mod tests {
         for (source, expected) in [(0, 1000), (2, 0)] {
             let session = QuerySession::start(
                 Arc::new(MockBackend),
-                Query {
+                Query::Browse(BrowseQuery {
                     source,
                     limit: Some(1000),
-                    ..Query::default()
-                },
+                    ..BrowseQuery::default()
+                }),
                 Cancellation::default(),
             )?;
             assert!(matches!(session.next_blocking()?, SessionEvent::Schema(_)));

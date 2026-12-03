@@ -5,17 +5,21 @@ use crate::i18n::tr_string;
 
 use super::{Workspace, state::TabMode};
 use gpui_kit::*;
-use rowglide_core::{QueryError, QueryResult, ResultLimits, ResultPhase, ResultSnapshot};
+use rowglide_core::{Query, QueryError, QueryResult, ResultLimits, ResultPhase, ResultSnapshot};
 use std::{sync::Arc, time::Duration};
 
 impl Workspace {
     /// Start continuous SQL generation and attach its cache to the active table.
     /// Propagate startup errors to the query UI boundary; execution errors arrive in snapshots.
-    pub(super) fn start_sql(&mut self, cx: &mut Context<Self>) -> Result<(), QueryError> {
+    pub(super) fn start_sql(
+        &mut self,
+        query: Query,
+        cx: &mut Context<Self>,
+    ) -> Result<(), QueryError> {
         let result = QueryResult::start(
             self.results.clone(),
             self.backend.clone(),
-            self.query.clone(),
+            query,
             self.cancellation.clone(),
             ResultLimits::default(),
         )?;

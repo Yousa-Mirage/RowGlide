@@ -36,7 +36,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rowglide_core::{Backend, BrowsePage, Cancellation, Query};
+use rowglide_core::{Backend, BrowsePage, BrowseQuery, Cancellation};
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
 /// Identifies which right-side panel a divider drag resizes.
@@ -76,8 +76,8 @@ pub(crate) struct Workspace {
     recent_revision: u64,
     /// Index of the selected session; only accessed when tabs is nonempty.
     active_tab: usize,
-    /// Current request candidate; the tab retains the last successfully applied Browse query.
-    query: Query,
+    /// Browse request candidate; the tab retains the last successfully applied Browse query.
+    query: BrowseQuery,
 
     // Persistent GPUI controls and subscriptions.
     /// Menu bar beneath the native title bar on platforms without a system menu bar.
@@ -327,7 +327,7 @@ impl Workspace {
             recent_store,
             recent_revision: 0,
             active_tab: 0,
-            query: Query::default(),
+            query: BrowseQuery::default(),
             backend,
             results,
             table,
@@ -370,7 +370,7 @@ impl Workspace {
         };
 
         if !this.tabs.is_empty() {
-            this.query = this.active_tab().active_query();
+            this.query = this.active_tab().browse.clone();
             this.sync_controls_from_tab(window, cx);
             let source = Some(&this.active_tab().source);
             crate::sql_completion::install(&this.sql, source, cx);

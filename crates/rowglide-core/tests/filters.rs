@@ -1,6 +1,7 @@
 //! Typed predicate execution against real Parquet, including exact values and SQL isolation.
 
 use arrow_array::{Array, UInt64Array};
+use rowglide_core::BrowseQuery;
 use rowglide_core::{
     Backend, BrowsePage, Cancellation, CompareOp, DuckDbBackend, FilterCondition, FilterError,
     FilterValue, Query, QueryError,
@@ -23,7 +24,7 @@ fn fixture(path: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 /// Execute a Browse request and return source IDs without relying on formatting.
-fn ids(backend: &dyn Backend, query: Query) -> Result<Vec<u64>, Box<dyn Error>> {
+fn ids(backend: &dyn Backend, query: BrowseQuery) -> Result<Vec<u64>, Box<dyn Error>> {
     let page = BrowsePage::new(query.limit.unwrap_or(100), query.offset)?.load(
         backend,
         query,
@@ -125,10 +126,10 @@ fn exact_types_and_nulls() -> Result<(), Box<dyn Error>> {
         assert_eq!(
             ids(
                 &backend,
-                Query {
+                BrowseQuery {
                     source: source.id,
                     filters: vec![condition.clone()],
-                    ..Query::default()
+                    ..BrowseQuery::default()
                 }
             )?,
             expected,
@@ -146,29 +147,17 @@ fn predicates_precede_paging_and_sql_is_independent() -> Result<(), Box<dyn Erro
     fixture(&path)?;
     let backend = DuckDbBackend::default();
     let source = backend.open(&path, Cancellation::default())?;
-    let query = Query {
+    let query = BrowseQuery {
         source: source.id,
         search: " London ".into(),
         filters: vec![compare(6, CompareOp::Equals, FilterValue::Boolean(false))],
         limit: Some(1),
-        ..Query::default()
+        ..BrowseQuery::default()
     };
     assert_eq!(ids(&backend, query.clone())?, vec![u64::MAX]);
-    assert!(ids(&backend, Query { offset: 1, ..query })?.is_empty());
+    assert!(ids(&backend, BrowseQuery { offset: 1, ..query })?.is_empty());
     let cursor = backend.query(
-        Query {
-            source: source.id,
-            sql: Some("SELECT * FROM current_file".into()),
-            schema_revision: 99,
-            filters: vec![FilterCondition::IsNull {
-                column: 999,
-                negated: false,
-            }],
-            search: "missing".into(),
-            limit: Some(0),
-            offset: 999,
-            ..Query::default()
-        },
+        Query::sql(source.id, "SELECT * FROM current_file"),
         Cancellation::default(),
     )?;
     assert_eq!(
@@ -188,11 +177,12 @@ fn no_text_columns() -> Result<(), Box<dyn Error>> {
     let source = backend.open(&path, Cancellation::default())?;
     assert!(matches!(
         backend.query(
-            Query {
+            BrowseQuery {
                 source: source.id,
                 search: "1".into(),
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }
+            .into(),
             Cancellation::default()
         ),
         Err(QueryError::Filter(FilterError::NoTextColumns))
@@ -213,7 +203,7 @@ fn hostile_identifiers_and_zoned_time() -> Result<(), Box<dyn Error>> {
     conn.execute_batch("COPY (SELECT 1::UBIGINT AS id, 'x'' OR true --' AS \"a\"\"b\", TIMESTAMPTZ '2026-01-01 00:00:00.123456+00' AS moment) TO (getvariable('output')) (FORMAT PARQUET)")?;
     let backend = DuckDbBackend::default();
     let source = backend.open(&path, Cancellation::default())?;
-    let query = Query {
+    let query = BrowseQuery {
         source: source.id,
         filters: vec![
             compare(
@@ -227,7 +217,7 @@ fn hostile_identifiers_and_zoned_time() -> Result<(), Box<dyn Error>> {
                 FilterValue::Timestamp("2026-01-01T08:00:00.123456+08:00".into()),
             ),
         ],
-        ..Query::default()
+        ..BrowseQuery::default()
     };
     assert_eq!(ids(&backend, query.clone())?, vec![1]);
     let mut nonmatch = query.clone();
@@ -244,7 +234,7 @@ fn hostile_identifiers_and_zoned_time() -> Result<(), Box<dyn Error>> {
         FilterValue::Timestamp("2026-01-01T00:00:00.123456789Z".into()),
     );
     assert!(matches!(
-        backend.query(lossy, Cancellation::default()),
+        backend.query(lossy.into(), Cancellation::default()),
         Err(QueryError::Filter(_))
     ));
     Ok(())
@@ -267,28 +257,29 @@ fn empty_source_still_validates_filters() -> Result<(), Box<dyn Error>> {
     assert!(
         ids(
             &backend,
-            Query {
+            BrowseQuery {
                 source: source.id,
                 filters: vec![compare(
                     1,
                     CompareOp::Equals,
                     FilterValue::Text(String::new())
                 )],
-                ..Query::default()
+                ..BrowseQuery::default()
             }
         )?
         .is_empty()
     );
     assert!(matches!(
         backend.query(
-            Query {
+            BrowseQuery {
                 source: source.id,
                 filters: vec![FilterCondition::IsNull {
                     column: 2,
                     negated: false
                 }],
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }
+            .into(),
             Cancellation::default()
         ),
         Err(QueryError::Filter(_))
@@ -301,7 +292,7 @@ fn empty_source_still_validates_filters() -> Result<(), Box<dyn Error>> {
 fn mock_global_predicates_and_sql_isolation() -> Result<(), Box<dyn Error>> {
     use arrow_array::Int64Array;
     use rowglide_core::{MockBackend, Preview, Sort};
-    let query = Query {
+    let query = BrowseQuery {
         filters: vec![compare(
             0,
             CompareOp::GreaterThan,
@@ -313,10 +304,10 @@ fn mock_global_predicates_and_sql_isolation() -> Result<(), Box<dyn Error>> {
         }),
         limit: Some(2),
         offset: 3,
-        ..Query::default()
+        ..BrowseQuery::default()
     };
     let cancel = Cancellation::default();
-    let preview = Preview::collect(MockBackend.query(query, cancel.clone())?, &cancel)?;
+    let preview = Preview::collect(MockBackend.query(query.into(), cancel.clone())?, &cancel)?;
     let ids = preview.batches[0]
         .column(0)
         .as_any()
@@ -325,18 +316,7 @@ fn mock_global_predicates_and_sql_isolation() -> Result<(), Box<dyn Error>> {
     assert_eq!(ids.values().as_ref(), &[59997, 59996]);
     let preview = Preview::collect(
         MockBackend.query(
-            Query {
-                sql: Some("SELECT * FROM current_file LIMIT 100;".into()),
-                search: "absent".into(),
-                filters: vec![FilterCondition::IsNull {
-                    column: 999,
-                    negated: false,
-                }],
-                schema_revision: 999,
-                offset: 99999,
-                limit: Some(0),
-                ..Query::default()
-            },
+            Query::sql(0, "SELECT * FROM current_file LIMIT 100;"),
             cancel.clone(),
         )?,
         &cancel,
@@ -363,7 +343,7 @@ fn sparse_source_filtering_and_cancellation() -> Result<(), Box<dyn Error>> {
     conn.execute_batch("COPY (SELECT i::UBIGINT AS id, 'value-' || i::VARCHAR AS text FROM range(200000) t(i)) TO (getvariable('output')) (FORMAT PARQUET)")?;
     let backend = DuckDbBackend::default();
     let source = backend.open(&path, Cancellation::default())?;
-    let query = Query {
+    let query = BrowseQuery {
         source: source.id,
         filters: vec![compare(
             0,
@@ -376,11 +356,11 @@ fn sparse_source_filtering_and_cancellation() -> Result<(), Box<dyn Error>> {
         }),
         limit: Some(2),
         offset: 3,
-        ..Query::default()
+        ..BrowseQuery::default()
     };
     assert_eq!(ids(&backend, query.clone())?, vec![199996, 199995]);
     let cancel = Cancellation::default();
-    let mut cursor = backend.query(query, cancel.clone())?;
+    let mut cursor = backend.query(query.into(), cancel.clone())?;
     cancel.cancel();
     assert!(matches!(cursor.next_batch(), Err(QueryError::Cancelled)));
     Ok(())

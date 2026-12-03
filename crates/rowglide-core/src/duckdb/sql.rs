@@ -1,6 +1,6 @@
 //! SQL validation and parameterized browse queries.
 
-use crate::{Query, QueryError};
+use crate::{BrowseQuery, Query, QueryError};
 use arrow_schema::Schema;
 use duckdb::types::Value;
 use sqlparser::{ast::Statement, dialect::DuckDbDialect, parser::Parser};
@@ -15,24 +15,37 @@ pub(super) fn identifier(name: &str) -> String {
 
 /// Build SQL and ordered bind values for a Browse or explicit SQL request.
 ///
-/// Browse filters string columns, applies a source-schema sort with source-order
-/// tie breaking, then honors the requested Limit/Offset. SQL is parsed as one
-/// SELECT/WITH query and serialized without an additional row limit; Browse
-/// fields do not alter that SQL path.
-///
-/// Returns errors for invalid SQL, unsupported statement shapes, missing sort
-/// columns or ranges outside signed 64-bit integers. This validator is not a
-/// sandbox for untrusted SQL; DuckDB remains the execution authority.
+/// Browse requests go through `browse`; SQL text is validated by `validate_sql` and
+/// executed without bind values. Returns the errors of whichever path applies.
 pub(super) fn build(query: &Query, schema: &Schema) -> Result<(String, Vec<Value>), QueryError> {
-    if let Some(sql) = &query.sql {
-        let statements = Parser::parse_sql(&DuckDbDialect {}, sql)?;
-        let [Statement::Query(select)] = statements.as_slice() else {
-            return Err(QueryError::Invalid("Enter one SELECT or WITH query".into()));
-        };
-        // Execute exactly the validated query semantics, including its own LIMIT/OFFSET.
-        return Ok((select.to_string(), vec![]));
+    match query {
+        Query::Browse(query) => browse(query, schema),
+        Query::Sql(query) => Ok((validate_sql(&query.text)?, vec![])),
     }
+}
 
+/// Parse user SQL as exactly one SELECT/WITH query and return its normalized text.
+///
+/// No row limit is added; the statement keeps its own LIMIT/OFFSET semantics. Returns
+/// parser errors or an invalid-request error for other statement shapes. This
+/// validator is not a sandbox for untrusted SQL; DuckDB remains the execution authority.
+fn validate_sql(sql: &str) -> Result<String, QueryError> {
+    let statements = Parser::parse_sql(&DuckDbDialect {}, sql)?;
+    let [Statement::Query(select)] = statements.as_slice() else {
+        return Err(QueryError::Invalid("Enter one SELECT or WITH query".into()));
+    };
+    Ok(select.to_string())
+}
+
+/// Build a parameterized Browse statement over `current_file`.
+///
+/// Filters text columns, applies a source-schema sort with source-order tie breaking,
+/// then honors the requested Limit/Offset. Returns errors for invalid filters, missing
+/// sort columns or ranges outside signed 64-bit integers.
+pub(super) fn browse(
+    query: &BrowseQuery,
+    schema: &Schema,
+) -> Result<(String, Vec<Value>), QueryError> {
     let mut sql = "SELECT * FROM current_file".to_string();
     let (conditions, mut params) = super::filter::predicates(query, schema)?;
     if !conditions.is_empty() {

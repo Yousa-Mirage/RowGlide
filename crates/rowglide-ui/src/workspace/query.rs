@@ -5,7 +5,7 @@ use super::Status;
 use super::state::{BrowseDraft, PageSummary, RequestKey};
 use super::{TabMode, Workspace};
 use gpui_kit::*;
-use rowglide_core::{Backend, BrowsePage, Cancellation, Preview, Query, QueryError};
+use rowglide_core::{Backend, BrowsePage, BrowseQuery, Cancellation, Preview, QueryError};
 use std::time::Instant;
 
 /// Validate and collect one Browse page on a background worker.
@@ -13,7 +13,7 @@ use std::time::Instant;
 /// navigation metadata is created only after the complete page succeeds.
 fn load_browse(
     backend: &dyn Backend,
-    query: Query,
+    query: BrowseQuery,
     cancel: &Cancellation,
 ) -> Result<(Preview, PageSummary), QueryError> {
     let range = BrowsePage::new(
@@ -66,7 +66,7 @@ impl Workspace {
             return;
         }
         let draft = self.browse_draft(cx);
-        let validation = (|| -> Result<Query, QueryError> {
+        let validation = (|| -> Result<BrowseQuery, QueryError> {
             let page = draft.page()?;
             let conditions = draft
                 .filters
@@ -99,7 +99,7 @@ impl Workspace {
             }
             let applied = &self.active_tab().browse;
             let changed = search != applied.search || filters != applied.filters;
-            Ok(Query {
+            Ok(BrowseQuery {
                 search,
                 filters,
                 limit: Some(page.limit()),
@@ -194,6 +194,11 @@ impl Workspace {
             self.run_browse(window, cx);
             return;
         }
+        // SQL runs only an explicitly executed statement, never the unsaved draft.
+        let Some(query) = self.active_tab().sql_query() else {
+            cx.notify();
+            return;
+        };
         self.cancellation.cancel();
         self.task = None;
         self.cancellation = Cancellation::default();
@@ -228,7 +233,7 @@ impl Workspace {
             cx.notify();
         });
 
-        if let Err(error) = self.start_sql(cx) {
+        if let Err(error) = self.start_sql(query, cx) {
             self.finish_query_error(error, cx);
         }
         cx.notify();
@@ -447,7 +452,7 @@ impl Workspace {
     /// before changing the active tab or mode.
     pub(super) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.generation += 1;
-        self.query = self.active_tab().active_query();
+        self.query = self.active_tab().browse.clone();
         self.sql_open = self.active_tab().mode == TabMode::Sql;
         self.sync_controls_from_tab(window, cx);
         let source = Some(&self.active_tab().source);
@@ -532,7 +537,6 @@ impl Workspace {
         }
         let sql = self.sql.read(cx).value().to_string();
         self.active_tab_mut().last_sql = Some(sql);
-        self.query = self.active_tab().active_query();
         self.run(window, cx);
     }
 }

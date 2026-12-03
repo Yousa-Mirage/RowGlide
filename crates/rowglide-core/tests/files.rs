@@ -1,5 +1,6 @@
 use arrow_array::{Array, Int64Array};
 use duckdb::Connection;
+use rowglide_core::BrowseQuery;
 use rowglide_core::{
     Backend, Cancellation, DuckDbBackend, Preview, Query, QueryError, Sort, SourceFormat,
 };
@@ -29,7 +30,7 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     let cancel = Cancellation::default();
     let preview = Preview::collect(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
                 search: "London".into(),
                 sort: Some(Sort {
@@ -37,8 +38,8 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
                     descending: false,
                 }),
                 limit: Some(1),
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             cancel.clone(),
         )?,
         &cancel,
@@ -53,14 +54,10 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     let cancel = Cancellation::default();
     let result = Preview::collect(
         backend.query(
-            Query {
-                source: source.id,
-                sql: Some(
-                    "SELECT city, count(*) AS n FROM current_file GROUP BY city ORDER BY n DESC;"
-                        .into(),
-                ),
-                ..Query::default()
-            },
+            Query::sql(
+                source.id,
+                "SELECT city, count(*) AS n FROM current_file GROUP BY city ORDER BY n DESC;",
+            ),
             cancel.clone(),
         )?,
         &cancel,
@@ -73,25 +70,18 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     ] {
         assert!(
             backend
-                .query(
-                    Query {
-                        source: source.id,
-                        sql: Some(sql.into()),
-                        ..Query::default()
-                    },
-                    Cancellation::default()
-                )
+                .query(Query::sql(source.id, sql), Cancellation::default())
                 .is_err()
         );
     }
     let cancel = Cancellation::default();
     let empty = Preview::collect(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
                 search: "' OR true --".into(),
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             cancel.clone(),
         )?,
         &cancel,
@@ -117,14 +107,14 @@ fn parquet_nested_preview_is_bounded_and_globally_sorted() -> Result<(), Box<dyn
     let started = Instant::now();
     let preview = Preview::collect(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
                 sort: Some(Sort {
                     column: 0,
                     descending: true,
                 }),
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             cancel.clone(),
         )?,
         &cancel,
@@ -166,12 +156,10 @@ fn cancellation_interrupts_engine_and_releases_worker() -> Result<(), Box<dyn Er
     let worker_backend = backend.clone();
     let worker = thread::spawn(move || {
         let mut cursor = worker_backend.query(
-            Query {
-                sql: Some(
-                    "SELECT sum(a.i*b.i) FROM range(100000000) a(i), range(100000000) b(i)".into(),
-                ),
-                ..Query::default()
-            },
+            Query::sql(
+                0,
+                "SELECT sum(a.i*b.i) FROM range(100000000) a(i), range(100000000) b(i)",
+            ),
             token,
         )?;
         cursor.next_batch()
@@ -232,14 +220,7 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
         ("SELECT missing_column FROM current_file", false),
     ] {
         let error = backend
-            .query(
-                Query {
-                    source: source.id,
-                    sql: Some(sql.into()),
-                    ..Query::default()
-                },
-                Cancellation::default(),
-            )
+            .query(Query::sql(source.id, sql), Cancellation::default())
             .err()
             .ok_or("Invalid query unexpectedly succeeded")?;
         let cause = error.source().ok_or("Query failure lost its source")?;
@@ -254,15 +235,15 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
     let cancel = Cancellation::default();
     let preview = Preview::collect(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
                 sort: Some(Sort {
                     column: 0,
                     descending: true,
                 }),
                 offset: 2,
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             cancel.clone(),
         )?,
         &cancel,
@@ -272,11 +253,7 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
     let cancel = Cancellation::default();
     let empty = Preview::collect(
         backend.query(
-            Query {
-                source: source.id,
-                sql: Some("SELECT * FROM current_file WHERE false".into()),
-                ..Query::default()
-            },
+            Query::sql(source.id, "SELECT * FROM current_file WHERE false"),
             cancel.clone(),
         )?,
         &cancel,
@@ -304,10 +281,10 @@ fn closing_sources_preserves_other_files_and_allows_reopening() -> Result<(), Bo
     let second = backend.open(&second_path, Cancellation::default())?;
     let cancel = Cancellation::default();
     let cursor = backend.query(
-        Query {
+        Query::Browse(BrowseQuery {
             source: first.id,
-            ..Query::default()
-        },
+            ..BrowseQuery::default()
+        }),
         cancel.clone(),
     )?;
     backend.close(first.id)?;
@@ -324,10 +301,10 @@ fn closing_sources_preserves_other_files_and_allows_reopening() -> Result<(), Bo
     assert!(
         backend
             .query(
-                Query {
+                Query::Browse(BrowseQuery {
                     source: first.id,
-                    ..Query::default()
-                },
+                    ..BrowseQuery::default()
+                }),
                 Cancellation::default()
             )
             .is_err()
@@ -337,10 +314,10 @@ fn closing_sources_preserves_other_files_and_allows_reopening() -> Result<(), Bo
     assert_eq!(
         Preview::collect(
             backend.query(
-                Query {
+                Query::Browse(BrowseQuery {
                     source: second.id,
-                    ..Query::default()
-                },
+                    ..BrowseQuery::default()
+                }),
                 cancel.clone()
             )?,
             &cancel

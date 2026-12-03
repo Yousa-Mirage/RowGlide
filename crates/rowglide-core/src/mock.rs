@@ -84,93 +84,57 @@ impl Backend for MockBackend {
         let source = self
             .sources()
             .into_iter()
-            .find(|s| s.id == query.source)
+            .find(|s| s.id == query.source())
             .ok_or_else(|| QueryError::Invalid("Unknown demo dataset".into()))?;
         let nested = source.id != 1;
+        let mut ids: Vec<usize> = (0..source.rows.unwrap_or(0)).collect();
 
-        if query.sql.is_none() && query.schema_revision != source.schema_revision {
-            return Err(crate::FilterError::SchemaChanged.into());
-        }
-        let mut ids = Vec::new();
-        if query.sql.is_some() {
-            ids.extend(0..source.rows.unwrap_or(0));
-        } else {
-            crate::validate_filters(&source.schema, &query.filters)?;
-            if !query.search.trim().is_empty()
-                && !source.schema.fields().iter().any(|field| {
-                    crate::filter_kind(field.data_type()) == Some(crate::FilterKind::Text)
-                })
-            {
-                return Err(crate::FilterError::NoTextColumns.into());
-            }
-            let mut cursor = MockCursor {
-                schema: source.schema.clone(),
-                ids: (0..source.rows.unwrap_or(0)).collect(),
-                offset: 0,
-                nested,
-                cancellation: cancellation.clone(),
-            };
-            let mut start = 0;
-            while let Some(batch) = cursor.next_batch()? {
-                ids.extend(
-                    crate::filter::evaluate::matching_rows(&batch, &query, &cancellation)?
-                        .into_iter()
-                        .map(|row| start + row),
-                );
-                start += batch.num_rows();
-            }
-        }
-
-        // Sort the complete filtered set before applying the browse range.
-        if let Some(sort) = query.sort.filter(|_| query.sql.is_none()) {
-            if sort.column >= 5 {
-                return Err(QueryError::Invalid(
-                    "Nested columns cannot be sorted in the demo".into(),
-                ));
-            }
-            ids.sort_by(|a, b| {
-                let ordering = match sort.column {
-                    0 => a.cmp(b),
-                    1 => name(*a).cmp(name(*b)),
-                    2 => region(*a).cmp(region(*b)),
-                    3 => amount(*a)
-                        .partial_cmp(&amount(*b))
-                        .unwrap_or(std::cmp::Ordering::Equal),
-                    _ => active(*a).cmp(&active(*b)),
-                };
-
-                // Nulls stay last in either direction.
-                if sort.column == 3 && (amount(*a).is_none() || amount(*b).is_none()) {
-                    amount(*a)
-                        .is_none()
-                        .cmp(&amount(*b).is_none())
-                        .then(a.cmp(b))
-                } else {
-                    (if sort.descending {
-                        ordering.reverse()
-                    } else {
-                        ordering
-                    })
-                    .then(a.cmp(b))
+        match &query {
+            Query::Browse(browse) => {
+                if browse.schema_revision != source.schema_revision {
+                    return Err(crate::FilterError::SchemaChanged.into());
                 }
-            });
-        }
-
-        // Recognize demo presets only; this is not a SQL parser.
-        if let Some(sql) = &query.sql {
-            match sql.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().trim_end_matches(';') {
-                "select * from current_file limit 100" => ids.truncate(100),
-                "select * from current_file where false" => ids.clear(),
-                _ => return Err(QueryError::Invalid("Demo SQL only. Try SELECT * FROM current_file LIMIT 100; or SELECT * FROM current_file WHERE false;".into())),
+                crate::validate_filters(&source.schema, &browse.filters)?;
+                if !browse.search.trim().is_empty()
+                    && !source.schema.fields().iter().any(|field| {
+                        crate::filter_kind(field.data_type()) == Some(crate::FilterKind::Text)
+                    })
+                {
+                    return Err(crate::FilterError::NoTextColumns.into());
+                }
+                let mut cursor = MockCursor {
+                    schema: source.schema.clone(),
+                    ids: std::mem::take(&mut ids),
+                    offset: 0,
+                    nested,
+                    cancellation: cancellation.clone(),
+                };
+                let mut start = 0;
+                while let Some(batch) = cursor.next_batch()? {
+                    ids.extend(
+                        crate::filter::evaluate::matching_rows(&batch, browse, &cancellation)?
+                            .into_iter()
+                            .map(|row| start + row),
+                    );
+                    start += batch.num_rows();
+                }
+                // Sort the complete filtered set before applying the browse range.
+                if let Some(sort) = browse.sort {
+                    sort_ids(&mut ids, sort)?;
+                }
+                let start = browse.offset.min(ids.len());
+                ids.drain(..start);
+                if let Some(limit) = browse.limit {
+                    ids.truncate(limit);
+                }
             }
-        }
-
-        // Browse limits do not alter explicit SQL results.
-        if query.sql.is_none() {
-            let start = query.offset.min(ids.len());
-            ids.drain(..start);
-            if let Some(limit) = query.limit {
-                ids.truncate(limit);
+            // Recognize demo presets only; this is not a SQL parser.
+            Query::Sql(sql) => {
+                match sql.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().trim_end_matches(';') {
+                    "select * from current_file limit 100" => ids.truncate(100),
+                    "select * from current_file where false" => ids.clear(),
+                    _ => return Err(QueryError::Invalid("Demo SQL only. Try SELECT * FROM current_file LIMIT 100; or SELECT * FROM current_file WHERE false;".into())),
+                }
             }
         }
         cancellation.check()?;
@@ -182,6 +146,43 @@ impl Backend for MockBackend {
             cancellation,
         }))
     }
+}
+
+/// Sort fixture row IDs by one column, keeping nulls last and ties in source order.
+/// Returns an error for nested columns, which the demo does not order.
+fn sort_ids(ids: &mut [usize], sort: crate::Sort) -> Result<(), QueryError> {
+    if sort.column >= 5 {
+        return Err(QueryError::Invalid(
+            "Nested columns cannot be sorted in the demo".into(),
+        ));
+    }
+    ids.sort_by(|a, b| {
+        let ordering = match sort.column {
+            0 => a.cmp(b),
+            1 => name(*a).cmp(name(*b)),
+            2 => region(*a).cmp(region(*b)),
+            3 => amount(*a)
+                .partial_cmp(&amount(*b))
+                .unwrap_or(std::cmp::Ordering::Equal),
+            _ => active(*a).cmp(&active(*b)),
+        };
+
+        // Nulls stay last in either direction.
+        if sort.column == 3 && (amount(*a).is_none() || amount(*b).is_none()) {
+            amount(*a)
+                .is_none()
+                .cmp(&amount(*b).is_none())
+                .then(a.cmp(b))
+        } else {
+            (if sort.descending {
+                ordering.reverse()
+            } else {
+                ordering
+            })
+            .then(a.cmp(b))
+        }
+    });
+    Ok(())
 }
 
 /// Choose a repeatable display name from the zero-based fixture row ID.
@@ -349,6 +350,7 @@ impl BatchCursor for MockCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BrowseQuery;
     use crate::{Preview, Sort};
 
     /// Verify that Browse ranges follow global filtering/sorting and SQL ignores them.
@@ -357,7 +359,7 @@ mod tests {
     #[test]
     fn browse_window_follows_filter_and_sort() -> Result<(), Box<dyn std::error::Error>> {
         let cancel = Cancellation::default();
-        let query = Query {
+        let query = Query::Browse(BrowseQuery {
             search: "Olivia".into(),
             sort: Some(Sort {
                 column: 0,
@@ -366,7 +368,7 @@ mod tests {
             limit: Some(2),
             offset: 1,
             ..Default::default()
-        };
+        });
         let preview = Preview::collect(MockBackend.query(query, cancel.clone())?, &cancel)?;
         assert_eq!(preview.total_rows, Some(2));
         let ids = preview.batches[0]
@@ -378,26 +380,18 @@ mod tests {
 
         for (limit, offset) in [(Some(0), 0), (Some(10), usize::MAX)] {
             let mut cursor = MockBackend.query(
-                Query {
+                Query::Browse(BrowseQuery {
                     limit,
                     offset,
                     ..Default::default()
-                },
+                }),
                 cancel.clone(),
             )?;
             assert_eq!(cursor.total_rows(), Some(0));
             assert_eq!(cursor.schema().fields().len(), 7);
             assert!(cursor.next_batch()?.is_none());
         }
-        let cursor = MockBackend.query(
-            Query {
-                sql: Some(PREVIEW_SQL.into()),
-                limit: Some(0),
-                offset: usize::MAX,
-                ..Default::default()
-            },
-            cancel,
-        )?;
+        let cursor = MockBackend.query(Query::sql(0, PREVIEW_SQL), cancel)?;
         assert_eq!(cursor.total_rows(), Some(100));
 
         Ok(())
@@ -411,13 +405,13 @@ mod tests {
     fn sorting_precedes_preview_limit_and_nulls_stay_last() -> Result<(), Box<dyn std::error::Error>>
     {
         let cancel = Cancellation::default();
-        let query = Query {
+        let query = Query::Browse(BrowseQuery {
             sort: Some(Sort {
                 column: 0,
                 descending: true,
             }),
             ..Default::default()
-        };
+        });
         let preview = Preview::collect(MockBackend.query(query, cancel.clone())?, &cancel)?;
         assert_eq!(preview.rows, 8192);
         assert_eq!(preview.total_rows, Some(50000));
@@ -430,13 +424,13 @@ mod tests {
         assert_eq!(ids.value(0), 60000);
 
         for descending in [false, true] {
-            let query = Query {
+            let query = Query::Browse(BrowseQuery {
                 sort: Some(Sort {
                     column: 3,
                     descending,
                 }),
                 ..Default::default()
-            };
+            });
             let mut cursor = MockBackend.query(query, cancel.clone())?;
             let mut seen_null = false;
             while let Some(batch) = cursor.next_batch()? {
@@ -468,10 +462,10 @@ mod tests {
         assert!(matches!(cursor.next_batch(), Err(QueryError::Cancelled)));
 
         let mut empty = MockBackend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: 2,
                 ..Default::default()
-            },
+            }),
             Cancellation::default(),
         )?;
         assert_eq!(empty.schema().fields().len(), 7);
@@ -479,10 +473,7 @@ mod tests {
         assert!(
             MockBackend
                 .query(
-                    Query {
-                        sql: Some("DELETE FROM current_file".into()),
-                        ..Default::default()
-                    },
+                    Query::sql(0, "DELETE FROM current_file"),
                     Cancellation::default()
                 )
                 .is_err()

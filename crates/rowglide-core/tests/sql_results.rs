@@ -40,14 +40,12 @@ fn sql_semantics_and_nested_recovery() -> Result<(), Box<dyn std::error::Error>>
         ("LIMIT 12000 OFFSET 100", 12000, 100),
         ("LIMIT 0", 0, 0),
     ] {
-        let query = Query {
-            sql: Some(format!(
+        let query = Query::sql(
+            0,
+            format!(
                 "SELECT i AS id, [i, NULL] AS items, {{'value': i}} AS profile FROM range(20000) t(i) ORDER BY i {suffix}"
-            )),
-            limit: Some(1),
-            offset: 999999,
-            ..Query::default()
-        };
+            ),
+        );
         let result = QueryResult::start(
             rowglide_core::ResultStore::new(rowglide_core::CacheLimits::default())?,
             backend.clone(),
@@ -103,12 +101,10 @@ fn cancel_running_sql_then_recover() -> Result<(), Box<dyn std::error::Error>> {
     let result = QueryResult::start(
         rowglide_core::ResultStore::new(rowglide_core::CacheLimits::default())?,
         backend.clone(),
-        Query {
-            sql: Some(
-                "SELECT sum(a.i*b.i) FROM range(100000000) a(i), range(100000000) b(i)".into(),
-            ),
-            ..Query::default()
-        },
+        Query::sql(
+            0,
+            "SELECT sum(a.i*b.i) FROM range(100000000) a(i), range(100000000) b(i)",
+        ),
         Cancellation::default(),
         ResultLimits::default(),
     )?;
@@ -119,10 +115,7 @@ fn cancel_running_sql_then_recover() -> Result<(), Box<dyn std::error::Error>> {
     let next = QueryResult::start(
         rowglide_core::ResultStore::new(rowglide_core::CacheLimits::default())?,
         backend,
-        Query {
-            sql: Some("SELECT * FROM current_file".into()),
-            ..Query::default()
-        },
+        Query::sql(0, "SELECT * FROM current_file"),
         Cancellation::default(),
         ResultLimits::default(),
     )?;

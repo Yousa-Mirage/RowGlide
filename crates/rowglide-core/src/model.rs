@@ -52,7 +52,7 @@ impl fmt::Display for SourceFormat {
 /// no Arrow buffers or open file handles; an unknown row count stays `None`.
 #[derive(Clone, Debug)]
 pub struct Source {
-    /// Backend-local handle used by `Query::source`.
+    /// Backend-local handle used by `BrowseQuery::source` and `SqlQuery::source`.
     pub id: usize,
     /// Registered source schema, independent of SQL projections and retained results.
     pub schema: SchemaRef,
@@ -80,34 +80,89 @@ pub struct Sort {
     pub descending: bool,
 }
 
-/// Engine-independent request for one registered source.
+/// Structured Browse request: typed filters, one optional sort and an explicit range.
 ///
-/// Browse uses text filtering, column sorting and an optional row range. SQL mode
-/// supplies an explicit statement against `current_file`; the UI clears Browse
-/// fields for that mode. `Default` selects source zero with no Browse row limit.
-#[derive(Clone, Debug, Default)]
-pub struct Query {
+/// Every field describes the complete source; backends filter and sort all rows before
+/// applying `offset` and `limit`. `Default` selects source zero with no row limit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowseQuery {
     /// Registered source ID within the backend handling this request.
     pub source: usize,
-    /// Case-insensitive substring searched across supported text columns in Browse.
+    /// Case-insensitive substring searched across supported text columns.
     pub search: String,
     /// AND-connected typed predicates applied before sorting and paging.
     pub filters: Vec<crate::FilterCondition>,
-    /// Expected source schema revision for Browse; explicit SQL ignores it.
+    /// Expected source schema revision; a mismatch rejects the request as stale.
     pub schema_revision: u64,
-    /// Optional global Browse sort; `None` retains source order.
+    /// Optional global sort; `None` retains source order.
     pub sort: Option<Sort>,
-
-    /// Browse row limit, applied after filtering and sorting; None is unlimited.
-    /// SQL requests use their own query semantics instead.
+    /// Row limit applied after filtering and sorting; `None` is unlimited.
     pub limit: Option<usize>,
-
-    /// Rows skipped after Browse filtering/sorting, before retaining the page.
-    /// The UI changes this through explicit page navigation or Apply.
+    /// Rows skipped after filtering and sorting, before retaining the page.
     pub offset: usize,
+}
 
-    /// SQL is executed in the current_file context; mock implementations accept presets only.
-    pub sql: Option<String>,
+/// User-authored SQL executed against one source exposed as `current_file`.
+///
+/// The text is executed with its own semantics: Browse ranges, filters and sorts never
+/// apply. Mock backends accept only their documented presets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SqlQuery {
+    /// Registered source ID bound to the `current_file` view.
+    pub source: usize,
+    /// One SELECT or WITH statement, validated by the backend before execution.
+    pub text: String,
+}
+
+/// Engine-independent request for one registered source.
+///
+/// Browse and SQL requests carry disjoint parameters, so a request can never combine
+/// SQL text with Browse ranges or filters.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Query {
+    /// Structured filtering, sorting and paging over the registered source.
+    Browse(BrowseQuery),
+    /// Explicit SQL statement with its own result schema and ordering.
+    Sql(SqlQuery),
+}
+
+impl Query {
+    /// Build an SQL request for `source` with the given statement text.
+    pub fn sql(source: usize, text: impl Into<String>) -> Self {
+        Self::Sql(SqlQuery {
+            source,
+            text: text.into(),
+        })
+    }
+
+    /// Registered source ID targeted by either request kind.
+    pub fn source(&self) -> usize {
+        match self {
+            Self::Browse(query) => query.source,
+            Self::Sql(query) => query.source,
+        }
+    }
+}
+
+impl Default for Query {
+    /// An unfiltered, unlimited Browse request for source zero.
+    fn default() -> Self {
+        Self::Browse(BrowseQuery::default())
+    }
+}
+
+impl From<BrowseQuery> for Query {
+    /// Wrap a structured Browse request.
+    fn from(query: BrowseQuery) -> Self {
+        Self::Browse(query)
+    }
+}
+
+impl From<SqlQuery> for Query {
+    /// Wrap an explicit SQL request.
+    fn from(query: SqlQuery) -> Self {
+        Self::Sql(query)
+    }
 }
 
 /// Typed Arrow buffers retained for display, independent of source metadata.

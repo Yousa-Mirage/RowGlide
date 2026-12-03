@@ -4,7 +4,7 @@ use super::Status;
 use crate::i18n::tr_string;
 
 use arrow_array::ArrayRef;
-use rowglide_core::{BrowsePage, Preview, Query, QueryError, QueryResult, Source};
+use rowglide_core::{BrowsePage, BrowseQuery, Preview, Query, QueryError, QueryResult, Source};
 use std::{collections::HashSet, sync::Arc};
 
 /// Select which independent query and result session a file tab exposes.
@@ -124,7 +124,7 @@ impl BrowseDraft {
     ///
     /// Search text must match exactly; range text is compared by parsed numeric value.
     /// Invalid ranges or pending changes return false and disable page navigation.
-    pub(super) fn matches_query(&self, query: &Query) -> bool {
+    pub(super) fn matches_query(&self, query: &BrowseQuery) -> bool {
         self.search.trim() == query.search
             && self
                 .filters
@@ -195,7 +195,7 @@ pub(super) struct TabState {
     /// File information preferences, independent of Browse/SQL query state.
     pub(super) info: super::file_info::InfoPreferences,
     /// Last applied Browse query, independent of pending input text.
-    pub(super) browse: Query,
+    pub(super) browse: BrowseQuery,
     /// Saved SQL editor draft; execution uses last_sql instead.
     pub(super) sql: String,
     /// Session currently exposed when this file tab is active.
@@ -219,11 +219,11 @@ impl TabState {
     /// Neither Browse nor SQL executes until the workspace activates/runs the session.
     pub(super) fn new(source: Source) -> Self {
         Self {
-            browse: Query {
+            browse: BrowseQuery {
                 source: source.id,
                 schema_revision: source.schema_revision,
                 limit: Some(BrowsePage::default().limit()),
-                ..Query::default()
+                ..BrowseQuery::default()
             },
             source,
             changed: false,
@@ -266,19 +266,14 @@ impl TabState {
         }
     }
 
-    /// Clone the applied Browse query or rebuild a query from the last executed SQL.
+    /// Rebuild the request for the last executed SQL statement of this tab.
     ///
-    /// SQL drafts are excluded until Run is pressed. Before any SQL execution, the SQL
-    /// field is `None`; callers must not automatically run that placeholder session.
-    pub(super) fn active_query(&self) -> Query {
-        match self.mode {
-            TabMode::Browse => self.browse.clone(),
-            TabMode::Sql => Query {
-                source: self.source.id,
-                sql: self.last_sql.clone(),
-                ..Query::default()
-            },
-        }
+    /// SQL drafts are excluded until Run is pressed. Returns `None` before any SQL
+    /// execution, so callers cannot run a placeholder session by accident.
+    pub(super) fn sql_query(&self) -> Option<Query> {
+        self.last_sql
+            .as_ref()
+            .map(|text| Query::sql(self.source.id, text.clone()))
     }
 }
 
@@ -563,20 +558,18 @@ mod tests {
         first.sql = "unfinished SQL".into();
         first.last_sql = Some("SELECT * FROM current_file LIMIT 100;".into());
         first.mode = TabMode::Sql;
-        let sql = first.active_query();
-        assert_eq!(sql.source, 4);
-        assert_eq!(sql.sql, first.last_sql);
-        assert!(sql.search.is_empty());
-        assert_eq!(sql.sort, None);
-        assert_eq!(sql.limit, None);
-        assert_eq!(sql.offset, 0);
+        assert_eq!(
+            first.sql_query(),
+            Some(Query::sql(4, "SELECT * FROM current_file LIMIT 100;"))
+        );
         first.mode = TabMode::Browse;
-        assert_eq!(first.active_query().search, "London");
-        assert_eq!(first.active_query().limit, Some(8));
+        assert_eq!(first.browse.search, "London");
+        assert_eq!(first.browse.limit, Some(8));
         assert_eq!(first.drafts.limit, "invalid draft");
         assert_eq!(first.sql, "unfinished SQL");
         let other = tab(9);
-        assert!(other.active_query().search.is_empty());
+        assert!(other.browse.search.is_empty());
+        assert_eq!(other.sql_query(), None);
         assert_eq!(other.mode, TabMode::Browse);
     }
 

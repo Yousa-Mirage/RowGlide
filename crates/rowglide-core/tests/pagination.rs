@@ -1,6 +1,7 @@
 use arrow_array::Int64Array;
 use duckdb::Connection;
-use rowglide_core::{Backend, BrowsePage, Cancellation, DuckDbBackend, Preview, Query, Sort};
+use rowglide_core::BrowseQuery;
+use rowglide_core::{Backend, BrowsePage, Cancellation, DuckDbBackend, Preview, Sort};
 
 /// Read the retained first-column Int64 IDs in display order for page assertions.
 ///
@@ -35,9 +36,9 @@ fn real_files_have_complete_pages_and_stable_sorted_boundaries()
         )?;
         let backend = DuckDbBackend::default();
         let source = backend.open(&path, Cancellation::default())?;
-        let query = Query {
+        let query = BrowseQuery {
             source: source.id,
-            ..Query::default()
+            ..BrowseQuery::default()
         };
 
         // A user limit above 8,192 must be delivered in full.
@@ -60,7 +61,7 @@ fn real_files_have_complete_pages_and_stable_sorted_boundaries()
         }
 
         // All filtered sort keys tie; the source ordinal prevents duplicates.
-        let filtered = Query {
+        let filtered = BrowseQuery {
             search: "London".into(),
             sort: Some(Sort {
                 column: 1,
@@ -84,10 +85,11 @@ fn real_files_have_complete_pages_and_stable_sorted_boundaries()
         // The backend itself also honors explicit limits and unlimited pulls.
         for limit in [Some(12000), None] {
             let mut cursor = backend.query(
-                Query {
+                BrowseQuery {
                     limit,
                     ..query.clone()
-                },
+                }
+                .into(),
                 Cancellation::default(),
             )?;
             let mut rows = 0;
@@ -99,10 +101,11 @@ fn real_files_have_complete_pages_and_stable_sorted_boundaries()
         assert!(
             backend
                 .query(
-                    Query {
+                    BrowseQuery {
                         limit: Some(usize::MAX),
                         ..query
-                    },
+                    }
+                    .into(),
                     Cancellation::default()
                 )
                 .is_err()

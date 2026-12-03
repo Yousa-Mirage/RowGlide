@@ -1,6 +1,6 @@
 //! Explicit browse pages with one-row lookahead and a bounded retained result.
 
-use crate::{Backend, Cancellation, Preview, Query, QueryError};
+use crate::{Backend, BrowseQuery, Cancellation, Preview, QueryError};
 
 /// Validated Browse range with a positive page size and a zero-based offset.
 ///
@@ -97,24 +97,19 @@ impl BrowsePage {
     ///
     /// # Errors
     ///
-    /// Rejects SQL requests and pages exceeding the memory budget. Propagates backend,
+    /// Rejects pages exceeding the memory budget. Propagates backend,
     /// fetch and cancellation errors; no partial page is returned as a success.
     pub fn load(
         self,
         backend: &dyn Backend,
-        mut query: Query,
+        mut query: BrowseQuery,
         cancel: &Cancellation,
     ) -> Result<PageResult, QueryError> {
         const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-        if query.sql.is_some() {
-            return Err(QueryError::Invalid(
-                "Browse pagination cannot wrap SQL queries".into(),
-            ));
-        }
         query.limit = Some(self.limit + 1);
         query.offset = self.offset;
-        let mut cursor = backend.query(query, cancel.clone())?;
+        let mut cursor = backend.query(query.into(), cancel.clone())?;
         let mut preview = Preview {
             schema: cursor.schema(),
             batches: vec![],
@@ -212,7 +207,11 @@ mod tests {
             vec![]
         }
         /// Create an independent single-batch cursor sharing the fixture's drop flag.
-        fn query(&self, _: Query, _: Cancellation) -> Result<Box<dyn BatchCursor>, QueryError> {
+        fn query(
+            &self,
+            _: crate::Query,
+            _: Cancellation,
+        ) -> Result<Box<dyn BatchCursor>, QueryError> {
             Ok(Box::new(Cursor {
                 batch: Some(self.batch.clone()),
                 schema: self.batch.schema(),
@@ -252,7 +251,7 @@ mod tests {
             dropped: Arc::new(AtomicBool::new(false)),
         };
         let result =
-            BrowsePage::default().load(&backend, Query::default(), &Cancellation::default());
+            BrowsePage::default().load(&backend, BrowseQuery::default(), &Cancellation::default());
         assert!(
             matches!(result, Err(QueryError::Invalid(message)) if message.contains("reduce Limit"))
         );
@@ -262,7 +261,7 @@ mod tests {
         let cancel = Cancellation::default();
         cancel.cancel();
         assert!(matches!(
-            BrowsePage::default().load(&backend, Query::default(), &cancel),
+            BrowsePage::default().load(&backend, BrowseQuery::default(), &cancel),
             Err(QueryError::Cancelled)
         ));
         assert!(backend.dropped.load(Ordering::Relaxed));

@@ -1,6 +1,7 @@
 //! Real-file freshness checks and explicit reload behavior.
 
 use duckdb::Connection;
+use rowglide_core::BrowseQuery;
 use rowglide_core::{Backend, Cancellation, DuckDbBackend, Preview, Query, QueryError};
 use std::{error::Error, fs, path::Path};
 
@@ -28,10 +29,10 @@ fn changed_parquet_requires_reload() -> Result<(), Box<dyn Error>> {
     assert!(backend.source_changed(source.id)?);
     assert!(matches!(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             Cancellation::default()
         ),
         Err(QueryError::SourceChanged)
@@ -46,10 +47,10 @@ fn changed_parquet_requires_reload() -> Result<(), Box<dyn Error>> {
     assert!(!backend.source_changed(source.id)?);
     assert!(matches!(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             Cancellation::default()
         ),
         Err(QueryError::Filter(
@@ -59,11 +60,11 @@ fn changed_parquet_requires_reload() -> Result<(), Box<dyn Error>> {
     let cancel = Cancellation::default();
     let preview = Preview::collect(
         backend.query(
-            Query {
+            Query::Browse(BrowseQuery {
                 source: source.id,
                 schema_revision: reloaded.schema_revision,
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             cancel.clone(),
         )?,
         &cancel,

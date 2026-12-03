@@ -4,7 +4,7 @@ use super::{
     CompareOp, FilterCondition, FilterKind, FilterValue, filter_data_type, filter_kind,
     parse_filter_value, validate_filters,
 };
-use crate::{Cancellation, Query, QueryError};
+use crate::{BrowseQuery, Cancellation, QueryError};
 use arrow_array::{Array, ArrayRef, Float32Array, Float64Array, RecordBatch};
 use std::cmp::Ordering;
 
@@ -12,7 +12,7 @@ use std::cmp::Ordering;
 /// Comparisons follow SQL null exclusion. Source filtering precedes sorting and pagination.
 pub(crate) fn matching_rows(
     batch: &RecordBatch,
-    query: &Query,
+    query: &BrowseQuery,
     cancel: &Cancellation,
 ) -> Result<Vec<usize>, QueryError> {
     let conditions = validate_filters(batch.schema().as_ref(), &query.filters)?;
@@ -266,9 +266,9 @@ mod tests {
                 vec![0],
             ),
         ] {
-            let query = Query {
+            let query = BrowseQuery {
                 filters: vec![condition],
-                ..Query::default()
+                ..BrowseQuery::default()
             };
             assert_eq!(
                 matching_rows(&batch, &query, &Cancellation::default())?,
@@ -278,9 +278,9 @@ mod tests {
         let conn = duckdb::Connection::open_in_memory()?;
         let matches: bool = conn.query_row("SELECT 0.1::FLOAT = ?", [0.1_f64], |row| row.get(0))?;
         assert!(!matches);
-        let query = Query {
+        let query = BrowseQuery {
             search: " london ".into(),
-            ..Query::default()
+            ..BrowseQuery::default()
         };
         assert_eq!(
             matching_rows(&batch, &query, &Cancellation::default())?,
@@ -328,9 +328,9 @@ mod tests {
                 FilterValue::Date("2025-01-01".into()),
             ),
         ] {
-            let query = Query {
+            let query = BrowseQuery {
                 filters: vec![FilterCondition::Compare { column, op, value }],
-                ..Query::default()
+                ..BrowseQuery::default()
             };
             let expected = matching_rows(&batch, &query, &Cancellation::default())?;
             let (sql, params) = crate::duckdb::test_filter_sql(&query, &batch.schema())?;

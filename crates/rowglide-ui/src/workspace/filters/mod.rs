@@ -56,7 +56,7 @@ impl Workspace {
     }
 
     /// Explain an empty successful page without claiming an unknown match count.
-    pub(super) fn browse_empty_label(&self, query: &rowglide_core::Query) -> SharedString {
+    pub(super) fn browse_empty_label(&self, query: &rowglide_core::BrowseQuery) -> SharedString {
         if query.offset > 0 {
             tr!("filters.offset_empty")
         } else if !query.search.is_empty() || !query.filters.is_empty() {

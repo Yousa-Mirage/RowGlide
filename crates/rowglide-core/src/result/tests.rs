@@ -1,6 +1,7 @@
 //! Memory-first retention, shared-budget spill and asynchronous recovery regressions.
 
 use super::*;
+use crate::BrowseQuery;
 use crate::MockBackend;
 use arrow_array::Int64Array;
 use std::time::{Duration, Instant};
@@ -265,10 +266,10 @@ fn small_result(store: Arc<ResultStore>) -> Result<QueryResult, QueryError> {
     QueryResult::start(
         store,
         Arc::new(MockBackend),
-        Query {
+        Query::Browse(BrowseQuery {
             limit: Some(100),
-            ..Query::default()
-        },
+            ..BrowseQuery::default()
+        }),
         Cancellation::default(),
         ResultLimits::default(),
     )
@@ -277,10 +278,10 @@ fn small_result(store: Arc<ResultStore>) -> Result<QueryResult, QueryError> {
 /// Measure the real fixture allocation instead of depending on Arrow allocator details.
 fn small_batch_bytes() -> Result<usize, QueryError> {
     let mut cursor = MockBackend.query(
-        Query {
+        Query::Browse(BrowseQuery {
             limit: Some(100),
-            ..Query::default()
-        },
+            ..BrowseQuery::default()
+        }),
         Cancellation::default(),
     )?;
     let batch = cursor
@@ -314,10 +315,10 @@ fn memory_first_without_temporary_files() -> Result<(), QueryError> {
         let result = QueryResult::start(
             store.clone(),
             Arc::new(MockBackend),
-            Query {
+            Query::Browse(BrowseQuery {
                 limit: Some(limit),
-                ..Query::default()
-            },
+                ..BrowseQuery::default()
+            }),
             Cancellation::default(),
             ResultLimits::default(),
         )?;
@@ -436,10 +437,10 @@ fn dropping_result_releases_idle_reader() -> Result<(), QueryError> {
     let result = QueryResult::start(
         ResultStore::new(CacheLimits::default())?,
         Arc::new(MockBackend),
-        Query {
+        Query::Browse(BrowseQuery {
             source: 2,
-            ..Query::default()
-        },
+            ..BrowseQuery::default()
+        }),
         Cancellation::default(),
         ResultLimits::default(),
     )?;

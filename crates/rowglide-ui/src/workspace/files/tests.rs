@@ -7,8 +7,8 @@ use gpui_kit::{
     TestAppContext, WindowOptions,
 };
 use rowglide_core::{
-    Backend, BatchCursor, CacheLimits, Cancellation, MockBackend, Query, QueryError, ResultStore,
-    Source,
+    Backend, BatchCursor, BrowseQuery, CacheLimits, Cancellation, MockBackend, Query, QueryError,
+    ResultStore, Source,
 };
 use std::{
     path::{Path, PathBuf},
@@ -92,10 +92,16 @@ impl Backend for OpeningBackend {
     /// Return the empty mock result so tests exercise the normal post-open query completion.
     fn query(
         &self,
-        mut query: Query,
+        query: Query,
         cancel: Cancellation,
     ) -> Result<Box<dyn BatchCursor>, QueryError> {
-        query.source = 2;
+        let query = match query {
+            Query::Browse(browse) => Query::Browse(BrowseQuery {
+                source: 2,
+                ..browse
+            }),
+            Query::Sql(sql) => Query::sql(2, sql.text),
+        };
         MockBackend.query(query, cancel)
     }
 }

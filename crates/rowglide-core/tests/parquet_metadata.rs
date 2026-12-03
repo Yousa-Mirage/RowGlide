@@ -131,11 +131,7 @@ fn waiting_metadata_cancels_without_cancelling_data_query() -> Result<(), Box<dy
     let source = backend.open(&path, Cancellation::default())?;
     let data_cancel = Cancellation::default();
     let cursor = backend.query(
-        rowglide_core::Query {
-            source: source.id,
-            sql: Some("SELECT i FROM range(1000000) t(i)".into()),
-            ..Default::default()
-        },
+        rowglide_core::Query::sql(source.id, "SELECT i FROM range(1000000) t(i)"),
         data_cancel.clone(),
     )?;
     let cancel = Cancellation::default();

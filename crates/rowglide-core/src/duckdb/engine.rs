@@ -423,10 +423,12 @@ impl Backend for DuckDbBackend {
         cancel.check()?;
         let file = self
             .registry()?
-            .get(query.source)
+            .get(query.source())
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::Invalid("File is no longer available".into()))?;
-        if query.sql.is_none() && query.schema_revision != file.info.schema_revision {
+        if let Query::Browse(browse) = &query
+            && browse.schema_revision != file.info.schema_revision
+        {
             return Err(crate::FilterError::SchemaChanged.into());
         }
         stream::start(file, query, cancel, self.gate.clone())

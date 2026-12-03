@@ -2,7 +2,7 @@
 
 use super::sql::identifier;
 use crate::{
-    CompareOp, FilterCondition, FilterError, FilterKind, FilterValue, Query, QueryError,
+    BrowseQuery, CompareOp, FilterCondition, FilterError, FilterKind, FilterValue, QueryError,
     filter_data_type, filter_kind, validate_filters,
 };
 use arrow_schema::{DataType, Schema, TimeUnit};
@@ -11,7 +11,7 @@ use duckdb::types::Value;
 /// Append a parenthesized Quick Search and ordered AND conditions with matching parameters.
 /// Validation precedes construction; no user value or arbitrary type name becomes SQL text.
 pub(super) fn predicates(
-    query: &Query,
+    query: &BrowseQuery,
     schema: &Schema,
 ) -> Result<(Vec<String>, Vec<Value>), QueryError> {
     let filters = validate_filters(schema, &query.filters)?;

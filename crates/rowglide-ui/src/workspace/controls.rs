@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rowglide_core::{BrowsePage, Query};
+use rowglide_core::{BrowsePage, BrowseQuery};
 
 impl Workspace {
     /// Build Folder Tabs for registered sources and select the active file.
@@ -236,7 +236,7 @@ impl Workspace {
                     .label(tr!("common.reset"))
                     .disabled(sql_mode || blocked)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.query = Query {
+                        this.query = BrowseQuery {
                             source: this.query.source,
                             schema_revision: this.active_tab().source.schema_revision,
                             limit: Some(BrowsePage::default().limit()),
@@ -388,7 +388,7 @@ impl Workspace {
                             .ghost()
                             .label(tr!("query.reload"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.query = this.active_tab().active_query();
+                                this.query = this.active_tab().browse.clone();
                                 this.run(window, cx);
                             })),
                     )
