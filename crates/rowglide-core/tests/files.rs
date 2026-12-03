@@ -1,6 +1,8 @@
 use arrow_array::{Array, Int64Array};
 use duckdb::Connection;
-use rowglide_core::{Backend, Cancellation, DuckDbBackend, Preview, Query, QueryError, Sort};
+use rowglide_core::{
+    Backend, Cancellation, DuckDbBackend, Preview, Query, QueryError, Sort, SourceFormat,
+};
 use std::{
     error::Error,
     fs,
@@ -21,6 +23,8 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     let backend = DuckDbBackend::default();
     let source = backend.open(&path, Cancellation::default())?;
     assert_eq!(source.rows, None);
+    assert_eq!(source.format, SourceFormat::Csv);
+    assert!(source.parquet.is_none());
     assert_eq!(backend.open(&path, Cancellation::default())?.id, source.id);
     let cancel = Cancellation::default();
     let preview = Preview::collect(

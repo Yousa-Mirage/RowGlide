@@ -1,6 +1,6 @@
 //! Deterministic, typed demo data. No files are read and no SQL engine is embedded.
 
-use crate::{Backend, BatchCursor, Cancellation, Query, QueryError, Source};
+use crate::{Backend, BatchCursor, Cancellation, Query, QueryError, Source, SourceFormat};
 use arrow_array::{
     ArrayRef, BooleanArray, Float64Array, Int64Array, RecordBatch, StringArray, StructArray,
     builder::{ListBuilder, StringBuilder},
@@ -44,30 +44,27 @@ impl Backend for MockBackend {
                 schema: schema(true),
                 schema_revision: 0,
                 name: "customers.parquet".into(),
-                format: "PARQUET",
+                format: SourceFormat::Parquet,
                 rows: Some(50000),
                 parquet: None,
-                description: "Customer profiles with nested attributes",
             },
             Source {
                 id: 1,
                 schema: schema(false),
                 schema_revision: 0,
                 name: "orders.csv".into(),
-                format: "CSV",
+                format: SourceFormat::Csv,
                 rows: Some(2400),
                 parquet: None,
-                description: "Order activity · scalar columns only",
             },
             Source {
                 id: 2,
                 schema: schema(true),
                 schema_revision: 0,
                 name: "empty.parquet".into(),
-                format: "PARQUET",
+                format: SourceFormat::Parquet,
                 rows: Some(0),
                 parquet: None,
-                description: "An empty dataset with a complete schema",
             },
         ]
     }

@@ -402,10 +402,9 @@ mod tests {
             schema_revision: 0,
             id,
             name: format!("{id}.parquet"),
-            format: "PARQUET",
+            format: rowglide_core::SourceFormat::Parquet,
             rows: Some(1),
             parquet: None,
-            description: "Test",
         })
     }
 

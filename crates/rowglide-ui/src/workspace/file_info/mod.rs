@@ -214,9 +214,8 @@ mod tests {
             schema_revision: 0,
             id: 0,
             name: "empty.parquet".into(),
-            format: "PARQUET",
+            format: rowglide_core::SourceFormat::Parquet,
             rows: Some(0),
-            description: "Test",
             parquet: Some(ParquetSummary {
                 file_bytes: 100,
                 columns: 3,

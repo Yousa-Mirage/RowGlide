@@ -81,10 +81,9 @@ impl Backend for OpeningBackend {
             schema_revision: 0,
             id: files.len(),
             name: path.display().to_string(),
-            format: "PARQUET",
+            format: rowglide_core::SourceFormat::Parquet,
             rows: Some(0),
             parquet: None,
-            description: "Dropped fixture",
         };
         files.push((path.to_owned(), source.clone()));
         Ok(source)

@@ -2,6 +2,49 @@
 
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
+use std::{fmt, path::Path};
+
+/// Local file reader selected for a registered source.
+///
+/// The format is decided once, from the path extension, when a file is opened. All
+/// reader-specific behavior dispatches on this type instead of comparing labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceFormat {
+    /// Apache Parquet: typed columns, footer row count and logical schema metadata.
+    Parquet,
+    /// Delimited text read with bounded automatic type inference; no footer metadata.
+    Csv,
+}
+
+impl SourceFormat {
+    /// Detect a supported format from a case-insensitive `.parquet`, `.pq` or `.csv`
+    /// extension. Returns `None` for other or missing extensions; contents are not read.
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?;
+        if extension.eq_ignore_ascii_case("parquet") || extension.eq_ignore_ascii_case("pq") {
+            Some(Self::Parquet)
+        } else if extension.eq_ignore_ascii_case("csv") {
+            Some(Self::Csv)
+        } else {
+            None
+        }
+    }
+
+    /// Short, untranslated product name of this format for status and detail views.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Parquet => "Parquet",
+            Self::Csv => "CSV",
+        }
+    }
+}
+
+impl fmt::Display for SourceFormat {
+    /// Write the same label returned by `SourceFormat::label`.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.label())
+    }
+}
 
 /// Metadata for a dataset registered with one backend instance.
 ///
@@ -17,14 +60,12 @@ pub struct Source {
     pub schema_revision: u64,
     /// Human-readable file or fixture name displayed in Folder Tabs.
     pub name: String,
-    /// Reader format label, currently `PARQUET` or `CSV` for local files.
-    pub format: &'static str,
+    /// Reader used for this source; fixtures declare the format they imitate.
+    pub format: SourceFormat,
     /// Exact source row count when known without a count scan; otherwise unknown.
     pub rows: Option<usize>,
     /// Footer summary for real Parquet sources; absent for CSV and simulated files.
     pub parquet: Option<crate::ParquetSummary>,
-    /// Short source description, independent of query status or filtering.
-    pub description: &'static str,
 }
 
 /// A single-column ordering applied to the complete filtered Browse result.
@@ -156,5 +197,26 @@ impl Preview {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SourceFormat;
+    use std::path::Path;
+
+    /// Extensions map case-insensitively to one reader; other and missing ones are rejected.
+    #[test]
+    fn source_format_follows_extension() {
+        for (path, expected) in [
+            ("a.parquet", Some(SourceFormat::Parquet)),
+            ("a.PQ", Some(SourceFormat::Parquet)),
+            ("dir/b.Csv", Some(SourceFormat::Csv)),
+            ("c.json", None),
+            ("parquet", None),
+        ] {
+            assert_eq!(SourceFormat::from_path(Path::new(path)), expected, "{path}");
+        }
+        assert_eq!(SourceFormat::Csv.to_string(), "CSV");
     }
 }

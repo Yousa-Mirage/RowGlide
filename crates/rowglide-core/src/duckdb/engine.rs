@@ -1,7 +1,7 @@
 //! Local-file registry and resource-limited DuckDB connections.
 
-use super::{freshness::FileStamp, parquet, stream};
-use crate::{Backend, BatchCursor, Cancellation, Query, QueryError, Source};
+use super::{freshness::FileStamp, parquet, sql, stream};
+use crate::{Backend, BatchCursor, Cancellation, Query, QueryError, Source, SourceFormat};
 use duckdb::{Config, Connection};
 use std::{
     path::{Path, PathBuf},
@@ -90,22 +90,13 @@ impl DuckDbBackend {
             path.canonicalize()?
         };
         if !path.is_file() {
-            return Err(QueryError::Invalid("Select a regular Parquet file".into()));
+            return Err(QueryError::Invalid(
+                "Select a regular Parquet or CSV file".into(),
+            ));
         }
-        let format = match path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("parquet" | "pq") => "PARQUET",
-            Some("csv") => "CSV",
-            _ => {
-                return Err(QueryError::Invalid(
-                    "Select a Parquet file (.parquet or .pq)".into(),
-                ));
-            }
-        };
+        let format = SourceFormat::from_path(&path).ok_or_else(|| {
+            QueryError::Invalid("Select a Parquet (.parquet, .pq) or CSV (.csv) file".into())
+        })?;
         if let Some(file) = self
             .registry()?
             .iter()
@@ -123,17 +114,16 @@ impl DuckDbBackend {
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         let schema = statement.stream_arrow([])?.get_schema();
         drop(statement);
-        let (rows, parquet) = if format == "PARQUET" {
-            let (rows, summary) = parquet::summary(&conn, schema.fields().len())?;
-            (Some(rows), Some(summary))
-        } else {
-            (None, None)
+        let (rows, parquet) = match format {
+            SourceFormat::Parquet => {
+                let (rows, summary) = parquet::summary(&conn, schema.fields().len())?;
+                (Some(rows), Some(summary))
+            }
+            SourceFormat::Csv => (None, None),
         };
         let schema = if let Some(names) = &columns {
-            if format != "PARQUET" || names.is_empty() {
-                return Err(QueryError::Invalid(
-                    "Select at least one Parquet column".into(),
-                ));
+            if names.is_empty() {
+                return Err(QueryError::Invalid("Select at least one column".into()));
             }
             let mut seen = std::collections::HashSet::new();
             let indices = names
@@ -180,7 +170,6 @@ impl DuckDbBackend {
             format,
             rows,
             parquet,
-            description: "Local file",
         };
         let file = Some(FileSource {
             info: info.clone(),
@@ -231,23 +220,37 @@ pub(super) fn connection(temp: &Path) -> Result<Connection, QueryError> {
 /// Expose a local file as the connection-local `current_file` view.
 ///
 /// Binds the UTF-8 path through a DuckDB variable rather than SQL interpolation.
-/// `PARQUET` selects the Parquet reader; registry-validated CSV sources use bounded
-/// automatic inference. Returns errors for non-UTF-8 paths or reader/view setup.
+/// The format selects the reader: Parquet uses `read_parquet`; CSV uses bounded
+/// automatic inference over the first 20,480 rows. `columns` projects the view to the
+/// named top-level columns in the given order, each quoted as an identifier.
+/// Returns errors for non-UTF-8 paths or reader/view setup.
 pub(super) fn register(
     conn: &Connection,
     path: &Path,
-    format: &str,
+    format: SourceFormat,
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     let path = path
         .to_str()
         .ok_or_else(|| QueryError::Invalid("File path must be valid UTF-8".into()))?;
     conn.execute("SET VARIABLE source_path = ?", [path])?;
-    if format == "PARQUET" {
-        parquet::register(conn, columns)
-    } else {
-        Ok(conn.execute_batch("CREATE VIEW current_file AS SELECT * FROM read_csv(getvariable('source_path'), sample_size=20480)")?)
-    }
+    let projection = columns.map_or_else(
+        || "*".to_owned(),
+        |names| {
+            names
+                .iter()
+                .map(|name| sql::identifier(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+    );
+    let reader = match format {
+        SourceFormat::Parquet => "read_parquet(getvariable('source_path'))",
+        SourceFormat::Csv => "read_csv(getvariable('source_path'), sample_size=20480)",
+    };
+    Ok(conn.execute_batch(&format!(
+        "CREATE VIEW current_file AS SELECT {projection} FROM {reader}"
+    ))?)
 }
 
 /// Await FIFO engine admission or cancellation without opening a connection while queued.
@@ -312,11 +315,7 @@ impl Backend for DuckDbBackend {
     ) -> Result<Option<Vec<String>>, QueryError> {
         cancel.check()?;
         let path = path.canonicalize()?;
-        let parquet = path
-            .extension()
-            .and_then(|s| s.to_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case("parquet") || s.eq_ignore_ascii_case("pq"));
-        if !parquet
+        if SourceFormat::from_path(&path) != Some(SourceFormat::Parquet)
             || path.metadata()?.len() <= 1 << 30
             || self
                 .registry()?
@@ -331,7 +330,7 @@ impl Backend for DuckDbBackend {
         let temp = crate::temporary::Directory::create()?;
         let conn = connection(temp.path())?;
         let _interrupt = stream::Interrupt::new(&conn, cancel.clone())?;
-        register(&conn, &path, "PARQUET", None)?;
+        register(&conn, &path, SourceFormat::Parquet, None)?;
         let mut stmt = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         let schema = stmt.stream_arrow([])?.get_schema();
         cancel.check()?;

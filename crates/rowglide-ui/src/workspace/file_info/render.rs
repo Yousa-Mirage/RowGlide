@@ -194,7 +194,10 @@ impl Workspace {
             .gap_4();
         if let Some(summary) = &source.parquet {
             for (label, value) in [
-                (tr!("info.format"), SharedString::new_static("Parquet")),
+                (
+                    tr!("info.format"),
+                    SharedString::new_static(source.format.label()),
+                ),
                 (
                     tr!("info.size"),
                     format_file_size(summary.file_bytes).into(),
