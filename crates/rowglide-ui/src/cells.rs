@@ -150,3 +150,29 @@ pub(crate) fn type_label(data_type: &arrow_schema::DataType) -> SharedString {
         _ => tr!("types.value"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::summary;
+    use arrow_array::{ArrayRef, TimestampMicrosecondArray};
+    use std::sync::Arc;
+
+    /// Build a one-row microsecond timestamp for 2024-01-02 03:04:05 UTC in `zone`.
+    fn timestamp(zone: &str) -> ArrayRef {
+        Arc::new(TimestampMicrosecondArray::from(vec![1_704_164_645_000_000]).with_timezone(zone))
+    }
+
+    /// Named zones (DuckDB exports TIMESTAMPTZ as "UTC") render values, not the type name.
+    #[test]
+    fn named_time_zone_timestamps_render_values() {
+        assert_eq!(summary(&timestamp("UTC"), 0), "2024-01-02T03:04:05Z");
+        assert_eq!(
+            summary(&timestamp("Asia/Shanghai"), 0),
+            "2024-01-02T11:04:05+08:00"
+        );
+        assert_eq!(
+            summary(&timestamp("+08:00"), 0),
+            "2024-01-02T11:04:05+08:00"
+        );
+    }
+}

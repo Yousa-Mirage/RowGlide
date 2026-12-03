@@ -35,6 +35,19 @@ fn strings_are_complete_and_json_is_escaped() -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
+/// Timestamps with a named zone, as DuckDB exports TIMESTAMPTZ, copy as zoned text.
+#[test]
+fn named_time_zone_timestamps_copy() -> Result<(), Box<dyn std::error::Error>> {
+    let values = arrow_array::TimestampMicrosecondArray::from(vec![1_704_164_645_000_000])
+        .with_timezone("UTC");
+    assert_eq!(copy(&values, 0, CopyFormat::Value)?, "2024-01-02T03:04:05Z");
+    assert_eq!(
+        copy(&values, 0, CopyFormat::Json)?,
+        "\"2024-01-02T03:04:05Z\""
+    );
+    Ok(())
+}
+
 /// Numeric copying never uses display rounding; decimals keep their exact scale.
 #[test]
 fn numbers_keep_precision() -> Result<(), Box<dyn std::error::Error>> {
