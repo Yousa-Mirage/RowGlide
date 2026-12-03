@@ -126,19 +126,14 @@ pub(crate) struct Workspace {
     /// Copy worker and feedback, independent of query lifecycle and per-tab state.
     clipboard: clipboard::ClipboardState,
 
-    // Background request lifecycle and status.
-    /// UI completion task for the current query; dropping it cancels the completion future.
-    task: Option<Task<()>>,
+    // Status and shared request counter. Each tab owns its per-mode query lifecycle
+    // (`state::Request`), so hidden tabs keep their work running.
     /// One first-batch sizing task, dropped when the active session or query changes.
     sizing_task: Option<sizing::SizingTask>,
-    /// One-way cancellation token for the active query and its worker.
-    cancellation: Cancellation,
     /// Independent cancellation token for native file inspection work.
     opening_cancel: Cancellation,
-    /// Revision used to reject obsolete query completions and stamp cache recency.
+    /// Monotonic counter issuing request identities and cache recency stamps.
     generation: u64,
-    /// Whether a query is awaiting completion; file inspection has a separate lifecycle.
-    busy: bool,
     /// Current user-facing progress, range, cancellation or failure message.
     status: Status,
     /// Whether the current status should use the error color.
@@ -353,12 +348,9 @@ impl Workspace {
             reloading: None,
             source_revision: 0,
             clipboard: clipboard::ClipboardState::default(),
-            task: None,
             sizing_task: None,
-            cancellation: Cancellation::default(),
             opening_cancel: Cancellation::default(),
             generation: 0,
-            busy: false,
             status: Status::Message("common.ready"),
             error: false,
             sql_open: false,
@@ -436,13 +428,13 @@ impl Workspace {
 }
 
 impl Drop for Workspace {
-    /// Request cancellation of the active query and any pending file inspection.
+    /// Request cancellation of reloads and any pending file inspection.
     ///
-    /// This only signals their tokens; worker-owned resources perform their own cleanup
-    /// as background tasks observe cancellation.
+    /// Tab queries are cancelled when their `state::Request` values drop with the tabs.
+    /// This only signals tokens; worker-owned resources perform their own cleanup as
+    /// background tasks observe cancellation.
     fn drop(&mut self) {
         self.reload_cancel.cancel();
-        self.cancellation.cancel();
         self.opening_cancel.cancel();
     }
 }

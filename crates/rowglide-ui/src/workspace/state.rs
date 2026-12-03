@@ -4,7 +4,9 @@ use super::Status;
 use crate::i18n::tr_string;
 
 use arrow_array::ArrayRef;
-use rowglide_core::{BrowsePage, BrowseQuery, Preview, Query, QueryError, QueryResult, Source};
+use rowglide_core::{
+    BrowsePage, BrowseQuery, Cancellation, Preview, Query, QueryError, QueryResult, Source,
+};
 use std::{collections::HashSet, sync::Arc};
 
 /// Select which independent query and result session a file tab exposes.
@@ -238,6 +240,14 @@ impl TabState {
         }
     }
 
+    /// Borrow the saved result state of `mode`, whether or not it is displayed.
+    pub(super) fn result(&self, mode: TabMode) -> &ResultState {
+        match mode {
+            TabMode::Browse => &self.browse_result,
+            TabMode::Sql => &self.sql_result,
+        }
+    }
+
     /// Borrow the saved result state corresponding to this tab's active mode.
     pub(super) fn result_mut(&mut self) -> &mut ResultState {
         match self.mode {
@@ -277,6 +287,51 @@ impl TabState {
     }
 }
 
+/// The newest background request of one tab mode, owned by that tab rather than the view.
+///
+/// Requests keep running while their tab or mode is hidden; completions are matched by
+/// `generation` and stored into the owning tab. Dropping the request (closing or
+/// reloading its tab) cancels its background work.
+#[derive(Default)]
+pub(super) struct Request {
+    /// Workspace-unique identity of the newest request; other completions are stale.
+    pub(super) generation: u64,
+    /// Cooperative cancellation for the newest request's background work.
+    pub(super) cancel: Cancellation,
+    /// Browse completion or SQL observer; dropping it stops UI updates only.
+    pub(super) task: Option<gpui_kit::Task<()>>,
+    /// Whether the newest Browse page or SQL result is still being produced.
+    pub(super) busy: bool,
+}
+
+impl Request {
+    /// Cancel any previous work and start tracking a new request with `generation`.
+    /// Returns the new request's cancellation token for its background work.
+    pub(super) fn restart(&mut self, generation: u64) -> Cancellation {
+        self.cancel.cancel();
+        self.task = None;
+        self.cancel = Cancellation::default();
+        self.generation = generation;
+        self.busy = true;
+        self.cancel.clone()
+    }
+
+    /// Cancel the request, invalidate late completions with `generation` and clear busy.
+    pub(super) fn stop(&mut self, generation: u64) {
+        self.cancel.cancel();
+        self.task = None;
+        self.generation = generation;
+        self.busy = false;
+    }
+}
+
+impl Drop for Request {
+    /// Signal cancellation so closed or replaced tabs release their background work.
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
 /// One mode's retained result, inspector state, status and cache bookkeeping.
 ///
 /// `preview` and `sql_result` move into the active table while displayed and are
@@ -305,6 +360,21 @@ pub(super) struct ResultState {
     pub(super) touched: u64,
     /// Whether a request has been started; prevents automatic reload after eviction.
     pub(super) initialized: bool,
+    /// Newest background request for this mode, kept across tab and mode switches.
+    pub(super) request: Request,
+}
+
+impl ResultState {
+    /// Whether this mode is still producing rows.
+    ///
+    /// A retained SQL result reports its own phase, because its observer (which updates
+    /// the busy flag) is dropped while the tab is hidden; Browse uses the request flag.
+    pub(super) fn running(&self) -> bool {
+        match &self.sql_result {
+            Some(result) => result.snapshot().phase == rowglide_core::ResultPhase::Running,
+            None => self.request.busy,
+        }
+    }
 }
 
 impl Default for ResultState {
@@ -322,6 +392,7 @@ impl Default for ResultState {
             expanded: HashSet::new(),
             touched: 0,
             initialized: false,
+            request: Request::default(),
         }
     }
 }
@@ -359,6 +430,9 @@ pub(super) fn trim_cache(tabs: &mut [TabState]) {
                 ]
                 .into_iter()
                 .filter(|(_, result)| result.preview.is_some() || result.sql_result.is_some())
+                // Never evict work still running in a hidden tab; the shared result store
+                // bounds SQL memory and disk regardless.
+                .filter(|(_, result)| !result.running())
                 .map(move |(mode, result)| (result.touched, index, mode))
             })
             .collect::<Vec<_>>();
@@ -634,7 +708,7 @@ mod tests {
                 rowglide_core::ResultStore::new(rowglide_core::CacheLimits::default())?,
                 Arc::new(rowglide_core::MockBackend),
                 Query::default(),
-                rowglide_core::Cancellation::default(),
+                Cancellation::default(),
                 rowglide_core::ResultLimits::default(),
             )?);
             result.cancel();

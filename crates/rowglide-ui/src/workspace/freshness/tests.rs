@@ -95,7 +95,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture(cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            !fixture.view.read(cx).busy
+            !fixture.view.read(cx).busy()
         })
         .await;
         let before = fixture.backend.queries.load(Ordering::Relaxed);
@@ -109,7 +109,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
                 assert!(view.active_tab().changed);
                 assert!(!view.tabs[1].changed);
                 view.run(window, cx);
-                assert!(!view.busy);
+                assert!(!view.busy());
                 assert!(view.table.read(cx).delegate().has_result());
                 fixture.backend.fail.store(true, Ordering::Relaxed);
                 view.reload_source(window, cx);
@@ -130,7 +130,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
         })?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.reloading.is_none() && !view.busy
+            view.reloading.is_none() && !view.busy()
         })
         .await;
         cx.update(|cx| {
@@ -152,7 +152,7 @@ async fn closing_reloading_tab_ignores_completion(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture(cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            !fixture.view.read(cx).busy
+            !fixture.view.read(cx).busy()
         })
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
@@ -180,7 +180,7 @@ async fn periodic_check_marks_all_sources(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture(cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            !fixture.view.read(cx).busy
+            !fixture.view.read(cx).busy()
         })
         .await;
         let queries = fixture.backend.queries.load(Ordering::Relaxed);

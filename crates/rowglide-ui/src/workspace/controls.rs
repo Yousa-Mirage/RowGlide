@@ -377,7 +377,7 @@ impl Workspace {
                 )
             })
             .when(
-                !self.busy
+                !self.busy()
                     && !self.active_tab().changed
                     && !self.table.read(cx).delegate().has_result()
                     && (!self.sql_open || self.active_tab().last_sql.is_some()),
@@ -394,7 +394,7 @@ impl Workspace {
                     )
                 },
             )
-            .when(self.busy, |s| {
+            .when(self.busy(), |s| {
                 s.child(
                     Button::new("cancel")
                         .small()

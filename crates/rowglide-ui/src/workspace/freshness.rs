@@ -62,18 +62,29 @@ impl Workspace {
         })
     }
 
-    /// Latch warnings per source and cancel active reads while preserving retained data.
-    /// Closed IDs and repeated samples do nothing; inactive tabs keep their own warning.
+    /// Latch warnings per source and cancel reads while preserving retained data.
+    ///
+    /// The active tab cancels through the normal UI path; hidden changed tabs stop their
+    /// Browse and SQL requests directly. Closed IDs and repeated samples do nothing;
+    /// inactive tabs keep their own warning.
     pub(super) fn mark_changed(&mut self, sources: &[usize], cx: &mut Context<Self>) {
         let mut active_changed = false;
+        let mut hidden = Vec::new();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             if sources.contains(&tab.source.id) && !tab.changed {
                 tab.changed = true;
-                active_changed |= index == self.active_tab;
+                if index == self.active_tab {
+                    active_changed = true;
+                } else {
+                    hidden.push(index);
+                }
             }
         }
+        for index in hidden {
+            self.stop_requests(index);
+        }
         if active_changed {
-            if self.busy {
+            if self.busy() {
                 self.cancel(cx);
             }
             self.close_file_info(cx);
@@ -119,6 +130,8 @@ impl Workspace {
         }
         window.remove_notification::<ReloadFailure>(cx);
         self.save_session(cx);
+        // Work against the old registration must not land after the source is replaced.
+        self.stop_requests(self.active_tab);
         self.close_file_info(cx);
         let source = self.active_tab().source.id;
         self.reloading = Some(source);

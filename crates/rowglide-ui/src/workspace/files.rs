@@ -81,11 +81,8 @@ impl Workspace {
         }
         let was_active = index == self.active_tab;
         if was_active {
+            // The removed tab's requests cancel themselves when dropped below.
             self.sizing_task = None;
-            self.cancellation.cancel();
-            self.task = None;
-            self.generation += 1;
-            self.busy = false;
             self.close_file_info(cx);
             self.selected = None;
             self.pending_cell = None;
@@ -358,7 +355,7 @@ impl Workspace {
                 if !errors.is_empty() {
                     let status = Status::Open(errors.into());
                     let message = status.to_string();
-                    if !this.busy {
+                    if !this.busy() {
                         this.status = status;
                         this.error = true;
                     }

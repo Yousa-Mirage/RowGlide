@@ -23,9 +23,8 @@ pub(super) fn fixture(
             cx.new(|cx| {
                 let mut view =
                     Workspace::new(Arc::new(MockBackend), store, Vec::new(), None, window, cx);
-                view.cancellation.cancel();
-                view.task = None;
-                view.busy = false;
+                let stamp = view.next_generation();
+                view.active_tab_mut().browse_result.request.stop(stamp);
                 view.table.update(cx, |table, cx| {
                     table.delegate_mut().preview = Some(preview);
                     table.delegate_mut().loading = false;
@@ -477,7 +476,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
                     .as_ref()
                     .map(|p| p.rows);
                 view.apply_filter(window, cx);
-                assert!(!view.busy);
+                assert!(!view.busy());
                 assert!(view.error);
                 assert_eq!(
                     view.table
@@ -493,7 +492,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
                 view.offset
                     .update(cx, |state, cx| state.set_value("5000", window, cx));
                 view.apply_filter(window, cx);
-                assert!(view.busy);
+                assert!(view.busy());
                 assert_eq!(view.query.offset, 0);
                 assert_eq!(
                     view.table
@@ -508,7 +507,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
             });
         })?;
         cx.wait_for(window, std::time::Duration::from_secs(5), |_, cx| {
-            !view.read(cx).busy
+            !view.read(cx).busy()
         })
         .await;
         cx.update(|cx| {
@@ -559,7 +558,7 @@ async fn browse_failure_and_cancel_retain_results(cx: &mut TestAppContext) {
             })
         })?;
         cx.wait_for(handle, std::time::Duration::from_secs(5), |_, cx| {
-            !view.read(cx).busy
+            !view.read(cx).busy()
         })
         .await;
         cx.update_window(handle, |_, _, cx| {
@@ -600,7 +599,7 @@ async fn browse_completion_preserves_new_drafts(cx: &mut TestAppContext) {
             });
         })?;
         cx.wait_for(handle, std::time::Duration::from_secs(5), |_, cx| {
-            !view.read(cx).busy
+            !view.read(cx).busy()
         })
         .await;
         cx.update_window(handle, |_, window, cx| {
@@ -618,7 +617,7 @@ async fn browse_completion_preserves_new_drafts(cx: &mut TestAppContext) {
             });
         })?;
         cx.wait_for(handle, std::time::Duration::from_secs(5), |_, cx| {
-            !view.read(cx).busy
+            !view.read(cx).busy()
         })
         .await;
         cx.update_window(handle, |_, window, cx| {

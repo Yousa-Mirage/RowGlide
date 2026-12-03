@@ -204,7 +204,7 @@ async fn files_open_and_duplicates_reuse_tabs(cx: &mut TestAppContext) {
         let fixture = fixture(cx)?;
         drop_paths(&fixture, &["中文 file.parquet", "second.pq"], cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            fixture.view.read(cx).tabs.len() == 2 && !fixture.view.read(cx).busy
+            fixture.view.read(cx).tabs.len() == 2 && !fixture.view.read(cx).busy()
         })
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
@@ -215,7 +215,7 @@ async fn files_open_and_duplicates_reuse_tabs(cx: &mut TestAppContext) {
         drop_paths(&fixture, &["third.parquet", "中文 file.parquet"], cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.tabs.len() == 3 && view.active_tab == 0 && !view.busy
+            view.tabs.len() == 3 && view.active_tab == 0 && !view.busy()
         })
         .await;
         assert_eq!(
@@ -240,7 +240,7 @@ async fn invalid_drop_preserves_existing_tabs(cx: &mut TestAppContext) {
         let fixture = fixture(cx)?;
         drop_paths(&fixture, &["good.parquet"], cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            fixture.view.read(cx).tabs.len() == 1 && !fixture.view.read(cx).busy
+            fixture.view.read(cx).tabs.len() == 1 && !fixture.view.read(cx).busy()
         })
         .await;
         drop_paths(&fixture, &["folder", "bad.parquet"], cx)?;
@@ -271,7 +271,7 @@ async fn newer_drop_supersedes_pending_open(cx: &mut TestAppContext) {
         assert!(matches!(old.check(), Err(QueryError::Cancelled)));
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.tabs.len() == 1 && !view.busy
+            view.tabs.len() == 1 && !view.busy()
         })
         .await;
         cx.update(|cx| assert_eq!(fixture.view.read(cx).tabs[0].source.name, "new.parquet"));
@@ -290,7 +290,7 @@ async fn mixed_drop_keeps_failure_notification(cx: &mut TestAppContext) {
         drop_paths(&fixture, &["bad.parquet", "good.parquet"], cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.tabs.len() == 1 && !view.busy
+            view.tabs.len() == 1 && !view.busy()
         })
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
@@ -416,7 +416,7 @@ async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {
         })?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.tabs.len() == 1 && !view.busy
+            view.tabs.len() == 1 && !view.busy()
         })
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
@@ -498,6 +498,58 @@ async fn large_file_confirmation_precedes_registration(cx: &mut TestAppContext) 
             })
             .await;
         }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// A Browse request keeps running after its tab is hidden and lands in that tab.
+///
+/// Switching tabs used to cancel the active query; now each tab owns its request, so the
+/// hidden completion updates the original tab and the visible tab stays idle.
+#[gpui_kit::test]
+async fn hidden_tab_browse_completes_in_its_tab(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        drop_paths(&fixture, &["first.parquet", "second.parquet"], cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            let view = fixture.view.read(cx);
+            view.tabs.len() == 2 && !view.busy() && !view.tabs[0].browse_result.running()
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.view.update(cx, |view, cx| {
+                assert_eq!(view.active_tab, 1);
+                view.query.search = "hidden".into();
+                view.run(window, cx);
+                assert!(view.busy());
+                view.switch_tab(0, window, cx);
+                // Hiding the tab neither cancels nor finishes its request.
+                assert!(view.tabs[1].browse_result.request.busy);
+                assert!(view.tabs[1].browse_result.request.cancel.check().is_ok());
+            });
+        })?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            let view = fixture.view.read(cx);
+            !view.busy() && !view.tabs[1].browse_result.request.busy
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.view.update(cx, |view, cx| {
+                let hidden = &view.tabs[1];
+                assert_eq!(hidden.browse.search, "hidden");
+                assert!(hidden.browse_result.page.is_some());
+                assert!(matches!(
+                    hidden.browse_result.status,
+                    super::super::Status::Browse(..)
+                ));
+                assert_eq!(view.tabs[0].browse.search, "");
+                view.switch_tab(1, window, cx);
+                assert_eq!(view.query.search, "hidden");
+                assert!(view.table.read(cx).delegate().has_result());
+            });
+        })?;
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;

@@ -30,17 +30,99 @@ fn load_browse(
 }
 
 impl Workspace {
-    /// Capture the generation, stable source ID and mode, or None in an empty workspace.
+    /// Capture the displayed tab mode's newest request, or None in an empty workspace.
     ///
-    /// Completion handlers compare this snapshot with the live key before updating the
-    /// GUI, preventing older requests from replacing another session's result.
+    /// Completion handlers compare their key with this one: equality means the request
+    /// is both current and visible, so it may update the shared table.
     pub(super) fn request_key(&self) -> Option<RequestKey> {
         let tab = self.tabs.get(self.active_tab)?;
         Some(RequestKey {
-            generation: self.generation,
+            generation: tab.result(tab.mode).request.generation,
             source: tab.source.id,
             mode: tab.mode,
         })
+    }
+
+    /// Advance and return the workspace-unique request and recency counter.
+    pub(super) fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    /// Cancel both modes' requests of the tab at `index` without touching the display.
+    ///
+    /// Late completions are invalidated and a running SQL result stops generating; the
+    /// retained results stay available. Out-of-range indexes do nothing.
+    pub(super) fn stop_requests(&mut self, index: usize) {
+        let stamp = self.next_generation();
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.browse_result.request.stop(stamp);
+        tab.sql_result.request.stop(stamp);
+        if let Some(result) = &tab.sql_result.sql_result {
+            result.cancel();
+        }
+    }
+
+    /// Whether the displayed tab mode has a Browse page or SQL result in progress.
+    pub(super) fn busy(&self) -> bool {
+        self.tabs
+            .get(self.active_tab)
+            .is_some_and(|tab| tab.result(tab.mode).request.busy)
+    }
+
+    /// Set the displayed tab mode's in-progress flag; an empty workspace is never busy.
+    pub(super) fn set_busy(&mut self, busy: bool) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.result_mut().request.busy = busy;
+        }
+    }
+
+    /// Store a Browse completion for a tab mode that is no longer displayed.
+    ///
+    /// Stale completions (closed tabs or superseded requests) are discarded. Success
+    /// replaces the saved page and applied query; failure keeps the previous page and
+    /// records the error status, exactly as a visible completion would.
+    fn store_hidden_browse(
+        &mut self,
+        key: RequestKey,
+        candidate: BrowseQuery,
+        result: Result<(Preview, PageSummary), QueryError>,
+        elapsed: std::time::Duration,
+    ) {
+        let touched = self.generation;
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.source.id == key.source) else {
+            return;
+        };
+        if tab.browse_result.request.generation != key.generation {
+            return;
+        }
+        tab.browse_result.request.busy = false;
+        match result {
+            Ok((preview, page)) => {
+                tab.browse = candidate;
+                let state = &mut tab.browse_result;
+                state.preview = Some(preview);
+                state.page = Some(page);
+                state.status = Status::Browse(page, elapsed);
+                state.error = false;
+                state.selected = None;
+                state.expanded.clear();
+                state.touched = touched;
+            }
+            Err(error) => {
+                let state = &mut tab.browse_result;
+                state.error = !matches!(error, QueryError::Cancelled);
+                let status = Status::Error(error.into());
+                state.status = if state.preview.is_some() {
+                    Status::Previous(Box::new(status))
+                } else {
+                    status
+                };
+            }
+        }
+        super::state::trim_cache(&mut self.tabs);
     }
 
     /// Read the current Browse controls as owned strings without validating or applying them.
@@ -126,7 +208,7 @@ impl Workspace {
     /// completed-page metadata; this wrapper supplies live GUI input text.
     pub(super) fn can_turn_page(&self, next: bool, cx: &App) -> bool {
         self.active_tab()
-            .can_turn_page(next, self.busy, &self.browse_draft(cx))
+            .can_turn_page(next, self.busy(), &self.browse_draft(cx))
     }
 
     /// Navigate one page of the applied Browse query when its controls allow it.
@@ -199,10 +281,12 @@ impl Workspace {
             cx.notify();
             return;
         };
-        self.cancellation.cancel();
-        self.task = None;
-        self.cancellation = Cancellation::default();
-        self.generation += 1;
+        let generation = self.next_generation();
+        let cancel = self
+            .active_tab_mut()
+            .result_mut()
+            .request
+            .restart(generation);
 
         self.sizing_task = None;
         // SQL may return a completely different schema on each execution.
@@ -211,7 +295,6 @@ impl Workspace {
         result.visible = None;
         result.initialized = true;
         result.page = None;
-        self.busy = true;
         self.error = false;
         self.status = Status::Message("query.loading");
         self.selected = None;
@@ -233,7 +316,7 @@ impl Workspace {
             cx.notify();
         });
 
-        if let Err(error) = self.start_sql(query, cx) {
+        if let Err(error) = self.start_sql(query, cancel, cx) {
             self.finish_query_error(error, cx);
         }
         cx.notify();
@@ -243,10 +326,12 @@ impl Workspace {
     /// Only a complete current response commits applied state. Unchanged editor drafts are
     /// normalized on success; text edited while work runs remains untouched.
     fn run_browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancellation.cancel();
-        self.task = None;
-        self.cancellation = Cancellation::default();
-        self.generation += 1;
+        let generation = self.next_generation();
+        let cancel = self
+            .active_tab_mut()
+            .browse_result
+            .request
+            .restart(generation);
         let key = self.request_key();
         let candidate = self.query.clone();
         let draft = self.browse_draft(cx);
@@ -269,7 +354,6 @@ impl Workspace {
                 })
                 .is_ok_and(|conditions| conditions == candidate.filters);
         self.active_tab_mut().browse_result.initialized = true;
-        self.busy = true;
         self.error = false;
         self.status = Status::Message("query.loading");
         self.table.update(cx, |table, cx| {
@@ -277,7 +361,6 @@ impl Workspace {
             cx.notify();
         });
         let backend = self.backend.clone();
-        let cancel = self.cancellation.clone();
         let query = candidate.clone();
         let work = cx.background_executor().spawn(async move {
             let started = Instant::now();
@@ -286,13 +369,18 @@ impl Workspace {
                 started.elapsed(),
             )
         });
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn_in(window, async move |this, cx| {
             let (result, elapsed) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if key != this.request_key() {
+                let Some(key) = key else {
+                    return;
+                };
+                if Some(key) != this.request_key() {
+                    // The tab or mode is hidden: keep the result with its owning tab.
+                    this.store_hidden_browse(key, candidate, result, elapsed);
                     return;
                 }
-                this.busy = false;
+                this.set_busy(false);
                 match result {
                     Ok((preview, page)) => {
                         if normalize && this.browse_draft(cx) == draft {
@@ -345,7 +433,8 @@ impl Workspace {
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.active_tab_mut().browse_result.request.task = Some(task);
         cx.notify();
     }
 
@@ -354,7 +443,7 @@ impl Workspace {
     /// Cancellation is a normal terminal state and does not use the error color.
     /// Streamed SQL failures use snapshots instead so committed rows remain available.
     fn finish_query_error(&mut self, error: QueryError, cx: &mut Context<Self>) {
-        self.busy = false;
+        self.set_busy(false);
         self.error = !matches!(error, QueryError::Cancelled);
         self.status = Status::Error(error.into());
         if !self.sql_open && self.table.read(cx).delegate().has_result() {
@@ -374,10 +463,10 @@ impl Workspace {
     /// the GUI thread; background cursor cleanup releases engine resources.
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
         self.sizing_task = None;
-        self.cancellation.cancel();
-        self.task = None;
-        self.generation += 1;
-        self.busy = false;
+        let generation = self.next_generation();
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.result_mut().request.stop(generation);
+        }
         self.error = false;
         self.status = Status::Message("query.cancelled");
         if !self.sql_open && !self.tabs.is_empty() {
@@ -400,8 +489,10 @@ impl Workspace {
 
     /// Save live inputs and move the active result/inspector into the current tab mode.
     ///
-    /// Cancels pending work first, preserves invalid drafts independently of applied
-    /// queries, records the cache recency stamp and trims inactive results. Arrow
+    /// Pending work keeps running in the tab that owns it (Browse completions are stored
+    /// there; SQL keeps generating and only its observer stops). Preserves invalid drafts
+    /// independently of applied queries, records the cache recency stamp and trims
+    /// inactive results. Arrow
     /// buffers move out of the shared table rather than being copied.
     pub(super) fn save_session(&mut self, cx: &mut Context<Self>) {
         self.sizing_task = None;
@@ -410,10 +501,11 @@ impl Workspace {
             .update(cx, |table, _| table.delegate_mut().visible.take());
         let widths = self.table.read(cx).delegate().widths.clone();
         self.pending_cell = None;
-        if self.busy {
-            self.cancel(cx);
+        // Hidden work keeps running: Browse completions are stored with this tab, and SQL
+        // keeps generating into its result. Only the SQL observer stops until restored.
+        if self.active_tab().mode == TabMode::Sql {
+            self.active_tab_mut().sql_result.request.task = None;
         }
-        self.task = None;
         let drafts = self.browse_draft(cx);
         let sql = self.sql.read(cx).value().to_string();
         let preview = self
@@ -427,7 +519,7 @@ impl Workspace {
         let expanded = std::mem::take(&mut self.expanded);
         let status = self.status.clone();
         let error = self.error;
-        let touched = self.generation;
+        let touched = self.next_generation();
         let tab = self.active_tab_mut();
         tab.drafts = drafts;
         tab.sql = sql;
@@ -451,7 +543,6 @@ impl Workspace {
     /// results require explicit execution. Callers save/cancel the previous session
     /// before changing the active tab or mode.
     pub(super) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.generation += 1;
         self.query = self.active_tab().browse.clone();
         self.sql_open = self.active_tab().mode == TabMode::Sql;
         self.sync_controls_from_tab(window, cx);

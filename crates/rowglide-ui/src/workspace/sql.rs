@@ -5,22 +5,28 @@ use crate::i18n::tr_string;
 
 use super::{Workspace, state::TabMode};
 use gpui_kit::*;
-use rowglide_core::{Query, QueryError, QueryResult, ResultLimits, ResultPhase, ResultSnapshot};
+use rowglide_core::{
+    Cancellation, Query, QueryError, QueryResult, ResultLimits, ResultPhase, ResultSnapshot,
+};
 use std::{sync::Arc, time::Duration};
 
 impl Workspace {
     /// Start continuous SQL generation and attach its cache to the active table.
-    /// Propagate startup errors to the query UI boundary; execution errors arrive in snapshots.
+    ///
+    /// `cancel` is the active tab's SQL request token; cancelling it or the result stops
+    /// generation even when the tab is hidden. Propagate startup errors to the query UI
+    /// boundary; execution errors arrive in snapshots.
     pub(super) fn start_sql(
         &mut self,
         query: Query,
+        cancel: Cancellation,
         cx: &mut Context<Self>,
     ) -> Result<(), QueryError> {
         let result = QueryResult::start(
             self.results.clone(),
             self.backend.clone(),
             query,
-            self.cancellation.clone(),
+            cancel,
             ResultLimits::default(),
         )?;
         self.table.update(cx, |table, cx| {
@@ -32,8 +38,12 @@ impl Workspace {
     }
 
     /// Observe the active SQL cache through the existing GPUI executor without blocking it.
-    /// Request identity rejects old notifications. The observer remains active after EOF
-    /// because scrolling can asynchronously recover evicted batches from disk.
+    ///
+    /// The observer is owned by the tab's SQL request and is dropped when the tab is
+    /// hidden, while generation continues; restoring the tab starts a new observer that
+    /// resynchronizes from the latest snapshot. Request identity rejects old notifications.
+    /// The observer remains active after EOF because scrolling can asynchronously recover
+    /// evicted batches from disk.
     pub(super) fn watch_sql(&mut self, cx: &mut Context<Self>) {
         if self.active_tab().mode != TabMode::Sql {
             return;
@@ -43,14 +53,14 @@ impl Workspace {
         };
         let request = self.request_key();
         let mut updates = result.subscribe();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             loop {
                 let snapshot = result.snapshot();
                 let applied = this.update(cx, |this, cx| {
                     if request != this.request_key() {
                         return false;
                     }
-                    this.busy = snapshot.phase == ResultPhase::Running;
+                    this.set_busy(snapshot.phase == ResultPhase::Running);
                     this.error = matches!(snapshot.phase, ResultPhase::Failed(_));
                     this.status = Status::Sql(snapshot.clone());
                     this.table.update(cx, |table, cx| {
@@ -97,7 +107,8 @@ impl Workspace {
                     .timer(Duration::from_millis(33))
                     .await;
             }
-        }));
+        });
+        self.active_tab_mut().sql_result.request.task = Some(task);
     }
 }
 
