@@ -1,6 +1,5 @@
 //! Source metadata, query descriptions and retained Arrow results.
 
-use crate::{BatchCursor, Cancellation, QueryError};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 
@@ -90,10 +89,10 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// Collect a legacy preview of at most 8,192 rows and 16 MiB of batch buffers.
+    /// Collect a test preview of at most 8,192 rows and 16 MiB of batch buffers.
     ///
-    /// This blocking helper remains for explicit previews and tests. Production SQL uses
-    /// `crate::QueryResult`; Browse pagination uses `crate::BrowsePage`.
+    /// This blocking helper exists only with the `test-support` feature. Production SQL
+    /// uses `crate::QueryResult`; Browse pagination uses `crate::BrowsePage`.
     /// It sets `truncated` when collection stops at a budget boundary, preserves
     /// the cursor's optional total, and drops the cursor on every return path.
     ///
@@ -101,10 +100,11 @@ impl Preview {
     ///
     /// Propagates cancellation and batch-reading errors. Budget exhaustion produces a
     /// successful, explicitly truncated preview rather than a complete result.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn collect(
-        mut cursor: Box<dyn BatchCursor>,
-        cancellation: &Cancellation,
-    ) -> Result<Self, QueryError> {
+        mut cursor: Box<dyn crate::BatchCursor>,
+        cancellation: &crate::Cancellation,
+    ) -> Result<Self, crate::QueryError> {
         const MAX_ROWS: usize = 8192;
         const MAX_BYTES: usize = 16 * 1024 * 1024;
 

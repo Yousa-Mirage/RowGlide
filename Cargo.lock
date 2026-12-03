@@ -6466,6 +6466,7 @@ dependencies = [
  "duckdb",
  "futures-lite",
  "parquet",
+ "rowglide-core",
  "serde_json",
  "sqlparser",
  "tempfile",

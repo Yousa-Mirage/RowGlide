@@ -6,6 +6,7 @@
 
 mod backend;
 mod duckdb;
+#[cfg(any(test, feature = "test-support"))]
 mod mock;
 mod model;
 mod pagination;
@@ -17,6 +18,7 @@ pub use temporary::cleanup_temporary_storage;
 
 pub use backend::{Backend, BatchCursor, Cancellation, QueryError};
 pub use duckdb::DuckDbBackend;
+#[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
 pub use model::{Preview, Query, Sort, Source};
 pub use pagination::{BrowsePage, PageResult};

@@ -1,5 +1,6 @@
 //! Engine-independent scalar predicates, Arrow capabilities and strict value validation.
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod evaluate;
 mod parse;
 pub use parse::parse_filter_value;

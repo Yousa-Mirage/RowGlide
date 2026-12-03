@@ -23,6 +23,14 @@ arrow-schema.workspace = true
 arrow-ipc.workspace = true
 parquet.workspace = true
 
+[features]
+# Deterministic fixture backend, Arrow predicate evaluator and bounded preview
+# collector used only by tests; release builds leave them out.
+test-support = []
+
+[dev-dependencies]
+rowglide-core = { path = ".", features = ["test-support"] }
+
 [lints]
 workspace = true
 

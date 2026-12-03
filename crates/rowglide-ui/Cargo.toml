@@ -26,4 +26,5 @@ workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+rowglide-core = { workspace = true, features = ["test-support"] }
 futures-lite.workspace = true
