@@ -3,6 +3,7 @@
 //! Engine details stay private to this module. Callers construct `DuckDbBackend`
 //! and execute operations through the shared `Backend` contract.
 
+mod database;
 mod engine;
 mod filter;
 mod freshness;

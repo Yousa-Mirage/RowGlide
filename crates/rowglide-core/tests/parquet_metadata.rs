@@ -112,9 +112,10 @@ fn detail_cancellation_and_errors() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Closing a panel can cancel inspection while another query owns the engine gate.
+/// Schema details read the footer directly, so a running data query never delays them,
+/// and a cancelled details request leaves the data query untouched.
 #[test]
-fn waiting_metadata_cancels_without_cancelling_data_query() -> Result<(), Box<dyn Error>> {
+fn schema_details_do_not_wait_for_data_queries() -> Result<(), Box<dyn Error>> {
     use std::{
         sync::{Arc, mpsc},
         thread,
@@ -134,33 +135,49 @@ fn waiting_metadata_cancels_without_cancelling_data_query() -> Result<(), Box<dy
         rowglide_core::Query::sql(source.id, "SELECT i FROM range(1000000) t(i)"),
         data_cancel.clone(),
     )?;
-    let cancel = Cancellation::default();
-    let worker_cancel = cancel.clone();
     let worker_backend = backend.clone();
-    let (started, ready) = mpsc::channel();
     let (sender, receiver) = mpsc::channel();
     let worker = thread::spawn(move || {
-        let _ = started.send(());
-        let _ = sender.send(worker_backend.schema_details(source.id, worker_cancel));
+        let _ = sender.send(worker_backend.schema_details(source.id, Cancellation::default()));
     });
-    ready.recv_timeout(Duration::from_secs(5))?;
+    assert!(receiver.recv_timeout(Duration::from_secs(5))?.is_ok());
+    worker.join().map_err(|_| "Metadata worker panicked")?;
+
+    let cancelled = Cancellation::default();
+    cancelled.cancel();
     assert!(matches!(
-        receiver.recv_timeout(Duration::from_millis(30)),
-        Err(mpsc::RecvTimeoutError::Timeout)
-    ));
-    cancel.cancel();
-    assert!(matches!(
-        receiver.recv_timeout(Duration::from_secs(5))?,
+        backend.schema_details(source.id, cancelled),
         Err(QueryError::Cancelled)
     ));
-    worker.join().map_err(|_| "Metadata worker panicked")?;
     assert!(data_cancel.check().is_ok());
     drop(cursor);
-    assert!(
-        backend
-            .schema_details(source.id, Cancellation::default())
-            .is_ok()
-    );
+    Ok(())
+}
+
+/// Two engine slots let a second query start while a first long query still holds one.
+#[test]
+fn second_query_runs_beside_a_long_query() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("pair.parquet");
+    let conn = Connection::open_in_memory()?;
+    conn.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT PARQUET)",
+        [path.to_string_lossy().as_ref()],
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let long = backend.query(
+        rowglide_core::Query::sql(source.id, "SELECT i FROM range(100000000) t(i)"),
+        Cancellation::default(),
+    )?;
+    let mut short = backend.query(
+        rowglide_core::Query::sql(source.id, "SELECT id FROM current_file"),
+        Cancellation::default(),
+    )?;
+    let batch = short.next_batch()?.ok_or("Missing short batch")?;
+    assert_eq!(batch.num_rows(), 1);
+    drop(short);
+    drop(long);
     Ok(())
 }
 

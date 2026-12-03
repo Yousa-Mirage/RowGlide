@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-/// Owned scratch directory for one result file or one DuckDB execution.
+/// Owned scratch directory for one result file or one backend's DuckDB spill space.
 /// Drop schedules removal off the caller's thread. Workers must retain this owner
 /// until all files/connections using the directory are closed.
 pub(crate) struct Directory {

@@ -1,6 +1,7 @@
 //! Bounded Arrow transport; cursor ownership controls worker lifetime.
 
 use super::{
+    database::Database,
     engine::{self, FileSource},
     sql,
 };
@@ -101,7 +102,7 @@ struct Cursor {
     receiver: Option<Receiver<Message>>,
     /// Shared token checked by receiving code and the query's interrupt monitor.
     cancel: Cancellation,
-    /// Producer thread whose connection and spill directory live until it exits.
+    /// Producer thread whose database session lives until it exits.
     worker: Option<JoinHandle<()>>,
     /// Set after an End or Error message; later pulls return no additional batch.
     ended: bool,
@@ -181,13 +182,14 @@ pub(super) fn start(
     query: Query,
     cancel: Cancellation,
     gate: Arc<Semaphore>,
+    database: Arc<Database>,
 ) -> Result<Box<dyn BatchCursor>, QueryError> {
     let (sender, receiver) = async_channel::bounded(1);
     let token = cancel.clone();
     let worker = thread::Builder::new()
         .name("duckdb-query".into())
         .spawn(move || {
-            if let Err(error) = produce(file, query, token.clone(), gate, &sender) {
+            if let Err(error) = produce(file, query, token.clone(), gate, &database, &sender) {
                 let error = if token.check().is_err() {
                     QueryError::Cancelled
                 } else {
@@ -217,8 +219,7 @@ pub(super) fn start(
 
 /// Run one DuckDB query under the engine gate and send its Arrow result stream.
 ///
-/// Owns the connection, interrupt monitor and private spill directory for the entire
-/// stream. Sends schema before batches, rejects any batch over 16 MiB and sends End
+/// Owns its database session and interrupt monitor for the entire stream. Sends schema before batches, rejects any batch over 16 MiB and sends End
 /// only on successful exhaustion. A disconnected batch receiver stops production;
 /// other failures are returned to `start` for error delivery. Bounded sends may
 /// block until the consumer advances or drops its cursor.
@@ -227,14 +228,15 @@ fn produce(
     query: Query,
     cancel: Cancellation,
     gate: Arc<Semaphore>,
+    database: &Database,
     sender: &Sender<Message>,
 ) -> Result<(), QueryError> {
     let _guard = engine::lock_engine(&gate, &cancel)?;
     file.ensure_current()?;
-    let temp = crate::temporary::Directory::create()?;
-    let conn = engine::connection(temp.path())?;
-    let _interrupt = Interrupt::new(&conn, cancel.clone())?;
-    engine::register(&conn, &file.path, file.info.format, file.columns.as_deref())?;
+    let session = database.connect()?;
+    let conn = &session.conn;
+    let _interrupt = Interrupt::new(conn, cancel.clone())?;
+    engine::register(conn, &file.path, file.info.format, file.columns.as_deref())?;
     let (sql, params) = sql::build(&query, &file.info.schema)?;
     cancel.check()?;
     let mut statement = conn.prepare(&sql)?;

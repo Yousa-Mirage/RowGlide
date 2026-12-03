@@ -1,17 +1,16 @@
 //! Local-file registry and resource-limited DuckDB connections.
 
-use super::{freshness::FileStamp, parquet, sql, stream};
+use super::{database::Database, freshness::FileStamp, parquet, sql, stream};
 use crate::{
     Backend, BatchCursor, Cancellation, Query, QueryError, RequestError, Source, SourceFormat,
 };
-use duckdb::{Config, Connection};
+use duckdb::Connection;
 use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
 };
 
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -53,24 +52,34 @@ impl FileSource {
     }
 }
 
-/// Local-file registry and serialized DuckDB query backend.
+/// Number of engine operations (inspection or query) allowed to run at once.
 ///
-/// Registration and execution share one engine gate, limiting concurrent engine
-/// budgets. Every query opens its own in-memory connection and scans the source
-/// file directly; the registry holds neither result buffers nor live GUI objects.
+/// Memory, threads and spill space are global to the shared database, so concurrency
+/// does not multiply budgets; two slots keep one long query from blocking another tab.
+const ENGINE_SLOTS: usize = 2;
+
+/// Local-file registry and DuckDB query backend over one shared database.
+///
+/// Every operation uses its own connection to a shared in-memory database whose memory,
+/// thread and spill budgets are global. A small engine gate bounds concurrent operations.
+/// Queries scan the source file directly; the registry holds neither result buffers nor
+/// live GUI objects.
 pub struct DuckDbBackend {
     /// Stable source slots; closed entries are empty and IDs are never reused.
     files: Mutex<Vec<Option<FileSource>>>,
-    /// Serializes inspection and execution so requests cannot multiply engine budgets.
+    /// Bounds concurrent inspection and execution to `ENGINE_SLOTS`, in FIFO order.
     gate: Arc<Semaphore>,
+    /// Lazily opened shared database; query workers keep it alive while they run.
+    database: Arc<Database>,
 }
 
 impl Default for DuckDbBackend {
-    /// Create an empty registry with one fair, asynchronously awaited engine permit.
+    /// Create an empty registry; the database opens on the first engine operation.
     fn default() -> Self {
         Self {
             files: Mutex::new(Vec::new()),
-            gate: Arc::new(Semaphore::new(1)),
+            gate: Arc::new(Semaphore::new(ENGINE_SLOTS)),
+            database: Arc::new(Database::default()),
         }
     }
 }
@@ -106,16 +115,16 @@ impl DuckDbBackend {
         }
         let _guard = lock_engine(&self.gate, &cancel)?;
         let stamp = FileStamp::read(&path)?;
-        let temp = crate::temporary::Directory::create()?;
-        let conn = connection(temp.path())?;
-        let _interrupt = stream::Interrupt::new(&conn, cancel.clone())?;
-        register(&conn, &path, format, None)?;
+        let session = self.database.connect()?;
+        let conn = &session.conn;
+        let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
+        register(conn, &path, format, None)?;
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         let schema = statement.stream_arrow([])?.get_schema();
         drop(statement);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
-                let (rows, summary) = parquet::summary(&conn, schema.fields().len())?;
+                let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
                 (Some(rows), Some(summary))
             }
             SourceFormat::Csv => (None, None),
@@ -198,25 +207,6 @@ impl DuckDbBackend {
     }
 }
 
-/// Open an in-memory DuckDB connection with bounded execution resources.
-///
-/// Uses up to four threads, 512 MB engine memory and a 2 GB spill budget under
-/// `temp`. Preserves source insertion order and disables automatic extension
-/// loading/installing. The caller owns and cleans up the temporary directory.
-/// Configuration or connection failures are returned as backend errors.
-pub(super) fn connection(temp: &Path) -> Result<Connection, QueryError> {
-    let threads = thread::available_parallelism().map_or(2, |n| n.get().min(4));
-    let config = Config::default()
-        .max_memory("512MB")?
-        .threads(threads as i64)?
-        .enable_autoload_extension(false)?
-        .with("autoinstall_known_extensions", "false")?
-        .with("temp_directory", temp.to_string_lossy())?
-        .with("max_temp_directory_size", "2GB")?
-        .with("preserve_insertion_order", "true")?;
-    Ok(Connection::open_in_memory_with_flags(config)?)
-}
-
 /// Expose a local file as the connection-local `current_file` view.
 ///
 /// Binds the UTF-8 path through a DuckDB variable rather than SQL interpolation.
@@ -249,13 +239,13 @@ pub(super) fn register(
         SourceFormat::Csv => "read_csv(getvariable('source_path'), sample_size=20480)",
     };
     Ok(conn.execute_batch(&format!(
-        "CREATE VIEW current_file AS SELECT {projection} FROM {reader}"
+        "CREATE TEMP VIEW current_file AS SELECT {projection} FROM {reader}"
     ))?)
 }
 
 /// Await FIFO engine admission or cancellation without opening a connection while queued.
 /// A cancellation observed alongside acquisition wins, and drops any acquired permit.
-/// All inspection, metadata and query execution use the same single permit.
+/// Inspection, column listing and query execution share the same `ENGINE_SLOTS` permits.
 async fn acquire_engine<'a>(
     gate: &'a Semaphore,
     cancel: &Cancellation,
@@ -317,10 +307,10 @@ impl Backend for DuckDbBackend {
         let path = path.canonicalize()?;
         let format = SourceFormat::from_path(&path).ok_or(RequestError::UnsupportedFormat)?;
         let _guard = lock_engine(&self.gate, cancel)?;
-        let temp = crate::temporary::Directory::create()?;
-        let conn = connection(temp.path())?;
-        let _interrupt = stream::Interrupt::new(&conn, cancel.clone())?;
-        register(&conn, &path, format, None)?;
+        let session = self.database.connect()?;
+        let conn = &session.conn;
+        let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
+        register(conn, &path, format, None)?;
         let mut stmt = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         let schema = stmt.stream_arrow([])?.get_schema();
         cancel.check()?;
@@ -371,7 +361,7 @@ impl Backend for DuckDbBackend {
         Ok(())
     }
 
-    /// Inspect one bounded footer relation under the same engine gate as data queries.
+    /// Decode the bounded footer schema without waiting for running data queries.
     /// Uses its own cancellation token and footer reader, so detail failures do not replace
     /// user data. Fingerprint checks reject details from an externally changed source.
     fn schema_details(
@@ -390,7 +380,7 @@ impl Backend for DuckDbBackend {
                 crate::Operation::Metadata,
             )));
         }
-        let _guard = lock_engine(&self.gate, &cancel)?;
+        // The footer is read with the Parquet reader, not DuckDB, so no engine slot is taken.
         file.ensure_current()?;
         let result = parquet::schema(&file.path, &cancel);
         cancel.check()?;
@@ -419,7 +409,13 @@ impl Backend for DuckDbBackend {
         {
             return Err(crate::FilterError::SchemaChanged.into());
         }
-        stream::start(file, query, cancel, self.gate.clone())
+        stream::start(
+            file,
+            query,
+            cancel,
+            self.gate.clone(),
+            self.database.clone(),
+        )
     }
 }
 
