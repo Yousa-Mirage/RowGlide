@@ -2,7 +2,6 @@
 
 use super::{freshness::FileStamp, parquet, stream};
 use crate::{Backend, BatchCursor, Cancellation, Query, QueryError, Source};
-use arrow_schema::SchemaRef;
 use duckdb::{Config, Connection};
 use std::{
     path::{Path, PathBuf},
@@ -15,9 +14,9 @@ use std::{
 
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-/// Registered local file metadata plus the schema obtained during inspection.
+/// Registered local file metadata, including the source schema captured during inspection.
 ///
-/// The canonical path identifies duplicate registrations. The schema is a snapshot;
+/// The canonical path identifies duplicate registrations. `info.schema` is a snapshot;
 /// queries reopen the file, so later external modifications are not isolated.
 #[derive(Clone)]
 pub(super) struct FileSource {
@@ -25,8 +24,6 @@ pub(super) struct FileSource {
     pub(super) info: Source,
     /// Canonical local path reused for each independent query scan.
     pub(super) path: PathBuf,
-    /// Source schema captured when the file was first registered.
-    pub(super) schema: SchemaRef,
     /// Selected top-level names for every subsequent scan; None exposes the full file.
     pub(super) columns: Option<Arc<[String]>>,
     /// Metadata baseline captured before schema inspection.
@@ -172,7 +169,7 @@ impl DuckDbBackend {
         }
         let info = Source {
             id: replacing.unwrap_or(files.len()),
-            schema: schema.clone(),
+            schema,
             schema_revision: replacing
                 .and_then(|id| files[id].as_ref())
                 .map_or(0, |old| old.info.schema_revision + 1),
@@ -188,7 +185,6 @@ impl DuckDbBackend {
         let file = Some(FileSource {
             info: info.clone(),
             path,
-            schema,
             columns,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
