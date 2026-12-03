@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
@@ -13,9 +13,6 @@ const MAX_HISTORY_BYTES: u64 = 1024 * 1024;
 /// Failure reading or persisting optional recent-file preferences.
 #[derive(Debug, thiserror::Error)]
 pub enum RecentError {
-    /// User data directory is unavailable on this platform or account.
-    #[error("Cannot locate the user data directory")]
-    DirectoryUnavailable,
     /// File access, atomic replacement or synchronization failed.
     #[error("Recent files: {0}")]
     Io(#[from] io::Error),
@@ -29,20 +26,15 @@ pub enum RecentError {
 /// A mutex serializes this instance's loads and writes. Separate application instances
 /// use atomic replacement with last-writer-wins semantics, never a shared append log.
 pub struct RecentFiles {
-    /// Destination under the platform's local user data directory.
+    /// Destination JSON file, normally under the application's local data directory.
     path: PathBuf,
     /// Lazily loaded history; failed reads leave an empty, usable in-memory list.
     entries: Mutex<Option<Vec<PathBuf>>>,
 }
 
 impl RecentFiles {
-    /// Resolve the platform data location without accessing the filesystem.
-    pub fn for_user() -> Result<Self, RecentError> {
-        let root = dirs::data_local_dir().ok_or(RecentError::DirectoryUnavailable)?;
-        Ok(Self::at(root.join("rowglide").join("recent-files.json")))
-    }
-
-    /// Construct a lazy store at an explicit path, useful for isolated preferences and tests.
+    /// Construct a lazy store at an explicit path; `Preferences::recent_files` supplies
+    /// the per-user location.
     pub fn at(path: PathBuf) -> Self {
         Self {
             path,
@@ -104,15 +96,8 @@ impl RecentFiles {
         entries.retain(|entry| entry != &path);
         entries.insert(0, path);
         entries.truncate(5);
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::other("History has no parent directory"))?;
-        fs::create_dir_all(parent)?;
         let bytes = serde_json::to_vec(entries)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        temporary.write_all(&bytes)?;
-        temporary.persist(&self.path).map_err(|error| error.error)?;
+        crate::preferences::write_atomically(&self.path, &bytes)?;
         Ok(())
     }
 }

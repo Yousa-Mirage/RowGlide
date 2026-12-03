@@ -6483,7 +6483,6 @@ dependencies = [
  "arrow-array",
  "arrow-cast",
  "arrow-schema",
- "dirs 7.0.0",
  "futures-lite",
  "gpui-kit",
  "lsp-types",

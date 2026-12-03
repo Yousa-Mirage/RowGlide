@@ -6,7 +6,9 @@
 mod arguments;
 mod config;
 
-use rowglide_core::{DuckDbBackend, QueryError, ResultStore, cleanup_temporary_storage};
+use rowglide_core::{
+    DuckDbBackend, Preferences, QueryError, ResultStore, cleanup_temporary_storage,
+};
 use std::sync::Arc;
 
 /// Fatal startup failure reported before the GUI opens.
@@ -53,6 +55,11 @@ fn main() -> Result<(), StartupError> {
     {
         eprintln!("Cannot start temporary cache recovery: {error}");
     }
-    rowglide_ui::run(Arc::new(DuckDbBackend::default()), results, files);
+    rowglide_ui::run(
+        Arc::new(DuckDbBackend::default()),
+        results,
+        Arc::new(Preferences::for_user()),
+        files,
+    );
     Ok(())
 }

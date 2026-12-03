@@ -9,6 +9,7 @@ mod cells;
 mod clipboard;
 mod i18n;
 mod menu;
+mod preferences;
 mod sql_completion;
 mod sql_help;
 mod table;
@@ -19,6 +20,9 @@ use gpui_kit::*;
 use std::{path::PathBuf, sync::Arc};
 
 /// Initialize GPUI Kit with the supplied backend and application-wide SQL result store.
+///
+/// Theme, language, remembered column choices and recent files persist only through
+/// the injected `preferences`; this crate never resolves platform directories itself.
 ///
 /// Selects Chinese or English from the system language, synchronizes GPUI Kit,
 /// follows the window's system light/dark appearance, creates the workspace and
@@ -31,18 +35,14 @@ use std::{path::PathBuf, sync::Arc};
 pub fn run(
     backend: Arc<dyn rowglide_core::Backend>,
     results: Arc<rowglide_core::ResultStore>,
+    preferences: Arc<rowglide_core::Preferences>,
     files: Vec<PathBuf>,
 ) {
-    // Load the persisted language before any translated controls are created.
     application().with_assets(assets::Assets).run(move |cx| {
+        // Install the store, then load the persisted language before creating controls.
+        let recent = preferences.recent_files().map(Arc::new);
+        preferences::install(preferences, cx);
         i18n::initialize(cx);
-        let recent = match rowglide_core::RecentFiles::for_user() {
-            Ok(store) => Some(Arc::new(store)),
-            Err(error) => {
-                eprintln!("{error}");
-                None
-            }
-        };
         init(cx);
         workspace::init(cx);
         menu::init(cx);

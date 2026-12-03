@@ -38,6 +38,9 @@ pub use clipboard::{CopyError, CopyFormat, CopyLimits, serialize_cell};
 mod recent;
 pub use recent::{RecentError, RecentFiles};
 
+mod preferences;
+pub use preferences::{Preferences, Setting, write_atomically};
+
 mod filter;
 pub use filter::{
     CompareOp, FilterCondition, FilterError, FilterKind, FilterValue, filter_data_type,

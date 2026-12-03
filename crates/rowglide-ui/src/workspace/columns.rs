@@ -46,9 +46,10 @@ pub(super) struct Preference {
 
 impl Preference {
     /// Resolve the file identity on the background opener thread.
-    pub(super) fn for_path(path: &Path) -> Option<Self> {
+    /// `document` comes from the injected preferences; `None` disables remembering.
+    pub(super) fn for_path(path: &Path, document: Option<PathBuf>) -> Option<Self> {
         Some(Self {
-            document: dirs::config_dir()?.join("rowglide/column-selections.json"),
+            document: document?,
             key: path.canonicalize().ok()?,
         })
     }
@@ -78,15 +79,7 @@ impl Preference {
         } else if entries.remove(&self.key).is_none() {
             return Ok(());
         }
-        let parent = self
-            .document
-            .parent()
-            .ok_or_else(|| io::Error::other("Invalid settings directory"))?;
-        fs::create_dir_all(parent)?;
-        let file = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer(&file, &entries)?;
-        file.persist(&self.document).map_err(|e| e.error)?;
-        Ok(())
+        rowglide_core::write_atomically(&self.document, &serde_json::to_vec(&entries)?)
     }
 }
 

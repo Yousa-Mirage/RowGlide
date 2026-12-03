@@ -7,8 +7,6 @@ use gpui_kit::App;
 use gpui_kit::SharedString;
 use rowglide_core::QueryError;
 use std::borrow::Cow;
-use std::fs;
-use std::path::PathBuf;
 
 /// User-selectable interface language.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,10 +26,6 @@ pub(crate) struct LanguageSettings {
 }
 
 impl gpui_kit::Global for LanguageSettings {}
-
-fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("rowglide").join("language"))
-}
 
 /// Translate an embedded message for GPUI, retaining static catalog text without copying.
 macro_rules! tr {
@@ -76,9 +70,9 @@ fn supported_locale(preferred: Option<&str>) -> &'static str {
 /// sys-locale reads the native first preference on macOS/Windows and locale settings
 /// on Unix. Chinese variants share the initial Simplified Chinese catalog.
 pub(crate) fn initialize(cx: &mut App) {
-    let language = settings_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|value| match value.trim() {
+    let language = crate::preferences::get(cx)
+        .read(rowglide_core::Setting::Language)
+        .map(|value| match value.as_str() {
             "zh-CN" => Language::Chinese,
             _ => Language::English,
         })
@@ -104,16 +98,10 @@ pub(crate) fn language(cx: &App) -> Language {
 pub(crate) fn set_language(language: Language, cx: &mut App) {
     cx.set_global(LanguageSettings { language });
     apply(language);
-    if let Some(path) = settings_path() {
-        if let Some(parent) = path.parent()
-            && let Err(error) = fs::create_dir_all(parent)
-        {
-            eprintln!("failed to create language settings directory: {error}");
-            return;
-        }
-        if let Err(error) = fs::write(path, language.locale()) {
-            eprintln!("failed to persist language preference: {error}");
-        }
+    if let Err(error) =
+        crate::preferences::get(cx).write(rowglide_core::Setting::Language, language.locale())
+    {
+        eprintln!("failed to persist language preference: {error}");
     }
 }
 

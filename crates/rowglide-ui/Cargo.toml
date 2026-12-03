@@ -6,7 +6,6 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-tempfile.workspace = true
 serde_json.workspace = true
 arrow-cast.workspace = true
 rowglide-core.workspace = true
@@ -19,12 +18,12 @@ sysinfo.workspace = true
 tokio.workspace = true
 rust-i18n.workspace = true
 sys-locale.workspace = true
-dirs.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 rowglide-core = { workspace = true, features = ["test-support"] }
 futures-lite.workspace = true

@@ -2,8 +2,7 @@
 
 use gpui_kit::component::Theme;
 use gpui_kit::{App, Subscription, Window};
-use std::fs;
-use std::path::PathBuf;
+use rowglide_core::Setting;
 
 /// User-selected policy for choosing the active light or dark appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,15 +25,11 @@ pub(crate) struct ThemeSettings {
 
 impl gpui_kit::Global for ThemeSettings {}
 
-fn settings_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("rowglide").join("theme-mode"))
-}
-
 /// Load the saved theme policy, falling back to system following when absent or invalid.
 pub(crate) fn initialize(cx: &mut App) {
-    let preference = settings_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|value| match value.trim() {
+    let preference = crate::preferences::get(cx)
+        .read(Setting::Theme)
+        .map(|value| match value.as_str() {
             "light" => ThemePreference::Light,
             "dark" => ThemePreference::Dark,
             _ => ThemePreference::System,
@@ -53,16 +48,8 @@ pub(crate) fn preference(cx: &App) -> ThemePreference {
 /// Persist a theme policy and update the application-global value.
 pub(crate) fn set_preference(preference: ThemePreference, cx: &mut App) {
     cx.set_global(ThemeSettings { preference });
-    if let Some(path) = settings_path() {
-        if let Some(parent) = path.parent()
-            && let Err(error) = fs::create_dir_all(parent)
-        {
-            eprintln!("failed to create theme settings directory: {error}");
-            return;
-        }
-        if let Err(error) = fs::write(path, preference.as_str()) {
-            eprintln!("failed to persist theme preference: {error}");
-        }
+    if let Err(error) = crate::preferences::get(cx).write(Setting::Theme, preference.as_str()) {
+        eprintln!("failed to persist theme preference: {error}");
     }
 }
 

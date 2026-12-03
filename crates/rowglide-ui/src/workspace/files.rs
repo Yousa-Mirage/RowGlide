@@ -206,6 +206,7 @@ impl Workspace {
         let backend = self.backend.clone();
         let recent = self.recent_store.clone();
         let large_file_bytes = self.large_file_bytes;
+        let selections = crate::preferences::get(cx).column_selections();
         if self.tabs.is_empty() {
             self.status = Status::Message("files.inspecting");
         }
@@ -219,6 +220,7 @@ impl Workspace {
                 let worker_backend = backend.clone();
                 let worker_cancel = cancel.clone();
                 let input = path.clone();
+                let document = selections.clone();
                 let choices = cx
                     .background_executor()
                     .spawn(async move {
@@ -227,7 +229,7 @@ impl Workspace {
                             return Ok(None);
                         }
                         let names = worker_backend.columns(&input, &worker_cancel)?;
-                        let settings = super::columns::Preference::for_path(&input);
+                        let settings = super::columns::Preference::for_path(&input, document);
                         let saved = settings.as_ref().and_then(|s| s.read());
                         Ok::<_, rowglide_core::QueryError>(Some((names, settings, saved)))
                     })
