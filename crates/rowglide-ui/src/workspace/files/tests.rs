@@ -555,3 +555,54 @@ async fn hidden_tab_browse_completes_in_its_tab(cx: &mut TestAppContext) {
     .await;
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// A SQL result keeps generating after its tab is hidden and finishes complete, not cancelled.
+#[gpui_kit::test]
+async fn hidden_tab_sql_keeps_generating(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        drop_paths(&fixture, &["first.parquet", "second.parquet"], cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            let view = fixture.view.read(cx);
+            view.tabs.len() == 2 && !view.busy()
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.view.update(cx, |view, cx| {
+                view.switch_mode(window, cx);
+                // The editor's default text is a supported mock SQL preset.
+                view.run_sql(window, cx);
+                view.switch_tab(0, window, cx);
+                let hidden = &view.tabs[1].sql_result;
+                assert!(hidden.sql_result.is_some());
+                assert!(hidden.request.cancel.check().is_ok());
+            });
+        })?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            fixture.view.read(cx).tabs[1]
+                .sql_result
+                .sql_result
+                .as_ref()
+                .is_some_and(|result| {
+                    result.snapshot().phase != rowglide_core::ResultPhase::Running
+                })
+        })
+        .await;
+        cx.update_window(fixture.window, |_, _, cx| {
+            let view = fixture.view.read(cx);
+            let snapshot = view.tabs[1]
+                .sql_result
+                .sql_result
+                .as_ref()
+                .map(|result| result.snapshot());
+            // The fixture's mock source is empty; the point is Complete, not Cancelled.
+            assert!(
+                snapshot
+                    .is_some_and(|snapshot| snapshot.phase == rowglide_core::ResultPhase::Complete)
+            );
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

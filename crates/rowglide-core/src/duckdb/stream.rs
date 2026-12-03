@@ -15,7 +15,6 @@ use std::{
     thread::{self, JoinHandle},
     time::Duration,
 };
-use tokio::sync::Semaphore;
 
 /// Largest single engine batch forwarded to consumers, in Arrow buffer bytes.
 const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
@@ -181,7 +180,7 @@ pub(super) fn start(
     file: FileSource,
     query: Query,
     cancel: Cancellation,
-    gate: Arc<Semaphore>,
+    gate: Arc<engine::Gate>,
     database: Arc<Database>,
 ) -> Result<Box<dyn BatchCursor>, QueryError> {
     let (sender, receiver) = async_channel::bounded(1);
@@ -227,11 +226,16 @@ fn produce(
     file: FileSource,
     query: Query,
     cancel: Cancellation,
-    gate: Arc<Semaphore>,
+    gate: Arc<engine::Gate>,
     database: &Database,
     sender: &Sender<Message>,
 ) -> Result<(), QueryError> {
-    let _guard = engine::lock_engine(&gate, &cancel)?;
+    // SQL streams use the SQL lane so they can never hold every engine slot.
+    let work = match query {
+        Query::Sql(_) => engine::Work::Sql,
+        Query::Browse(_) => engine::Work::Short,
+    };
+    let _guard = engine::lock_engine(&gate, work, &cancel)?;
     file.ensure_current()?;
     let session = database.connect()?;
     let conn = &session.conn;

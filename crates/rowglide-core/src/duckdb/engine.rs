@@ -55,8 +55,54 @@ impl FileSource {
 /// Number of engine operations (inspection or query) allowed to run at once.
 ///
 /// Memory, threads and spill space are global to the shared database, so concurrency
-/// does not multiply budgets; two slots keep one long query from blocking another tab.
-const ENGINE_SLOTS: usize = 2;
+/// does not multiply budgets. Two slots let SQL in different tabs run side by side; the
+/// third is reserved for short work (see `SQL_SLOTS`).
+const ENGINE_SLOTS: usize = 3;
+
+/// Slots that SQL result streams may hold at once.
+///
+/// SQL streams can run for minutes, and a hidden tab keeps its SQL running. Keeping
+/// this below `ENGINE_SLOTS` leaves a slot for opening files, listing columns and
+/// Browse pages, so background SQL can never block them.
+const SQL_SLOTS: usize = ENGINE_SLOTS - 1;
+
+/// Which admission lane an engine operation uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    /// Bounded interactive work: inspection, column listing and Browse pages.
+    Short,
+    /// A user SQL stream whose duration and result size are unbounded.
+    Sql,
+}
+
+/// FIFO engine admission shared by every operation of one backend.
+pub(super) struct Gate {
+    /// All engine operations; bounds concurrency to `ENGINE_SLOTS`.
+    slots: Semaphore,
+    /// Taken by SQL streams before a slot; bounds them to `SQL_SLOTS`.
+    sql: Semaphore,
+}
+
+impl Default for Gate {
+    /// Create a gate with `ENGINE_SLOTS` slots, of which `SQL_SLOTS` may run SQL.
+    fn default() -> Self {
+        Self {
+            slots: Semaphore::new(ENGINE_SLOTS),
+            sql: Semaphore::new(SQL_SLOTS),
+        }
+    }
+}
+
+/// Permits for one admitted engine operation; dropping it frees the slot and lane.
+///
+/// Field order matters: the slot is released before the SQL lane, so a queued short
+/// operation is admitted before the next SQL stream claims the slot.
+pub(super) struct Admission<'a> {
+    /// The engine slot held for the operation's whole duration.
+    _slot: SemaphorePermit<'a>,
+    /// The SQL lane, held only by `Work::Sql`.
+    _sql: Option<SemaphorePermit<'a>>,
+}
 
 /// Local-file registry and DuckDB query backend over one shared database.
 ///
@@ -67,8 +113,8 @@ const ENGINE_SLOTS: usize = 2;
 pub struct DuckDbBackend {
     /// Stable source slots; closed entries are empty and IDs are never reused.
     files: Mutex<Vec<Option<FileSource>>>,
-    /// Bounds concurrent inspection and execution to `ENGINE_SLOTS`, in FIFO order.
-    gate: Arc<Semaphore>,
+    /// Bounds concurrent operations, reserving a slot for short work, in FIFO order.
+    gate: Arc<Gate>,
     /// Lazily opened shared database; query workers keep it alive while they run.
     database: Arc<Database>,
 }
@@ -78,7 +124,7 @@ impl Default for DuckDbBackend {
     fn default() -> Self {
         Self {
             files: Mutex::new(Vec::new()),
-            gate: Arc::new(Semaphore::new(ENGINE_SLOTS)),
+            gate: Arc::new(Gate::default()),
             database: Arc::new(Database::default()),
         }
     }
@@ -113,7 +159,7 @@ impl DuckDbBackend {
         {
             return Ok(file.info.clone());
         }
-        let _guard = lock_engine(&self.gate, &cancel)?;
+        let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
         let stamp = FileStamp::read(&path)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
@@ -258,14 +304,36 @@ async fn acquire_engine<'a>(
     Ok(permit)
 }
 
+/// Admit `work` through the SQL lane (for `Work::Sql`) and then an engine slot.
+///
+/// SQL waits for its lane before queuing for a slot, so at most `SQL_SLOTS` slots are
+/// ever held by SQL and short work always has one. Cancellation while queued at either
+/// step returns `QueryError::Cancelled` and releases anything already acquired.
+async fn admit<'a>(
+    gate: &'a Gate,
+    work: Work,
+    cancel: &Cancellation,
+) -> Result<Admission<'a>, QueryError> {
+    let sql = match work {
+        Work::Short => None,
+        Work::Sql => Some(acquire_engine(&gate.sql, cancel).await?),
+    };
+    let slot = acquire_engine(&gate.slots, cancel).await?;
+    Ok(Admission {
+        _slot: slot,
+        _sql: sql,
+    })
+}
+
 /// Bridge the synchronous backend contract to event-driven engine admission.
 /// Call only from existing background workers: the thread parks while Tokio's
 /// semaphore awaits a permit or cancellation; no timer or Tokio runtime is needed.
 pub(super) fn lock_engine<'a>(
-    gate: &'a Semaphore,
+    gate: &'a Gate,
+    work: Work,
     cancel: &Cancellation,
-) -> Result<SemaphorePermit<'a>, QueryError> {
-    futures_lite::future::block_on(acquire_engine(gate, cancel))
+) -> Result<Admission<'a>, QueryError> {
+    futures_lite::future::block_on(admit(gate, work, cancel))
 }
 
 impl Backend for DuckDbBackend {
@@ -306,7 +374,7 @@ impl Backend for DuckDbBackend {
         cancel.check()?;
         let path = path.canonicalize()?;
         let format = SourceFormat::from_path(&path).ok_or(RequestError::UnsupportedFormat)?;
-        let _guard = lock_engine(&self.gate, cancel)?;
+        let _guard = lock_engine(&self.gate, Work::Short, cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
@@ -421,7 +489,7 @@ impl Backend for DuckDbBackend {
 
 #[cfg(test)]
 mod admission_tests {
-    use super::acquire_engine;
+    use super::{Gate, Work, acquire_engine, admit};
     use crate::{Cancellation, QueryError};
     use std::{
         future::Future,
@@ -459,6 +527,40 @@ mod admission_tests {
             Err(QueryError::Cancelled)
         ));
         assert_eq!(gate.available_permits(), 1);
+        Ok(())
+    }
+
+    /// SQL streams can never hold every slot: an extra SQL waits while short work still runs,
+    /// and a SQL stream cancelled while queued for its lane leaves the gate unchanged.
+    #[test]
+    fn sql_streams_leave_a_slot_for_short_work() -> Result<(), QueryError> {
+        let gate = Gate::default();
+        let cancel = Cancellation::default();
+        let mut running = (0..super::SQL_SLOTS)
+            .map(|_| futures_lite::future::block_on(admit(&gate, Work::Sql, &cancel)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut second = pin!(admit(&gate, Work::Sql, &cancel));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+        // Short work is admitted at once although a SQL stream is queued.
+        let short = futures_lite::future::block_on(admit(&gate, Work::Short, &cancel))?;
+        drop(short);
+        assert!(second.as_mut().poll(&mut cx).is_pending());
+
+        let abandoned = Cancellation::default();
+        let mut third = pin!(admit(&gate, Work::Sql, &abandoned));
+        assert!(third.as_mut().poll(&mut cx).is_pending());
+        abandoned.cancel();
+        assert!(matches!(
+            third.as_mut().poll(&mut cx),
+            Poll::Ready(Err(QueryError::Cancelled))
+        ));
+
+        running.pop();
+        drop(futures_lite::future::block_on(second)?);
+        drop(running);
+        assert_eq!(gate.slots.available_permits(), super::ENGINE_SLOTS);
+        assert_eq!(gate.sql.available_permits(), super::SQL_SLOTS);
         Ok(())
     }
 

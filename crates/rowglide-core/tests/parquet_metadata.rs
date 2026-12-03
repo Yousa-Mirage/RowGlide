@@ -154,9 +154,11 @@ fn schema_details_do_not_wait_for_data_queries() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Two engine slots let a second query start while a first long query still holds one.
+/// Two long SQL streams can run side by side, and Browse still runs beside both.
+///
+/// The unread cursors keep their streams (and engine slots) busy under backpressure.
 #[test]
-fn second_query_runs_beside_a_long_query() -> Result<(), Box<dyn Error>> {
+fn queries_run_beside_two_long_sql_streams() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("pair.parquet");
     let conn = Connection::open_in_memory()?;
@@ -176,7 +178,26 @@ fn second_query_runs_beside_a_long_query() -> Result<(), Box<dyn Error>> {
     )?;
     let batch = short.next_batch()?.ok_or("Missing short batch")?;
     assert_eq!(batch.num_rows(), 1);
+    let other = backend.query(
+        rowglide_core::Query::sql(source.id, "SELECT i FROM range(100000000) t(i)"),
+        Cancellation::default(),
+    )?;
     drop(short);
+    // Both SQL lanes are busy; Browse uses the reserved slot instead of waiting.
+    let mut browse = backend.query(
+        rowglide_core::BrowseQuery {
+            source: source.id,
+            schema_revision: source.schema_revision,
+            limit: Some(10),
+            ..Default::default()
+        }
+        .into(),
+        Cancellation::default(),
+    )?;
+    let batch = browse.next_batch()?.ok_or("Missing Browse batch")?;
+    assert_eq!(batch.num_rows(), 1);
+    drop(browse);
+    drop(other);
     drop(long);
     Ok(())
 }
