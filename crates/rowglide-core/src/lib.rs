@@ -26,9 +26,6 @@ pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
 pub use model::{BrowseQuery, Preview, Query, Sort, Source, SourceFormat, SqlQuery};
 pub use pagination::{BrowsePage, PageResult};
 
-mod session;
-pub use session::{QuerySession, SessionEvent};
-
 mod result;
 pub use result::{
     CacheLimits, CacheUsage, QueryResult, ResultLimits, ResultPhase, ResultSnapshot, ResultStore,

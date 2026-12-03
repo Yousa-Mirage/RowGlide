@@ -12,7 +12,7 @@ use budget::MemoryCharge;
 pub use budget::{CacheLimits, CacheUsage};
 pub use store::ResultStore;
 
-use crate::{Backend, Cancellation, Query, QueryError, QuerySession, SessionEvent};
+use crate::{Backend, Cancellation, Query, QueryError};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
 use std::{
@@ -385,29 +385,28 @@ fn buffer_bytes(batch: &RecordBatch) -> usize {
         .fold(metadata, |sum, bytes| sum.saturating_add(*bytes))
 }
 
-/// Pull continuously with bounded transport, pausing consumption during cache reclamation.
-/// Only fully retained batches become visible; storage failure preserves earlier rows.
+/// Pull the query cursor on this writer thread, pausing during cache reclamation.
+///
+/// The cursor's own bounded transport provides backpressure while the store spills or
+/// evicts. Only fully retained batches become visible; storage failure preserves earlier
+/// rows. The cursor is dropped here on every path, releasing engine resources.
 fn write_result(
     shared: &Shared,
     backend: Arc<dyn Backend>,
     query: Query,
 ) -> Result<(), QueryError> {
-    let session = QuerySession::start(backend, query, shared.cancel.clone())?;
+    shared.cancel.check()?;
+    let mut cursor = backend.query(query, shared.cancel.clone())?;
+    shared.state().snapshot.schema = Some(cursor.schema());
+    shared.notify();
     loop {
         shared.cancel.check()?;
-        match session.next_blocking()? {
-            SessionEvent::Schema(schema) => {
-                shared.state().snapshot.schema = Some(schema);
-                shared.notify();
-            }
-            SessionEvent::Batch(batch) => {
-                if batch.num_rows() != 0 {
-                    shared.store.append(shared, batch)?;
-                    shared.notify();
-                }
-            }
-            SessionEvent::Complete => return Ok(()),
-            SessionEvent::Failed(error) => return Err(error),
+        let Some(batch) = cursor.next_batch()? else {
+            return Ok(());
+        };
+        if batch.num_rows() != 0 {
+            shared.store.append(shared, batch)?;
+            shared.notify();
         }
     }
 }
