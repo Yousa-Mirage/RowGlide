@@ -139,9 +139,12 @@ impl Workspace {
                 cx.listener(|this, _: &base::input::Escape, window, cx| this.dismiss(window, cx)),
             )
             .on_action(cx.listener(|this, _: &Find, window, cx| {
-                if !this.tabs.is_empty() && this.active_tab().mode == TabMode::Browse {
-                    this.active_tab_mut().filters_open = true;
-                    if this.has_search_columns() && !this.active_tab().changed {
+                if let Some(tab) = this.active_tab_mut()
+                    && tab.mode == TabMode::Browse
+                {
+                    tab.filters_open = true;
+                    let changed = tab.changed;
+                    if this.has_search_columns() && !changed {
                         this.search.focus_handle(cx).focus(window, cx);
                     }
                     cx.notify();
@@ -150,7 +153,10 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &RunSql, window, cx| {
-                if !this.tabs.is_empty() && this.active_tab().mode == TabMode::Sql {
+                if this
+                    .active_tab()
+                    .is_some_and(|tab| tab.mode == TabMode::Sql)
+                {
                     this.run_sql(window, cx);
                 } else {
                     cx.propagate();
@@ -311,7 +317,7 @@ impl Workspace {
 
     /// Close exactly one detail panel, otherwise clear the main cell selection.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.tabs.is_empty() && self.active_tab().info.open {
+        if self.active_tab().is_some_and(|tab| tab.info.open) {
             self.close_file_info(cx);
         } else if self.selected.is_some() || self.pending_cell.is_some() {
             self.selected = None;

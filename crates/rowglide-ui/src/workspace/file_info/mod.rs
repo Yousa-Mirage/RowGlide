@@ -100,15 +100,17 @@ impl Drop for InfoView {
 impl Workspace {
     /// Toggle the active file's panel while preserving its last section.
     pub(super) fn toggle_file_info(&mut self, cx: &mut Context<Self>) {
-        let preferences = &mut self.active_tab_mut().info;
-        preferences.open = !preferences.open;
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.info.open = !tab.info.open;
         self.refresh_file_info(cx);
     }
 
     /// Close details and release its schema when the user chooses a data cell instead.
     pub(super) fn close_file_info(&mut self, cx: &mut Context<Self>) {
-        if !self.tabs.is_empty() {
-            self.active_tab_mut().info.open = false;
+        if let Some(tab) = self.active_tab_mut() {
+            tab.info.open = false;
         }
         self.file_info.clear(cx);
         cx.notify();
@@ -119,7 +121,10 @@ impl Workspace {
     /// confined to the panel. The main data query and its cancellation token are untouched.
     pub(super) fn refresh_file_info(&mut self, cx: &mut Context<Self>) {
         self.file_info.clear(cx);
-        let tab = self.active_tab();
+        let Some(tab) = self.active_tab() else {
+            cx.notify();
+            return;
+        };
         if !tab.info.open || tab.source.parquet.is_none() || tab.changed {
             cx.notify();
             return;
@@ -145,7 +150,7 @@ impl Workspace {
         self.file_info.task = Some(cx.spawn(async move |this, cx| {
             let result = worker.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.tabs.get(this.active_tab).is_some_and(|tab| {
+                if !this.active_tab().is_some_and(|tab| {
                     key.is_current(this.file_info.request, tab.source.id, tab.info.open)
                 }) {
                     return;
@@ -170,8 +175,10 @@ impl Workspace {
 
     /// Select the requested section and load its contents.
     fn select_info_section(&mut self, index: usize, cx: &mut Context<Self>) {
-        let section = index == 1;
-        self.active_tab_mut().info.section = section;
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.info.section = index == 1;
         self.refresh_file_info(cx);
     }
 }

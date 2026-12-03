@@ -172,12 +172,16 @@ impl Workspace {
     ///
     /// SQL mode disables Browse inputs and actions. Apply validates drafts before
     /// querying; Reset restores the default first page. Toggling modes restores the
-    /// other mode's independent state without automatically executing SQL.
-    pub(super) fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// other mode's independent state without automatically executing SQL. `tab` is
+    /// the active tab, resolved once by the caller.
+    pub(super) fn render_toolbar(
+        &self,
+        tab: &super::state::TabState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let border = cx.theme().border;
-        let sql_mode = self.active_tab().mode == TabMode::Sql;
-        let blocked =
-            self.active_tab().changed || self.reloading == Some(self.active_tab().source.id);
+        let sql_mode = tab.mode == TabMode::Sql;
+        let blocked = tab.changed || self.reloading == Some(tab.source.id);
         div()
             .key_context("RowglideBrowse")
             .px_5()
@@ -191,13 +195,12 @@ impl Workspace {
             .child(
                 Button::new("filters-toggle")
                     .small()
-                    .label(tr!(
-                        "filters.count",
-                        count = self.active_tab().browse.filters.len()
-                    ))
+                    .label(tr!("filters.count", count = tab.browse.filters.len()))
                     .disabled(sql_mode || blocked)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_tab_mut().filters_open = !this.active_tab().filters_open;
+                        if let Some(tab) = this.active_tab_mut() {
+                            tab.filters_open = !tab.filters_open;
+                        }
                         cx.notify();
                     })),
             )
@@ -236,14 +239,18 @@ impl Workspace {
                     .label(tr!("common.reset"))
                     .disabled(sql_mode || blocked)
                     .on_click(cx.listener(|this, _, window, cx| {
+                        let Some(tab) = this.active_tab_mut() else {
+                            return;
+                        };
+                        tab.drafts = super::state::BrowseDraft::default();
+                        let schema_revision = tab.source.schema_revision;
                         this.query = BrowseQuery {
                             source: this.query.source,
-                            schema_revision: this.active_tab().source.schema_revision,
+                            schema_revision,
                             limit: Some(BrowsePage::default().limit()),
                             ..Default::default()
                         };
 
-                        this.active_tab_mut().drafts = super::state::BrowseDraft::default();
                         this.reset_inputs(window, cx);
                         this.sync_filter_editors(window, cx);
 
@@ -252,12 +259,12 @@ impl Workspace {
             )
             .children(self.hidden_columns_button(cx))
             .child(div().flex_1())
-            .when(self.active_tab().source.parquet.is_some(), |toolbar| {
+            .when(tab.source.parquet.is_some(), |toolbar| {
                 toolbar.child(
                     Button::new("file-info-toggle")
                         .disabled(blocked)
                         .small()
-                        .label(if self.active_tab().info.open {
+                        .label(if tab.info.open {
                             tr!("info.hide")
                         } else {
                             tr!("info.open")
@@ -281,8 +288,13 @@ impl Workspace {
     /// Build the SQL editor panel and explicit Run query action.
     ///
     /// The hint names the `current_file` relation and accurately describes the current
-    /// continuous result loading. Browse pagination controls do not govern SQL.
-    pub(super) fn render_sql(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// continuous result loading. Browse pagination controls do not govern SQL. `tab`
+    /// is the active tab.
+    pub(super) fn render_sql(
+        &self,
+        tab: &super::state::TabState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .p_4()
             .border_b_1()
@@ -302,7 +314,7 @@ impl Workspace {
                     )
                     .child(
                         Button::new("run")
-                            .disabled(self.active_tab().changed)
+                            .disabled(tab.changed)
                             .small()
                             .primary()
                             .label(tr!("sql.run"))
@@ -331,8 +343,13 @@ impl Workspace {
     ///
     /// Browse-only Previous/Next buttons use the applied page and reject pending drafts
     /// or busy queries. Missing cached results can be reloaded explicitly. Status text
-    /// reports actual retained ranges rather than an uncomputed source total.
-    pub(super) fn render_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// reports actual retained ranges rather than an uncomputed source total. `tab` is
+    /// the active tab.
+    pub(super) fn render_status(
+        &self,
+        tab: &super::state::TabState,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let border = cx.theme().status_bar_border;
         div()
             .min_h(px(28.))
@@ -378,9 +395,9 @@ impl Workspace {
             })
             .when(
                 !self.busy()
-                    && !self.active_tab().changed
+                    && !tab.changed
                     && !self.table.read(cx).delegate().has_result()
-                    && (!self.sql_open || self.active_tab().last_sql.is_some()),
+                    && (!self.sql_open || tab.last_sql.is_some()),
                 |s| {
                     s.child(
                         Button::new("reload-result")
@@ -388,7 +405,7 @@ impl Workspace {
                             .ghost()
                             .label(tr!("query.reload"))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.query = this.active_tab().browse.clone();
+                                this.load_applied_query();
                                 this.run(window, cx);
                             })),
                     )
@@ -427,7 +444,7 @@ impl Workspace {
                 )
             })
             .when_some(
-                super::file_info::source_counts(&self.active_tab().source),
+                super::file_info::source_counts(&tab.source),
                 |bar, label| {
                     bar.child(
                         div()
@@ -438,15 +455,13 @@ impl Workspace {
                     )
                 },
             )
-            .when(
-                !self.sql_open && !self.active_tab().browse.filters.is_empty(),
-                |bar| {
-                    bar.child(div().text_xs().child(tr!(
-                        "filters.count",
-                        count = self.active_tab().browse.filters.len()
-                    )))
-                },
-            )
+            .when(!self.sql_open && !tab.browse.filters.is_empty(), |bar| {
+                bar.child(
+                    div()
+                        .text_xs()
+                        .child(tr!("filters.count", count = tab.browse.filters.len())),
+                )
+            })
             .child(self.render_memory(cx))
     }
 }

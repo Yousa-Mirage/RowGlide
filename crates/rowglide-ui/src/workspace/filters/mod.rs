@@ -36,9 +36,12 @@ enum Edit {
 
 impl Workspace {
     /// Capture live value inputs, including edits whose observation callback has not run yet.
+    /// The empty workspace has no drafts.
     pub(super) fn filter_drafts(&self, cx: &App) -> Vec<FilterDraft> {
-        self.active_tab()
-            .drafts
+        let Some(tab) = self.active_tab() else {
+            return Vec::new();
+        };
+        tab.drafts
             .filters
             .iter()
             .cloned()
@@ -66,14 +69,15 @@ impl Workspace {
         }
     }
 
-    /// Whether the registered source contains any searchable decoded text column.
+    /// Whether the active source contains any searchable decoded text column.
     pub(super) fn has_search_columns(&self) -> bool {
-        self.active_tab()
-            .source
-            .schema
-            .fields()
-            .iter()
-            .any(|field| filter_kind(field.data_type()) == Some(FilterKind::Text))
+        self.active_tab().is_some_and(|tab| {
+            tab.source
+                .schema
+                .fields()
+                .iter()
+                .any(|field| filter_kind(field.data_type()) == Some(FilterKind::Text))
+        })
     }
 
     /// Recreate active controls from saved raw drafts after session restoration.
@@ -81,8 +85,11 @@ impl Workspace {
     /// mutate another tab after switching, deleting a row or reloading the source.
     pub(super) fn sync_filter_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter_editors.clear();
-        let source = self.active_tab().source.id;
-        for row in self.active_tab().drafts.filters.clone() {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let source = tab.source.id;
+        for row in tab.drafts.filters.clone() {
             let id = row.id;
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
@@ -111,9 +118,13 @@ impl Workspace {
 
     /// Add a condition using the first supported source column without a fixed count limit.
     pub(super) fn add_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.active_tab_mut().drafts = self.browse_draft(cx);
-        let Some((column, field)) = self
-            .active_tab()
+        let drafts = self.browse_draft(cx);
+        let id = self.next_filter_id;
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        tab.drafts = drafts;
+        let Some((column, field)) = tab
             .source
             .schema
             .fields()
@@ -125,9 +136,7 @@ impl Workspace {
         };
         let data_type = field.data_type().clone();
         let kind = filter_kind(&data_type);
-        let id = self.next_filter_id;
-        self.next_filter_id += 1;
-        self.active_tab_mut().drafts.filters.push(FilterDraft {
+        tab.drafts.filters.push(FilterDraft {
             id,
             column,
             data_type,
@@ -143,6 +152,7 @@ impl Workspace {
                 String::new()
             },
         });
+        self.next_filter_id += 1;
         self.sync_filter_editors(window, cx);
         if let Some(editor) = self.filter_editors.last() {
             editor.input.focus_handle(cx).focus(window, cx);
@@ -159,17 +169,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.is_empty() || self.active_tab().source.id != source {
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        if tab.source.id != source {
             return;
         }
-        let schema = self.active_tab().source.schema.clone();
-        let Some(row) = self
-            .active_tab_mut()
-            .drafts
-            .filters
-            .iter_mut()
-            .find(|row| row.id == id)
-        else {
+        let schema = tab.source.schema.clone();
+        let Some(row) = tab.drafts.filters.iter_mut().find(|row| row.id == id) else {
             return;
         };
         match edit {
@@ -210,8 +217,11 @@ impl Workspace {
     /// Restore all Browse drafts from the last successful query and close the editor.
     /// This does not cancel an executing query; query cancellation is a separate action.
     pub(super) fn discard_filter_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.active_tab().browse.clone();
-        let schema = self.active_tab().source.schema.clone();
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let query = tab.browse.clone();
+        let schema = tab.source.schema.clone();
         let mut filters = Vec::new();
         for condition in &query.filters {
             let Some(field) = schema.fields().get(condition.column()) else {
@@ -231,16 +241,18 @@ impl Workspace {
             });
             self.next_filter_id += 1;
         }
-        self.active_tab_mut().drafts = BrowseDraft {
-            filters,
-            search: query.search,
-            limit: query
-                .limit
-                .unwrap_or(rowglide_core::BrowsePage::default().limit())
-                .to_string(),
-            offset: query.offset.to_string(),
-        };
-        self.active_tab_mut().filters_open = false;
+        if let Some(tab) = self.active_tab_mut() {
+            tab.drafts = BrowseDraft {
+                filters,
+                search: query.search,
+                limit: query
+                    .limit
+                    .unwrap_or(rowglide_core::BrowsePage::default().limit())
+                    .to_string(),
+                offset: query.offset.to_string(),
+            };
+            tab.filters_open = false;
+        }
         self.sync_controls_from_tab(window, cx);
         self.table.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -248,8 +260,11 @@ impl Workspace {
 
     /// Format applied predicates with quoted text, preserving NULL versus empty strings.
     /// The visual summary is clipped by layout; the tooltip retains the complete text.
+    /// The empty workspace has no applied predicates and yields an empty label.
     pub(super) fn applied_filters_label(&self) -> String {
-        let tab = self.active_tab();
+        let Some(tab) = self.active_tab() else {
+            return String::new();
+        };
         let mut labels = Vec::new();
         if !tab.browse.search.is_empty() {
             labels.push(format!("{} {:?}", tr!("filters.search"), tab.browse.search));

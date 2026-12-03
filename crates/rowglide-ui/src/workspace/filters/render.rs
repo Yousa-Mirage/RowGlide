@@ -18,8 +18,12 @@ use rowglide_core::{FilterKind, filter_kind, filter_operators};
 
 impl Workspace {
     /// Build a height-bounded, scrollable editor; every control modifies drafts only.
-    pub(in crate::workspace) fn render_filters(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tab = self.active_tab();
+    /// `tab` is the active tab, resolved once by the caller.
+    pub(in crate::workspace) fn render_filters(
+        &self,
+        tab: &crate::workspace::state::TabState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let blocked = tab.changed || self.reloading == Some(tab.source.id);
         let dirty = !self.browse_draft(cx).matches_query(&tab.browse);
         let can_add = !blocked
@@ -91,7 +95,7 @@ impl Workspace {
                         tab.drafts
                             .filters
                             .iter()
-                            .map(|row| self.render_filter_row(row, blocked, cx)),
+                            .map(|row| self.render_filter_row(tab, row, blocked, cx)),
                     ),
             )
             .child(
@@ -115,7 +119,9 @@ impl Workspace {
                             .label(tr!("filters.clear"))
                             .disabled(blocked || tab.drafts.filters.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_tab_mut().drafts.filters.clear();
+                                if let Some(tab) = this.active_tab_mut() {
+                                    tab.drafts.filters.clear();
+                                }
                                 this.filter_editors.clear();
                                 cx.notify();
                             })),
@@ -151,15 +157,18 @@ impl Workspace {
     }
 
     /// Render one stable row with type-dependent operators and a raw or boolean value editor.
+    ///
+    /// `tab` is the active tab that owns `row`.
     fn render_filter_row(
         &self,
+        tab: &crate::workspace::state::TabState,
         row: &FilterDraft,
         blocked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let source = self.active_tab().source.id;
+        let source = tab.source.id;
         let id = row.id;
-        let schema = self.active_tab().source.schema.clone();
+        let schema = tab.source.schema.clone();
         let column = row.column;
         let label = schema
             .fields()
@@ -306,10 +315,9 @@ impl Workspace {
                     .tooltip(tr!("filters.remove"))
                     .disabled(blocked)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.active_tab_mut()
-                            .drafts
-                            .filters
-                            .retain(|row| row.id != id);
+                        if let Some(tab) = this.active_tab_mut() {
+                            tab.drafts.filters.retain(|row| row.id != id);
+                        }
                         this.filter_editors.retain(|editor| editor.id != id);
                         cx.notify();
                     })),

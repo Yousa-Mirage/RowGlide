@@ -101,12 +101,12 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
         let before = fixture.backend.queries.load(Ordering::Relaxed);
         cx.update_window(fixture.window, |_, window, cx| {
             fixture.view.update(cx, |view, cx| {
-                let source = view.active_tab().source.id;
+                let source = view.current().source.id;
                 view.sql
                     .update(cx, |editor, cx| editor.set_value("SELECT 42", window, cx));
                 assert!(view.table.read(cx).delegate().has_result());
                 view.mark_changed(&[source, usize::MAX], cx);
-                assert!(view.active_tab().changed);
+                assert!(view.current().changed);
                 assert!(!view.tabs[1].changed);
                 view.run(window, cx);
                 assert!(!view.busy());
@@ -122,7 +122,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
         assert_eq!(fixture.backend.queries.load(Ordering::Relaxed), before);
         cx.update_window(fixture.window, |_, window, cx| {
             fixture.view.update(cx, |view, cx| {
-                assert!(view.active_tab().changed);
+                assert!(view.current().changed);
                 assert!(view.table.read(cx).delegate().has_result());
                 fixture.backend.fail.store(false, Ordering::Relaxed);
                 view.reload_source(window, cx);
@@ -135,8 +135,8 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
         .await;
         cx.update(|cx| {
             let view = fixture.view.read(cx);
-            assert!(!view.active_tab().changed);
-            assert_eq!(view.active_tab().sql, "SELECT 42");
+            assert!(!view.current().changed);
+            assert_eq!(view.current().sql, "SELECT 42");
             assert!(view.table.read(cx).delegate().has_result());
         });
         assert_eq!(fixture.backend.queries.load(Ordering::Relaxed), before + 1);
@@ -157,12 +157,12 @@ async fn closing_reloading_tab_ignores_completion(cx: &mut TestAppContext) {
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
             fixture.view.update(cx, |view, cx| {
-                let source = view.active_tab().source.id;
+                let source = view.current().source.id;
                 let neighbor = view.tabs[1].source.id;
                 view.mark_changed(&[source, neighbor], cx);
                 view.reload_source(window, cx);
                 view.close_tab(source, window, cx);
-                assert!(view.active_tab().changed);
+                assert!(view.current().changed);
                 assert!(view.reloading.is_none());
             });
         })?;

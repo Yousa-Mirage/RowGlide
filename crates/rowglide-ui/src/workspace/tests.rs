@@ -24,7 +24,7 @@ pub(super) fn fixture(
                 let mut view =
                     Workspace::new(Arc::new(MockBackend), store, Vec::new(), None, window, cx);
                 let stamp = view.next_generation();
-                view.active_tab_mut().browse_result.request.stop(stamp);
+                view.current_mut().browse_result.request.stop(stamp);
                 view.table.update(cx, |table, cx| {
                     table.delegate_mut().preview = Some(preview);
                     table.delegate_mut().loading = false;
@@ -77,7 +77,7 @@ fn find_and_close_tabs(cx: &mut TestAppContext) {
             assert_eq!(view.read(cx).generation, generation);
             window.press("secondary-enter", cx);
             assert_eq!(view.read(cx).generation, generation);
-            assert_eq!(view.read(cx).active_tab().mode, TabMode::Browse);
+            assert_eq!(view.read(cx).current().mode, TabMode::Browse);
             for remaining in (0..3).rev() {
                 window.press("secondary-w", cx);
                 assert_eq!(view.read(cx).tabs.len(), remaining);
@@ -172,7 +172,7 @@ fn sql_shortcuts_respect_mode(cx: &mut TestAppContext) {
             view.read(cx).sql.focus_handle(cx).focus(window, cx);
             let generation = view.read(cx).generation;
             window.press("secondary-f", cx);
-            assert_eq!(view.read(cx).active_tab().mode, TabMode::Sql);
+            assert_eq!(view.read(cx).current().mode, TabMode::Sql);
             assert!(!view.read(cx).search.focus_handle(cx).is_focused(window));
             assert_eq!(view.read(cx).generation, generation);
             window.press("secondary-enter", cx);
@@ -368,7 +368,7 @@ fn file_info_keyboard_and_dismissal(cx: &mut TestAppContext) {
         let (handle, view) = fixture(cx)?;
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
-                view.active_tab_mut().source.parquet = Some(rowglide_core::ParquetSummary {
+                view.current_mut().source.parquet = Some(rowglide_core::ParquetSummary {
                     file_bytes: 1024,
                     columns: 7,
                     created_by: None,
@@ -378,13 +378,13 @@ fn file_info_keyboard_and_dismissal(cx: &mut TestAppContext) {
             });
             window.render_frame(cx);
             window.click("file-info-toggle", cx);
-            assert!(view.read(cx).active_tab().info.open);
+            assert!(view.read(cx).current().info.open);
             window.within("file-info-sections").click(0usize, cx);
             window.press("right", cx);
             assert!(view.read(cx).info_tabs_focus.is_focused(window));
             window.press("home", cx);
             window.press("escape", cx);
-            assert!(!view.read(cx).active_tab().info.open);
+            assert!(!view.read(cx).current().info.open);
             assert!(view.read(cx).table.focus_handle(cx).is_focused(window));
         })?;
         Ok(())
@@ -457,7 +457,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
         let (window, view) = fixture(cx)?;
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |view, cx| {
-                view.active_tab_mut()
+                view.current_mut()
                     .drafts
                     .filters
                     .push(super::state::FilterDraft {
@@ -487,8 +487,8 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
                         .map(|p| p.rows),
                     rows
                 );
-                assert!(view.active_tab().browse.filters.is_empty());
-                view.active_tab_mut().drafts.filters[0].value = "100".into();
+                assert!(view.current().browse.filters.is_empty());
+                view.current_mut().drafts.filters[0].value = "100".into();
                 view.offset
                     .update(cx, |state, cx| state.set_value("5000", window, cx));
                 view.apply_filter(window, cx);
@@ -503,7 +503,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
                         .map(|p| p.rows),
                     rows
                 );
-                assert!(view.active_tab().browse.filters.is_empty());
+                assert!(view.current().browse.filters.is_empty());
             });
         })?;
         cx.wait_for(window, std::time::Duration::from_secs(5), |_, cx| {
@@ -513,8 +513,8 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
         cx.update(|cx| {
             let view = view.read(cx);
             assert!(!view.error, "{}", view.status);
-            assert_eq!(view.active_tab().browse.filters.len(), 1);
-            assert_eq!(view.active_tab().browse.offset, 0);
+            assert_eq!(view.current().browse.filters.len(), 1);
+            assert_eq!(view.current().browse.offset, 0);
             assert_eq!(view.offset.read(cx).value().as_ref(), "0");
         });
         Ok::<(), Box<dyn std::error::Error>>(())
@@ -542,7 +542,7 @@ async fn browse_failure_and_cancel_retain_results(cx: &mut TestAppContext) {
                     .update(cx, |input, cx| input.set_value("London", window, cx));
                 view.apply_filter(window, cx);
                 view.cancel(cx);
-                assert!(view.active_tab().browse.search.is_empty());
+                assert!(view.current().browse.search.is_empty());
                 assert_eq!(
                     view.table
                         .read(cx)
@@ -564,7 +564,7 @@ async fn browse_failure_and_cancel_retain_results(cx: &mut TestAppContext) {
         cx.update_window(handle, |_, _, cx| {
             let view = view.read(cx);
             assert!(view.error);
-            assert!(view.active_tab().browse.search.is_empty());
+            assert!(view.current().browse.search.is_empty());
             assert_eq!(
                 view.table
                     .read(cx)
@@ -604,10 +604,10 @@ async fn browse_completion_preserves_new_drafts(cx: &mut TestAppContext) {
         .await;
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |view, cx| {
-                assert_eq!(view.active_tab().browse.search, "London");
+                assert_eq!(view.current().browse.search, "London");
                 assert_eq!(view.browse_draft(cx).search, "Tokyo");
                 assert!(!view.can_turn_page(true, cx));
-                view.query = view.active_tab().browse.clone();
+                view.query = view.current().browse.clone();
                 view.query.sort = Some(rowglide_core::Sort {
                     column: 0,
                     descending: true,
@@ -624,7 +624,7 @@ async fn browse_completion_preserves_new_drafts(cx: &mut TestAppContext) {
             view.update(cx, |view, cx| {
                 assert_eq!(view.browse_draft(cx).search, "Tokyo");
                 assert_eq!(view.browse_draft(cx).offset, "5000");
-                assert_eq!(view.active_tab().browse.search, "London");
+                assert_eq!(view.current().browse.search, "London");
                 view.discard_filter_drafts(window, cx);
                 view.offset
                     .update(cx, |input, cx| input.set_value("12", window, cx));
@@ -934,5 +934,40 @@ async fn rectangular_cell_copy(cx: &mut TestAppContext) {
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Tab-specific handlers are no-ops once no tab remains, instead of panicking on an index.
+///
+/// Late events (sort clicks, completions, shortcuts) can arrive after the last tab closes.
+#[gpui_kit::test]
+fn empty_workspace_ignores_tab_actions(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.tabs.clear();
+                view.active_tab = 0;
+                view.run(window, cx);
+                view.apply_filter(window, cx);
+                view.turn_page(true, window, cx);
+                view.cancel(cx);
+                view.switch_mode(window, cx);
+                view.run_sql(window, cx);
+                view.toggle_file_info(cx);
+                view.close_file_info(cx);
+                view.add_filter(window, cx);
+                view.discard_filter_drafts(window, cx);
+                view.save_session(cx);
+                view.restore_session(window, cx);
+                view.dismiss(window, cx);
+                assert!(view.tabs.is_empty());
+                assert!(!view.busy());
+                assert!(view.applied_filters_label().is_empty());
+            });
+            window.render_frame(cx);
+        })?;
+        Ok(())
+    })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }

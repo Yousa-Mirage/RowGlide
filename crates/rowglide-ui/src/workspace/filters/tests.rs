@@ -14,17 +14,17 @@ fn editor_controls_and_cancel(cx: &mut TestAppContext) {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.click("filters-toggle", cx);
-            assert!(view.read(cx).active_tab().filters_open);
+            assert!(view.read(cx).current().filters_open);
             window.click("add-filter", cx);
-            let id = view.read(cx).active_tab().drafts.filters[0].id;
+            let id = view.read(cx).current().drafts.filters[0].id;
             view.update(cx, |this, cx| {
                 this.edit_filter(0, id, Edit::Column(4), window, cx);
-                let row = &this.active_tab().drafts.filters[0];
+                let row = &this.current().drafts.filters[0];
                 assert_eq!(filter_kind(&row.data_type), Some(FilterKind::Boolean));
                 assert_eq!(row.value, "true");
                 this.edit_filter(0, id, Edit::Boolean(false), window, cx);
                 assert_eq!(
-                    this.active_tab().drafts.filters[0].condition(),
+                    this.current().drafts.filters[0].condition(),
                     Ok(FilterCondition::Compare {
                         column: 4,
                         op: CompareOp::Equals,
@@ -33,7 +33,7 @@ fn editor_controls_and_cancel(cx: &mut TestAppContext) {
                 );
                 this.edit_filter(0, id, Edit::Operator(None, false), window, cx);
                 assert_eq!(
-                    this.active_tab().drafts.filters[0].condition(),
+                    this.current().drafts.filters[0].condition(),
                     Ok(FilterCondition::IsNull {
                         column: 4,
                         negated: false
@@ -41,12 +41,12 @@ fn editor_controls_and_cancel(cx: &mut TestAppContext) {
                 );
             });
             window.click(("remove-filter", id), cx);
-            assert!(view.read(cx).active_tab().drafts.filters.is_empty());
+            assert!(view.read(cx).current().drafts.filters.is_empty());
             window.click("add-filter", cx);
-            assert_ne!(view.read(cx).active_tab().drafts.filters[0].id, id);
+            assert_ne!(view.read(cx).current().drafts.filters[0].id, id);
             window.click("discard-filters", cx);
-            assert!(view.read(cx).active_tab().drafts.filters.is_empty());
-            assert!(!view.read(cx).active_tab().filters_open);
+            assert!(view.read(cx).current().drafts.filters.is_empty());
+            assert!(!view.read(cx).current().filters_open);
             assert!(view.read(cx).table.focus_handle(cx).is_focused(window));
         })?;
         Ok(())
@@ -61,7 +61,7 @@ fn drafts_survive_sessions_and_scroll_beyond_32_conditions(cx: &mut TestAppConte
         let (handle, view) = fixture(cx)?;
         cx.update_window(handle, |_, window, cx| {
             view.update(cx, |this, cx| {
-                this.active_tab_mut().filters_open = true;
+                this.current_mut().filters_open = true;
                 this.add_filter(window, cx);
                 let input = this.filter_editors[0].input.clone();
                 input.update(cx, |input, cx| input.set_value("-", window, cx));
@@ -69,20 +69,20 @@ fn drafts_survive_sessions_and_scroll_beyond_32_conditions(cx: &mut TestAppConte
                 this.switch_mode(window, cx);
                 assert_eq!(this.filter_drafts(cx)[0].value, "-");
                 this.switch_tab(1, window, cx);
-                assert!(this.active_tab().drafts.filters.is_empty());
+                assert!(this.current().drafts.filters.is_empty());
                 this.switch_tab(0, window, cx);
-                assert!(this.active_tab().filters_open);
+                assert!(this.current().filters_open);
                 assert_eq!(this.filter_drafts(cx)[0].value, "-");
-                assert!(this.active_tab().browse.filters.is_empty());
+                assert!(this.current().browse.filters.is_empty());
                 for _ in 0..40 {
                     this.add_filter(window, cx);
                 }
-                assert_eq!(this.active_tab().drafts.filters.len(), 41);
+                assert_eq!(this.current().drafts.filters.len(), 41);
                 assert_eq!(this.filter_editors.len(), 41);
             });
             window.render_frame(cx);
-            let first = view.read(cx).active_tab().drafts.filters[0].id;
-            let last = view.read(cx).active_tab().drafts.filters[40].id;
+            let first = view.read(cx).current().drafts.filters[0].id;
+            let last = view.read(cx).current().drafts.filters[40].id;
             let viewport = window.find("filter-rows").bounds();
             assert!(viewport.size.height <= gpui_kit::px(224.));
             assert!(window.find(("filter-row", first)).bounds().size.height >= gpui_kit::px(24.));
@@ -101,14 +101,14 @@ fn no_text_search_is_not_focused(cx: &mut TestAppContext) {
             let (handle, view) = fixture(cx)?;
             cx.update_window(handle, |_, window, cx| {
                 view.update(cx, |this, _| {
-                    this.active_tab_mut().source.schema =
+                    this.current_mut().source.schema =
                         std::sync::Arc::new(arrow_schema::Schema::new(vec![
                             arrow_schema::Field::new("id", arrow_schema::DataType::Int64, false),
                         ]));
                 });
                 window.render_frame(cx);
                 window.press("secondary-f", cx);
-                assert!(view.read(cx).active_tab().filters_open);
+                assert!(view.read(cx).current().filters_open);
                 assert!(!view.read(cx).search.focus_handle(cx).is_focused(window));
                 assert!(!view.read(cx).has_search_columns());
             })?;

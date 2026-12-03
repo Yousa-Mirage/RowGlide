@@ -107,7 +107,9 @@ impl Workspace {
                 {
                     return;
                 }
-                this.active_tab_mut().result_mut().widths = Some(widths.clone());
+                if let Some(tab) = this.active_tab_mut() {
+                    tab.result_mut().widths = Some(widths.clone());
+                }
                 this.table.update(cx, |table, cx| {
                     table.delegate_mut().widths = Some(widths);
                     table.refresh(cx);

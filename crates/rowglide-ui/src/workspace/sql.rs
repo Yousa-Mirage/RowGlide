@@ -45,7 +45,10 @@ impl Workspace {
     /// The observer remains active after EOF because scrolling can asynchronously recover
     /// evicted batches from disk.
     pub(super) fn watch_sql(&mut self, cx: &mut Context<Self>) {
-        if self.active_tab().mode != TabMode::Sql {
+        if !self
+            .active_tab()
+            .is_some_and(|tab| tab.mode == TabMode::Sql)
+        {
             return;
         }
         let Some(result) = self.table.read(cx).delegate().sql_result.clone() else {
@@ -108,7 +111,9 @@ impl Workspace {
                     .await;
             }
         });
-        self.active_tab_mut().sql_result.request.task = Some(task);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.sql_result.request.task = Some(task);
+        }
     }
 }
 

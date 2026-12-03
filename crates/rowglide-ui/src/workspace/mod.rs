@@ -236,13 +236,13 @@ impl Workspace {
                 &events,
                 window,
                 |this, _, event: &SortRequested, window, cx| {
-                    if this.tabs.is_empty()
-                        || this.active_tab().mode == TabMode::Sql
-                        || this.active_tab().changed
+                    if !this
+                        .active_tab()
+                        .is_some_and(|tab| tab.mode == TabMode::Browse && !tab.changed)
                     {
                         return;
                     }
-                    this.query = this.active_tab().browse.clone();
+                    this.load_applied_query();
                     this.query.sort = event.0;
                     this.query.offset = 0;
 
@@ -301,7 +301,9 @@ impl Workspace {
                         grid.widths = Some(full.clone());
                         Some(full)
                     });
-                    this.active_tab_mut().result_mut().widths = full;
+                    if let Some(tab) = this.active_tab_mut() {
+                        tab.result_mut().widths = full;
+                    }
                 }
                 if let TableEvent::DoubleClickedCell(row, col) = event {
                     this.inspect_cell(*row, *col, cx);
@@ -365,9 +367,9 @@ impl Workspace {
         };
 
         if !this.tabs.is_empty() {
-            this.query = this.active_tab().browse.clone();
+            this.load_applied_query();
             this.sync_controls_from_tab(window, cx);
-            let source = Some(&this.active_tab().source);
+            let source = this.active_tab().map(|tab| &tab.source);
             crate::sql_completion::install(&this.sql, source, cx);
             this.run(window, cx);
         }
@@ -386,32 +388,29 @@ impl Workspace {
         }
     }
 
-    /// Borrow the selected tab for rendering or query coordination.
+    /// Borrow the selected tab, or `None` in the empty workspace.
     ///
-    /// # Panics
-    ///
-    /// Panics if there is no active tab. Callers must guard the empty-workspace state
-    /// and maintain `active_tab` as a valid index into `tabs`.
-    fn active_tab(&self) -> &TabState {
-        &self.tabs[self.active_tab]
+    /// `active_tab` is kept in range by `state::remove_tab` and `switch_tab`; returning
+    /// an option keeps late events and completions from panicking after the last tab
+    /// closes.
+    fn active_tab(&self) -> Option<&TabState> {
+        self.tabs.get(self.active_tab)
     }
 
-    /// Mutably borrow the selected tab while preserving the workspace's index invariant.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `active_tab` is outside `tabs`; callers must handle the empty-workspace
-    /// view before invoking tab-specific operations.
-    fn active_tab_mut(&mut self) -> &mut TabState {
-        &mut self.tabs[self.active_tab]
+    /// Mutably borrow the selected tab, or `None` in the empty workspace.
+    fn active_tab_mut(&mut self) -> Option<&mut TabState> {
+        self.tabs.get_mut(self.active_tab)
     }
 
     /// Replace shared input/editor text with the active tab's saved drafts.
     ///
     /// This synchronizes controls only; it neither applies drafts to the backend query
     /// nor starts a request. Call after changing the active tab or normalized drafts.
+    /// The empty workspace leaves the controls unchanged.
     pub(super) fn sync_controls_from_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab = self.active_tab();
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
         self.search.update(cx, |state, cx| {
             state.set_value(tab.drafts.search.clone(), window, cx)
         });
@@ -424,6 +423,19 @@ impl Workspace {
         self.sql
             .update(cx, |state, cx| state.set_value(tab.sql.clone(), window, cx));
         self.sync_filter_editors(window, cx);
+    }
+}
+
+#[cfg(test)]
+impl Workspace {
+    /// Test-only: borrow the active tab; panics (failing the test) when there is none.
+    fn current(&self) -> &TabState {
+        &self.tabs[self.active_tab]
+    }
+
+    /// Test-only: mutably borrow the active tab; panics (failing the test) when there is none.
+    fn current_mut(&mut self) -> &mut TabState {
+        &mut self.tabs[self.active_tab]
     }
 }
 
@@ -473,7 +485,7 @@ impl Render for Workspace {
                 .child(self.render_file_drop_hint(cx))
                 .into_any_element();
         }
-        if self.tabs.is_empty() {
+        let Some(tab) = self.active_tab() else {
             return root
                 .bg(cx.theme().background)
                 .text_color(cx.theme().foreground)
@@ -496,23 +508,21 @@ impl Render for Workspace {
                 )
                 .child(self.render_file_drop_hint(cx))
                 .into_any_element();
-        }
+        };
         let mut content = div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .child(self.render_toolbar(cx))
-            .when(self.active_tab().changed, |s| {
-                s.child(self.render_source_warning(cx))
-            });
+            .child(self.render_toolbar(tab, cx))
+            .when(tab.changed, |s| s.child(self.render_source_warning(cx)));
 
         if self.sql_open {
-            content = content.child(self.render_sql(cx));
+            content = content.child(self.render_sql(tab, cx));
         } else {
-            if self.active_tab().filters_open {
-                content = content.child(self.render_filters(cx));
+            if tab.filters_open {
+                content = content.child(self.render_filters(tab, cx));
             }
             let applied = self.applied_filters_label();
             if !applied.is_empty() {
@@ -587,13 +597,13 @@ impl Render for Workspace {
                             ),
                     ),
             );
-        if self.active_tab().info.open && self.active_tab().source.parquet.is_some() {
-            body = body.child(self.render_file_info(cx));
+        if tab.info.open && tab.source.parquet.is_some() {
+            body = body.child(self.render_file_info(tab, cx));
         } else if let Some((name, array, row)) = self.selected.clone() {
             body = body.child(self.render_inspector(name, array, row, cx));
         }
 
-        content = content.child(body).child(self.render_status(cx));
+        content = content.child(body).child(self.render_status(tab, cx));
 
         root.size_full()
             .bg(cx.theme().background)

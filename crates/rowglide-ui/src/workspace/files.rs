@@ -343,7 +343,10 @@ impl Workspace {
                         this.restore_session(window, cx);
                     } else if index != this.active_tab {
                         this.switch_tab(index, window, cx);
-                    } else if !this.active_tab().browse_result.initialized {
+                    } else if this
+                        .active_tab()
+                        .is_some_and(|tab| !tab.browse_result.initialized)
+                    {
                         this.restore_session(window, cx);
                     }
                     this.tabs_scroll.scroll_to_item(index);

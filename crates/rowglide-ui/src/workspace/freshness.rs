@@ -133,7 +133,9 @@ impl Workspace {
         // Work against the old registration must not land after the source is replaced.
         self.stop_requests(self.active_tab);
         self.close_file_info(cx);
-        let source = self.active_tab().source.id;
+        let Some(source) = self.active_tab().map(|tab| tab.source.id) else {
+            return;
+        };
         self.reloading = Some(source);
         self.source_revision += 1;
         self.reload_cancel = Cancellation::default();

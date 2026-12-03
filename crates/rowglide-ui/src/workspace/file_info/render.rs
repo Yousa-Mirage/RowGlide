@@ -16,11 +16,14 @@ use gpui_kit::*;
 
 impl Workspace {
     /// Render the resizable side panel with header, compact section tabs and bounded content.
+    ///
+    /// `tab` is the active tab whose source is described.
     pub(in crate::workspace) fn render_file_info(
         &self,
+        tab: &crate::workspace::state::TabState,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let section = self.active_tab().info.section;
+        let section = tab.info.section;
         let index = usize::from(section);
         let handle = resize_handle("file-info-divider", Axis::Horizontal)
             .inside(HandleEdge::Leading)
@@ -46,7 +49,7 @@ impl Workspace {
                     .py_2()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.active_tab().source.name.clone()),
+                    .child(tab.source.name.clone()),
             )
             .child(
                 TabBar::new("file-info-sections")
@@ -102,7 +105,7 @@ impl Workspace {
             );
         if !section {
             return panel
-                .child(self.render_file_overview(cx))
+                .child(self.render_file_overview(&tab.source, cx))
                 .child(handle)
                 .into_any_element();
         }
@@ -180,9 +183,9 @@ impl Workspace {
     }
 
     /// Present opening-time source facts without changing query results or inspecting disk.
-    /// `cx` supplies the active theme's muted label colors.
-    fn render_file_overview(&self, cx: &App) -> impl IntoElement {
-        let source = &self.active_tab().source;
+    /// `source` is the active tab's source; `cx` supplies the active theme's muted label
+    /// colors.
+    fn render_file_overview(&self, source: &rowglide_core::Source, cx: &App) -> impl IntoElement {
         let mut content = div()
             .id("file-overview-scroll")
             .flex_1()

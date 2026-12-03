@@ -35,12 +35,22 @@ impl Workspace {
     /// Completion handlers compare their key with this one: equality means the request
     /// is both current and visible, so it may update the shared table.
     pub(super) fn request_key(&self) -> Option<RequestKey> {
-        let tab = self.tabs.get(self.active_tab)?;
+        let tab = self.active_tab()?;
         Some(RequestKey {
             generation: tab.result(tab.mode).request.generation,
             source: tab.source.id,
             mode: tab.mode,
         })
+    }
+
+    /// Reset the candidate Browse query to the active tab's applied query.
+    ///
+    /// Used when a candidate is abandoned (failure, cancellation or tab change). The
+    /// empty workspace keeps its current candidate.
+    pub(super) fn load_applied_query(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            self.query = tab.browse.clone();
+        }
     }
 
     /// Advance and return the workspace-unique request and recency counter.
@@ -67,14 +77,13 @@ impl Workspace {
 
     /// Whether the displayed tab mode has a Browse page or SQL result in progress.
     pub(super) fn busy(&self) -> bool {
-        self.tabs
-            .get(self.active_tab)
+        self.active_tab()
             .is_some_and(|tab| tab.result(tab.mode).request.busy)
     }
 
     /// Set the displayed tab mode's in-progress flag; an empty workspace is never busy.
     pub(super) fn set_busy(&mut self, busy: bool) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+        if let Some(tab) = self.active_tab_mut() {
             tab.result_mut().request.busy = busy;
         }
     }
@@ -144,9 +153,14 @@ impl Workspace {
     /// update the error/status display; they do not replace the applied query or result.
     /// Calls made in SQL mode are ignored.
     pub(super) fn apply_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab().mode != TabMode::Browse || self.active_tab().changed {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.mode != TabMode::Browse || tab.changed {
             return;
         }
+        let schema = tab.source.schema.clone();
+        let applied = tab.browse.clone();
         let draft = self.browse_draft(cx);
         let validation = (|| -> Result<BrowseQuery, QueryError> {
             let page = draft.page()?;
@@ -162,31 +176,23 @@ impl Workspace {
                         })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let filters =
-                rowglide_core::validate_filters(&self.active_tab().source.schema, &conditions)?;
+            let filters = rowglide_core::validate_filters(&schema, &conditions)?;
             let search = draft.search.trim().to_owned();
             if !search.is_empty()
-                && !self
-                    .active_tab()
-                    .source
-                    .schema
-                    .fields()
-                    .iter()
-                    .any(|field| {
-                        rowglide_core::filter_kind(field.data_type())
-                            == Some(rowglide_core::FilterKind::Text)
-                    })
+                && !schema.fields().iter().any(|field| {
+                    rowglide_core::filter_kind(field.data_type())
+                        == Some(rowglide_core::FilterKind::Text)
+                })
             {
                 return Err(rowglide_core::FilterError::NoTextColumns.into());
             }
-            let applied = &self.active_tab().browse;
             let changed = search != applied.search || filters != applied.filters;
             Ok(BrowseQuery {
                 search,
                 filters,
                 limit: Some(page.limit()),
                 offset: if changed { 0 } else { page.offset() },
-                ..applied.clone()
+                ..applied
             })
         })();
         match validation {
@@ -208,7 +214,7 @@ impl Workspace {
     /// completed-page metadata; this wrapper supplies live GUI input text.
     pub(super) fn can_turn_page(&self, next: bool, cx: &App) -> bool {
         self.active_tab()
-            .can_turn_page(next, self.busy(), &self.browse_draft(cx))
+            .is_some_and(|tab| tab.can_turn_page(next, self.busy(), &self.browse_draft(cx)))
     }
 
     /// Navigate one page of the applied Browse query when its controls allow it.
@@ -231,7 +237,9 @@ impl Workspace {
             Ok(page) => {
                 self.query.offset = page.offset();
 
-                self.active_tab_mut().drafts.offset = page.offset().to_string();
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.drafts.offset = page.offset().to_string();
+                }
                 self.offset.update(cx, |state, cx| {
                     state.set_value(page.offset().to_string(), window, cx)
                 });
@@ -268,7 +276,10 @@ impl Workspace {
     /// results, and reports errors without publishing partial Browse pages. Changed or
     /// reloading sources are rejected before altering the current result.
     pub(super) fn run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab().changed || self.reloading == Some(self.active_tab().source.id) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.changed || self.reloading == Some(tab.source.id) {
             cx.notify();
             return;
         }
@@ -277,24 +288,22 @@ impl Workspace {
             return;
         }
         // SQL runs only an explicitly executed statement, never the unsaved draft.
-        let Some(query) = self.active_tab().sql_query() else {
+        let Some(query) = tab.sql_query() else {
             cx.notify();
             return;
         };
         let generation = self.next_generation();
-        let cancel = self
-            .active_tab_mut()
-            .result_mut()
-            .request
-            .restart(generation);
-
-        self.sizing_task = None;
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let cancel = tab.result_mut().request.restart(generation);
         // SQL may return a completely different schema on each execution.
-        let result = self.active_tab_mut().result_mut();
+        let result = tab.result_mut();
         result.widths = None;
         result.visible = None;
         result.initialized = true;
         result.page = None;
+        self.sizing_task = None;
         self.error = false;
         self.status = Status::Message("query.loading");
         self.selected = None;
@@ -327,33 +336,30 @@ impl Workspace {
     /// normalized on success; text edited while work runs remains untouched.
     fn run_browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let generation = self.next_generation();
-        let cancel = self
-            .active_tab_mut()
-            .browse_result
-            .request
-            .restart(generation);
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let cancel = tab.browse_result.request.restart(generation);
+        tab.browse_result.initialized = true;
+        let applied = tab.browse.clone();
+        let schema = tab.source.schema.clone();
         let key = self.request_key();
         let candidate = self.query.clone();
         let draft = self.browse_draft(cx);
         let ranges_match = draft.page().is_ok_and(|page| {
             Some(page.limit()) == candidate.limit && page.offset() == candidate.offset
         });
-        let predicates_changed = candidate.search != self.active_tab().browse.search
-            || candidate.filters != self.active_tab().browse.filters;
-        let normalize = (ranges_match
-            || predicates_changed
-            || draft.matches_query(&self.active_tab().browse))
+        let predicates_changed =
+            candidate.search != applied.search || candidate.filters != applied.filters;
+        let normalize = (ranges_match || predicates_changed || draft.matches_query(&applied))
             && draft.search.trim() == candidate.search
             && draft
                 .filters
                 .iter()
                 .map(super::state::FilterDraft::condition)
                 .collect::<Result<Vec<_>, _>>()
-                .and_then(|conditions| {
-                    rowglide_core::validate_filters(&self.active_tab().source.schema, &conditions)
-                })
+                .and_then(|conditions| rowglide_core::validate_filters(&schema, &conditions))
                 .is_ok_and(|conditions| conditions == candidate.filters);
-        self.active_tab_mut().browse_result.initialized = true;
         self.error = false;
         self.status = Status::Message("query.loading");
         self.table.update(cx, |table, cx| {
@@ -383,8 +389,10 @@ impl Workspace {
                 this.set_busy(false);
                 match result {
                     Ok((preview, page)) => {
-                        if normalize && this.browse_draft(cx) == draft {
-                            let tab = this.active_tab_mut();
+                        if normalize
+                            && this.browse_draft(cx) == draft
+                            && let Some(tab) = this.active_tab_mut()
+                        {
                             tab.drafts.search = candidate.search.clone();
                             tab.drafts.limit = candidate
                                 .limit
@@ -402,13 +410,15 @@ impl Workspace {
                             }
                             this.sync_controls_from_tab(window, cx);
                         }
-                        this.active_tab_mut().browse = candidate.clone();
-                        this.active_tab_mut().browse_result.page = Some(page);
+                        let widths = this.active_tab_mut().and_then(|tab| {
+                            tab.browse = candidate.clone();
+                            tab.browse_result.page = Some(page);
+                            tab.browse_result.widths.clone()
+                        });
                         this.status = Status::Browse(page, elapsed);
                         this.selected = None;
                         this.pending_cell = None;
                         this.expanded.clear();
-                        let widths = this.active_tab().browse_result.widths.clone();
                         let empty_label = this.browse_empty_label(&candidate);
                         this.table.update(cx, |table, cx| {
                             table.delegate_mut().clear_cell_range();
@@ -427,14 +437,16 @@ impl Workspace {
                         this.size_columns(cx);
                     }
                     Err(error) => {
-                        this.query = this.active_tab().browse.clone();
+                        this.load_applied_query();
                         this.finish_query_error(error, cx);
                     }
                 }
                 cx.notify();
             });
         });
-        self.active_tab_mut().browse_result.request.task = Some(task);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.browse_result.request.task = Some(task);
+        }
         cx.notify();
     }
 
@@ -464,13 +476,13 @@ impl Workspace {
     pub(super) fn cancel(&mut self, cx: &mut Context<Self>) {
         self.sizing_task = None;
         let generation = self.next_generation();
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+        if let Some(tab) = self.active_tab_mut() {
             tab.result_mut().request.stop(generation);
         }
         self.error = false;
         self.status = Status::Message("query.cancelled");
         if !self.sql_open && !self.tabs.is_empty() {
-            self.query = self.active_tab().browse.clone();
+            self.load_applied_query();
             if self.table.read(cx).delegate().has_result() {
                 self.status = Status::Previous(Box::new(self.status.clone()));
             }
@@ -503,8 +515,10 @@ impl Workspace {
         self.pending_cell = None;
         // Hidden work keeps running: Browse completions are stored with this tab, and SQL
         // keeps generating into its result. Only the SQL observer stops until restored.
-        if self.active_tab().mode == TabMode::Sql {
-            self.active_tab_mut().sql_result.request.task = None;
+        if let Some(tab) = self.active_tab_mut()
+            && tab.mode == TabMode::Sql
+        {
+            tab.sql_result.request.task = None;
         }
         let drafts = self.browse_draft(cx);
         let sql = self.sql.read(cx).value().to_string();
@@ -520,7 +534,9 @@ impl Workspace {
         let status = self.status.clone();
         let error = self.error;
         let touched = self.next_generation();
-        let tab = self.active_tab_mut();
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
         tab.drafts = drafts;
         tab.sql = sql;
         let result = tab.result_mut();
@@ -543,12 +559,18 @@ impl Workspace {
     /// results require explicit execution. Callers save/cancel the previous session
     /// before changing the active tab or mode.
     pub(super) fn restore_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.query = self.active_tab().browse.clone();
-        self.sql_open = self.active_tab().mode == TabMode::Sql;
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        self.query = tab.browse.clone();
+        self.sql_open = tab.mode == TabMode::Sql;
         self.sync_controls_from_tab(window, cx);
-        let source = Some(&self.active_tab().source);
+        let source = self.active_tab().map(|tab| &tab.source);
         crate::sql_completion::install(&self.sql, source, cx);
-        let result = self.active_tab_mut().result_mut();
+        let Some(tab) = self.active_tab_mut() else {
+            return;
+        };
+        let result = tab.result_mut();
         let initial = !result.initialized;
         let visible = result.visible.take();
         let widths = result.widths.clone();
@@ -609,12 +631,16 @@ impl Workspace {
     /// Browse and SQL retain separate results and applied queries; entering SQL restores
     /// its draft without executing it.
     pub(super) fn switch_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            return;
+        }
         self.save_session(cx);
-        let tab = self.active_tab_mut();
-        tab.mode = match tab.mode {
-            TabMode::Browse => TabMode::Sql,
-            TabMode::Sql => TabMode::Browse,
-        };
+        if let Some(tab) = self.active_tab_mut() {
+            tab.mode = match tab.mode {
+                TabMode::Browse => TabMode::Sql,
+                TabMode::Sql => TabMode::Browse,
+            };
+        }
         self.restore_session(window, cx);
     }
 
@@ -623,11 +649,16 @@ impl Workspace {
     /// Only operates in SQL mode. The query is rebuilt from the tab's SQL state so
     /// Browse filtering, sorting and range settings are excluded.
     pub(super) fn run_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab().mode != TabMode::Sql || self.active_tab().changed {
+        if !self
+            .active_tab()
+            .is_some_and(|tab| tab.mode == TabMode::Sql && !tab.changed)
+        {
             return;
         }
         let sql = self.sql.read(cx).value().to_string();
-        self.active_tab_mut().last_sql = Some(sql);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.last_sql = Some(sql);
+        }
         self.run(window, cx);
     }
 }
