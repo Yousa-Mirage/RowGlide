@@ -98,17 +98,19 @@ pub trait Backend: Send + Sync {
     fn open(&self, _path: &Path, _cancel: Cancellation) -> Result<Source, QueryError> {
         Err(crate::RequestError::Unsupported(Operation::OpenFile).into())
     }
-    /// List top-level columns when opening this path requires an interactive choice.
-    /// Called off the GUI thread; already open files and ordinary files skip the picker.
-    fn column_choices(
-        &self,
-        _path: &Path,
-        _cancel: &Cancellation,
-    ) -> Result<Option<Vec<String>>, QueryError> {
-        Ok(None)
+    /// List the top-level column names of a local file in file order.
+    ///
+    /// Blocking; call off the GUI thread. The file is inspected but not registered,
+    /// and no interactive policy applies: callers decide when to offer a choice.
+    /// Backends without column selection return `Operation::SelectColumns` as unsupported.
+    fn columns(&self, _path: &Path, _cancel: &Cancellation) -> Result<Vec<String>, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::SelectColumns).into())
     }
 
     /// Open a source exposing only the named columns, in file order, to Browse and SQL.
+    ///
+    /// An unregistered file gets a new ID; an already registered file keeps its ID and
+    /// replaces its projection. Empty, duplicate or unknown names are rejected.
     fn open_columns(
         &self,
         _path: &Path,
@@ -140,10 +142,12 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::ReloadFile).into())
     }
 
-    /// Read the complete logical Parquet schema on a background worker.
-    /// Does not modify Browse/SQL state. Unsupported backends return an explicit error;
+    /// Read the complete logical schema, with recorded physical types, on a background worker.
+    ///
+    /// Formats without schema metadata (such as CSV) and fixture backends return
+    /// `Operation::Metadata` as unsupported. Does not modify Browse/SQL state;
     /// implementations must honor cancellation and bound retained metadata buffers.
-    fn parquet_metadata(
+    fn schema_details(
         &self,
         _source: usize,
         _cancel: Cancellation,

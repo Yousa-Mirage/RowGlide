@@ -38,7 +38,7 @@ fn changed_parquet_requires_reload() -> Result<(), Box<dyn Error>> {
         Err(QueryError::SourceChanged)
     ));
     assert!(matches!(
-        backend.parquet_metadata(source.id, Cancellation::default()),
+        backend.schema_details(source.id, Cancellation::default()),
         Err(QueryError::SourceChanged)
     ));
     let reloaded = backend.reload(source.id, Cancellation::default())?;

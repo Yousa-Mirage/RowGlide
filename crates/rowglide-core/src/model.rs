@@ -2,7 +2,10 @@
 
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use std::{fmt, path::Path};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 /// Local file reader selected for a registered source.
 ///
@@ -60,6 +63,8 @@ pub struct Source {
     pub schema_revision: u64,
     /// Human-readable file or fixture name displayed in Folder Tabs.
     pub name: String,
+    /// Canonical local file for file-backed sources; `None` for in-memory fixtures.
+    pub path: Option<PathBuf>,
     /// Reader used for this source; fixtures declare the format they imitate.
     pub format: SourceFormat,
     /// Exact source row count when known without a count scan; otherwise unknown.

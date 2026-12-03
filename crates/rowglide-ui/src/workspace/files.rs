@@ -205,6 +205,7 @@ impl Workspace {
         let cancel = self.opening_cancel.clone();
         let backend = self.backend.clone();
         let recent = self.recent_store.clone();
+        let large_file_bytes = self.large_file_bytes;
         if self.tabs.is_empty() {
             self.status = Status::Message("files.inspecting");
         }
@@ -221,12 +222,14 @@ impl Workspace {
                 let choices = cx
                     .background_executor()
                     .spawn(async move {
-                        let names = worker_backend.column_choices(&input, &worker_cancel)?;
-                        Ok::<_, rowglide_core::QueryError>(names.map(|names| {
-                            let settings = super::columns::Preference::for_path(&input);
-                            let saved = settings.as_ref().and_then(|s| s.read());
-                            (names, settings, saved)
-                        }))
+                        let open = worker_backend.sources();
+                        if !super::columns::needs_choice(&input, &open, large_file_bytes) {
+                            return Ok(None);
+                        }
+                        let names = worker_backend.columns(&input, &worker_cancel)?;
+                        let settings = super::columns::Preference::for_path(&input);
+                        let saved = settings.as_ref().and_then(|s| s.read());
+                        Ok::<_, rowglide_core::QueryError>(Some((names, settings, saved)))
                     })
                     .await;
                 if cancel.check().is_err() {

@@ -36,15 +36,9 @@ impl Backend for OpeningBackend {
             .collect()
     }
 
-    /// Simulate metadata requiring confirmation without creating large disk fixtures.
-    fn column_choices(
-        &self,
-        path: &Path,
-        _: &Cancellation,
-    ) -> Result<Option<Vec<String>>, QueryError> {
-        Ok(path
-            .starts_with("large.parquet")
-            .then(|| vec!["id".into(), "city".into()]))
+    /// Report two fixed columns; the workspace decides when to ask for a choice.
+    fn columns(&self, _: &Path, _: &Cancellation) -> Result<Vec<String>, QueryError> {
+        Ok(vec!["id".into(), "city".into()])
     }
 
     /// Accept only the subset selected by the headless interaction test.
@@ -81,6 +75,7 @@ impl Backend for OpeningBackend {
             schema_revision: 0,
             id: files.len(),
             name: path.display().to_string(),
+            path: path.canonicalize().ok(),
             format: rowglide_core::SourceFormat::Parquet,
             rows: Some(0),
             parquet: None,
@@ -467,8 +462,17 @@ async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {
 async fn large_file_confirmation_precedes_registration(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture(cx)?;
+        let directory = tempfile::tempdir()?;
+        let large = directory.path().join("large.parquet");
+        let small = directory.path().join("small.pq");
+        std::fs::write(&large, [0_u8; 16])?;
+        std::fs::write(&small, [])?;
+        let large_name = large.to_str().ok_or("Non-UTF-8 temporary path")?;
+        let small_name = small.to_str().ok_or("Non-UTF-8 temporary path")?;
+        // Real files with a lowered threshold exercise the size policy without 1 GiB fixtures.
+        cx.update(|cx| fixture.view.update(cx, |view, _| view.large_file_bytes = 8));
         for apply in [false, true] {
-            drop_paths(&fixture, &["large.parquet", "small.pq"], cx)?;
+            drop_paths(&fixture, &[large_name, small_name], cx)?;
             cx.wait_for(fixture.window, Duration::from_secs(2), |_, cx| {
                 fixture.view.read(cx).column_picker.is_some()
             })
@@ -478,7 +482,7 @@ async fn large_file_confirmation_precedes_registration(cx: &mut TestAppContext) 
                     .backend
                     .sources()
                     .iter()
-                    .any(|s| s.name == "large.parquet")
+                    .any(|s| s.name.ends_with("large.parquet"))
             );
             cx.update_window(fixture.window, |_, window, cx| {
                 window.render_frame(cx);

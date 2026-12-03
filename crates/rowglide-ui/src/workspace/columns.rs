@@ -15,6 +15,27 @@ use std::{
 };
 use tokio::sync::oneshot;
 
+/// Parquet files larger than this ask which columns to load before registration.
+pub(super) const LARGE_FILE_BYTES: u64 = 1 << 30;
+
+/// Decide whether opening `path` should first ask which columns to load.
+///
+/// Only Parquet files larger than `threshold` bytes that are not already open qualify.
+/// Blocking filesystem metadata reads happen here, so call off the GUI thread.
+/// Unreadable paths skip the picker so that `Backend::open` reports the real error.
+pub(super) fn needs_choice(path: &Path, open: &[rowglide_core::Source], threshold: u64) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
+    };
+    rowglide_core::SourceFormat::from_path(&canonical) == Some(rowglide_core::SourceFormat::Parquet)
+        && canonical
+            .metadata()
+            .is_ok_and(|metadata| metadata.len() > threshold)
+        && !open
+            .iter()
+            .any(|source| source.path.as_deref() == Some(canonical.as_path()))
+}
+
 /// Stored selections keyed by canonical source path, independent of file tabs.
 pub(super) struct Preference {
     /// Path to the preferences document in the platform configuration directory.
@@ -269,5 +290,44 @@ impl Workspace {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_choice;
+    use rowglide_core::{Source, SourceFormat};
+    use std::{fs, sync::Arc};
+
+    /// Only large, unopened Parquet files ask for columns; missing paths defer to `open`.
+    #[test]
+    fn picker_policy_requires_large_unopened_parquet() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let large = directory.path().join("large.parquet");
+        let small = directory.path().join("small.parquet");
+        let csv = directory.path().join("large.csv");
+        fs::write(&large, [0_u8; 16])?;
+        fs::write(&small, [0_u8; 4])?;
+        fs::write(&csv, [0_u8; 16])?;
+        assert!(needs_choice(&large, &[], 8));
+        assert!(!needs_choice(&small, &[], 8));
+        assert!(!needs_choice(&csv, &[], 8));
+        assert!(!needs_choice(
+            &directory.path().join("missing.parquet"),
+            &[],
+            8
+        ));
+        let open = Source {
+            id: 0,
+            schema: Arc::new(arrow_schema::Schema::empty()),
+            schema_revision: 0,
+            name: "large.parquet".into(),
+            path: Some(large.canonicalize()?),
+            format: SourceFormat::Parquet,
+            rows: None,
+            parquet: None,
+        };
+        assert!(!needs_choice(&large, &[open], 8));
+        Ok(())
     }
 }

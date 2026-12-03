@@ -397,6 +397,7 @@ mod tests {
             schema_revision: 0,
             id,
             name: format!("{id}.parquet"),
+            path: None,
             format: rowglide_core::SourceFormat::Parquet,
             rows: Some(1),
             parquet: None,

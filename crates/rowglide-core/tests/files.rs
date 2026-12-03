@@ -333,3 +333,53 @@ fn closing_sources_preserves_other_files_and_allows_reopening() -> Result<(), Bo
     assert!(backend.sources().is_empty());
     Ok(())
 }
+
+/// Column selection works for an unopened file and re-projects an open one in place.
+///
+/// `columns` lists names without registering; `open_columns` must register a new file
+/// (the large-file picker runs before any registration) and keep the ID of an open one.
+#[test]
+fn column_selection_registers_and_reprojects() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("wide.csv");
+    fs::write(&path, "id,city,amount\n1,London,3\n2,Tokyo,4\n")?;
+    let backend = DuckDbBackend::default();
+    assert_eq!(
+        backend.columns(&path, &Cancellation::default())?,
+        ["id", "city", "amount"]
+    );
+    assert!(backend.sources().is_empty());
+
+    let source = backend.open_columns(
+        &path,
+        vec!["city".into(), "amount".into()],
+        Cancellation::default(),
+    )?;
+    let names = |source: &rowglide_core::Source| {
+        source
+            .schema
+            .fields()
+            .iter()
+            .map(|field| field.name().clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&source), ["city", "amount"]);
+    assert_eq!(source.path.as_deref(), Some(path.canonicalize()?.as_path()));
+
+    let narrowed = backend.open_columns(&path, vec!["id".into()], Cancellation::default())?;
+    assert_eq!(narrowed.id, source.id);
+    assert_eq!(names(&narrowed), ["id"]);
+    assert_eq!(narrowed.schema_revision, source.schema_revision + 1);
+
+    for bad in [
+        vec![],
+        vec!["id".into(), "id".into()],
+        vec!["missing".into()],
+    ] {
+        assert!(matches!(
+            backend.open_columns(&path, bad, Cancellation::default()),
+            Err(QueryError::Request(_))
+        ));
+    }
+    Ok(())
+}

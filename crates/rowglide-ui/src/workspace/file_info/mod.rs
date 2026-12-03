@@ -141,7 +141,7 @@ impl Workspace {
         let backend = self.backend.clone();
         let worker = cx
             .background_executor()
-            .spawn(async move { backend.parquet_metadata(key.source, cancel) });
+            .spawn(async move { backend.schema_details(key.source, cancel) });
         self.file_info.task = Some(cx.spawn(async move |this, cx| {
             let result = worker.await;
             let _ = this.update(cx, |this, cx| {
@@ -214,6 +214,7 @@ mod tests {
             schema_revision: 0,
             id: 0,
             name: "empty.parquet".into(),
+            path: None,
             format: rowglide_core::SourceFormat::Parquet,
             rows: Some(0),
             parquet: Some(ParquetSummary {

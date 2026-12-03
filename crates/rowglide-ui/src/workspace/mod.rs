@@ -161,6 +161,8 @@ pub(crate) struct Workspace {
     expanded: HashSet<String>,
     /// Large-file projection dialog awaiting user confirmation.
     column_picker: Option<columns::ColumnPicker>,
+    /// Parquet files larger than this many bytes open through the column picker.
+    large_file_bytes: u64,
 }
 
 impl Workspace {
@@ -367,6 +369,7 @@ impl Workspace {
             pending_cell: None,
             expanded: HashSet::new(),
             column_picker: None,
+            large_file_bytes: columns::LARGE_FILE_BYTES,
         };
 
         if !this.tabs.is_empty() {
