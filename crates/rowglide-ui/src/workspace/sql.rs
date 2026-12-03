@@ -111,6 +111,7 @@ pub(super) fn status(snapshot: &ResultSnapshot) -> String {
             tr_string!("sql.cancelled", rows = snapshot.rows)
         }
         ResultPhase::Failed(error) => {
+            let error = crate::i18n::query_error(error);
             tr_string!("sql.failed", rows = snapshot.rows, error = error)
         }
     }
@@ -119,7 +120,7 @@ pub(super) fn status(snapshot: &ResultSnapshot) -> String {
 #[cfg(test)]
 mod tests {
     use super::status;
-    use rowglide_core::{ResultPhase, ResultSnapshot};
+    use rowglide_core::{QueryError, ResultPhase, ResultSnapshot};
 
     /// Completion, cancellation and failure cannot share a misleading success label.
     #[test]
@@ -134,7 +135,9 @@ mod tests {
         assert_eq!(status(&snapshot), "12000 rows · Complete");
         snapshot.phase = ResultPhase::Cancelled;
         assert!(status(&snapshot).contains("Partial result"));
-        snapshot.phase = ResultPhase::Failed("Disk full".into());
+        snapshot.phase = ResultPhase::Failed(std::sync::Arc::new(QueryError::CacheIo(
+            std::io::Error::other("Disk full"),
+        )));
         assert!(status(&snapshot).contains("Disk full"));
         assert!(!status(&snapshot).contains("Complete"));
     }

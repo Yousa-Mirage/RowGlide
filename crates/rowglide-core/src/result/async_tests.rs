@@ -29,7 +29,7 @@ fn wait<F: Future>(future: F) -> Result<F::Output, QueryError> {
     drop(done);
     watchdog
         .join()
-        .map_err(|_| QueryError::Backend("Test watchdog panicked".into()))?;
+        .map_err(|_| QueryError::Internal("Test watchdog panicked".into()))?;
     result
 }
 
@@ -54,7 +54,7 @@ fn spilled() -> Result<(QueryResult, usize, usize), QueryError> {
             .enumerate()
             .find(|(index, segment)| segment.persisted && !state.cache.contains_key(index))
             .map(|(index, segment)| (index, segment.start))
-            .ok_or_else(|| QueryError::Backend("Expected spilled batch".into()))?
+            .ok_or_else(|| QueryError::Internal("Expected spilled batch".into()))?
     };
     Ok((result, index, row))
 }
@@ -110,7 +110,7 @@ fn duplicate_read_cancel_does_not_cancel_other_waiters() -> Result<(), QueryErro
         .column(0)
         .as_any()
         .downcast_ref::<Int64Array>()
-        .ok_or_else(|| QueryError::Backend("Missing IDs".into()))?;
+        .ok_or_else(|| QueryError::Internal("Missing IDs".into()))?;
     assert_eq!(values.value(local), 10001 + row as i64);
     // A reply owns its buffers even after cache eviction.
     let mut state = result.shared.state();
@@ -138,7 +138,7 @@ fn read_waiters_are_bounded_and_dropped_waits_release_slots() -> Result<(), Quer
     }
     assert!(matches!(
         wait(result.row_async(row, &cancel))?,
-        Err(QueryError::Invalid(_))
+        Err(QueryError::Limit(crate::LimitError::PendingReads))
     ));
     waits.pop();
     let mut replacement = pin!(result.row_async(row, &cancel));
@@ -164,7 +164,7 @@ fn read_failure_finishes_every_waiter() -> Result<(), QueryError> {
         .disk
         .as_ref()
         .map(|disk| disk.path())
-        .ok_or_else(|| QueryError::Backend("Missing disk cache".into()))?;
+        .ok_or_else(|| QueryError::Internal("Missing disk cache".into()))?;
     std::fs::OpenOptions::new()
         .write(true)
         .open(path)?
@@ -182,7 +182,7 @@ fn read_failure_finishes_every_waiter() -> Result<(), QueryError> {
         wait(result.row_async(row, &cancel))?,
     ] {
         let Err(QueryError::CacheRead(error)) = outcome else {
-            return Err(QueryError::Backend("Expected shared read failure".into()));
+            return Err(QueryError::Internal("Expected shared read failure".into()));
         };
         assert!(std::error::Error::source(error.as_ref()).is_some());
     }
@@ -217,7 +217,7 @@ fn cancellation_while_read_queue_is_full() -> Result<(), QueryError> {
     let reserved = result
         .reads
         .try_reserve_many(8)
-        .map_err(|_| QueryError::Backend("Expected empty request queue".into()))?;
+        .map_err(|_| QueryError::Internal("Expected empty request queue".into()))?;
     let cancel = Cancellation::default();
     let mut future = pin!(result.row_async(row, &cancel));
     let mut cx = Context::from_waker(Waker::noop());
@@ -236,7 +236,7 @@ fn cancellation_while_read_queue_is_full() -> Result<(), QueryError> {
     assert!(wait(result.row_async(row, &Cancellation::default()))?.is_ok());
     assert!(matches!(
         wait(result.row_async(usize::MAX, &Cancellation::default()))?,
-        Err(QueryError::Invalid(_))
+        Err(QueryError::Request(crate::RequestError::RowUnavailable))
     ));
     Ok(())
 }

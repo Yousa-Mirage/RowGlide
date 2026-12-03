@@ -130,11 +130,11 @@ pub(super) fn append(
     Ok(file.stream_position().map_err(QueryError::CacheIo)? - start)
 }
 
-/// Add result-cache context to application-generated budget and protocol messages.
-/// Filesystem failures use `QueryError::CacheIo` to retain their original cause.
-/// Accept text only so typed external errors cannot accidentally lose their source here.
+/// Report a result-cache invariant violation with cache context.
+/// Filesystem failures use `QueryError::CacheIo` and budgets use `LimitError`; accept
+/// text only so typed external errors cannot accidentally lose their source here.
 pub(super) fn error(message: impl Into<String>) -> QueryError {
-    QueryError::Backend(format!("Result cache: {}", message.into()))
+    QueryError::Internal(format!("Result cache: {}", message.into()))
 }
 
 #[cfg(test)]

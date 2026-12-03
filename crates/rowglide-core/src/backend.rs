@@ -1,9 +1,9 @@
-//! Backend contracts, cooperative cancellation and shared query failures.
+//! Backend contracts and cooperative cancellation.
 
-use crate::{Query, Source};
+use crate::{Operation, Query, QueryError, Source};
 use arrow_array::RecordBatch;
 use arrow_schema::SchemaRef;
-use std::{future::Future, path::Path, sync::Arc};
+use std::{future::Future, path::Path};
 use tokio_util::sync::CancellationToken;
 
 /// Cloneable, one-way cancellation signal shared by a request and its workers.
@@ -56,52 +56,6 @@ impl Cancellation {
     }
 }
 
-/// Failure shared by backend operations, batch collection and the UI.
-///
-/// Cancellation is distinct from invalid requests and data/engine failures.
-/// Typed external failures retain their original cause through `Error::source`;
-/// only application-generated messages and non-ownable synchronization errors use text.
-#[derive(Debug, thiserror::Error)]
-pub enum QueryError {
-    /// Typed Browse predicate validation failed before execution.
-    #[error(transparent)]
-    Filter(#[from] crate::FilterError),
-    /// The request's cancellation token was observed by background work.
-    #[error("Query cancelled")]
-    Cancelled,
-    /// The registered file changed or became inaccessible; explicitly reload before reading again.
-    #[error("Source file changed or is unavailable; reload the file before querying")]
-    SourceChanged,
-    /// Invalid input, unsupported operation or an explicit collection-budget failure.
-    #[error("{0}")]
-    Invalid(String),
-    /// Arrow construction, conversion or IPC processing failed; retains its cause.
-    #[error("Arrow data error: {0}")]
-    Data(#[from] arrow_schema::ArrowError),
-    /// File access, temporary-directory creation or worker-thread startup failed.
-    #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    /// DuckDB configuration, preparation or execution failed.
-    #[error("DuckDB: {0}")]
-    DuckDb(#[from] duckdb::Error),
-    /// Parquet footer decoding or logical schema conversion failed.
-    #[error("Parquet: {0}")]
-    Parquet(#[from] parquet::errors::ParquetError),
-    /// User SQL could not be parsed before engine execution.
-    #[error("Invalid SQL: {0}")]
-    Sql(#[from] sqlparser::parser::ParserError),
-    /// Temporary result storage failed; retains the I/O error and cache context.
-    #[error("Result cache: {0}")]
-    CacheIo(#[source] std::io::Error),
-    /// Shared cache-read failure delivered to multiple waiters without losing its source.
-    #[error("Cache read failed: {0}")]
-    CacheRead(#[source] Arc<QueryError>),
-    /// Application-generated backend, resource-budget or synchronization failure.
-    /// External errors with an owned typed cause should use a source-bearing variant.
-    #[error("{0}")]
-    Backend(String),
-}
-
 /// Owned, blocking stream of typed result batches with an independently available schema.
 ///
 /// Pull-based consumption lets implementations apply backpressure. `Send` permits
@@ -142,9 +96,7 @@ pub trait Backend: Send + Sync {
     /// input. The default implementation rejects file opening, allowing fixture-only
     /// backends to implement the same interface.
     fn open(&self, _path: &Path, _cancel: Cancellation) -> Result<Source, QueryError> {
-        Err(QueryError::Invalid(
-            "This backend cannot open local files".into(),
-        ))
+        Err(crate::RequestError::Unsupported(Operation::OpenFile).into())
     }
     /// List top-level columns when opening this path requires an interactive choice.
     /// Called off the GUI thread; already open files and ordinary files skip the picker.
@@ -163,9 +115,7 @@ pub trait Backend: Send + Sync {
         _columns: Vec<String>,
         _cancel: Cancellation,
     ) -> Result<Source, QueryError> {
-        Err(QueryError::Invalid(
-            "Column selection is unavailable".into(),
-        ))
+        Err(crate::RequestError::Unsupported(Operation::SelectColumns).into())
     }
 
     /// Unregister a source without modifying its file or waiting for running queries.
@@ -187,9 +137,7 @@ pub trait Backend: Send + Sync {
     /// Failure leaves the old registration intact. Callers cancel old work first and
     /// discard old result/schema state only after success. Fixtures reject reload.
     fn reload(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
-        Err(QueryError::Invalid(
-            "This backend cannot reload local files".into(),
-        ))
+        Err(crate::RequestError::Unsupported(Operation::ReloadFile).into())
     }
 
     /// Read the complete logical Parquet schema on a background worker.
@@ -200,9 +148,7 @@ pub trait Backend: Send + Sync {
         _source: usize,
         _cancel: Cancellation,
     ) -> Result<Vec<crate::SchemaRow>, QueryError> {
-        Err(QueryError::Invalid(
-            "Parquet metadata is unavailable for this source".into(),
-        ))
+        Err(crate::RequestError::Unsupported(Operation::Metadata).into())
     }
 
     /// Start a query and return its owned, pull-based result cursor.

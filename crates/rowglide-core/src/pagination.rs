@@ -52,9 +52,7 @@ impl BrowsePage {
                 .and_then(|end| i64::try_from(end).ok())
                 .is_none()
         {
-            return Err(QueryError::Invalid(
-                "Limit must be positive; Offset and the page range must fit a signed 64-bit integer".into(),
-            ));
+            return Err(QueryError::from(crate::RequestError::InvalidRange));
         }
         Ok(Self { limit, offset })
     }
@@ -130,9 +128,9 @@ impl BrowsePage {
                 // Slices may retain the original buffers; charge those too.
                 bytes = bytes.saturating_add(retained.get_array_memory_size());
                 if bytes > MAX_BYTES {
-                    return Err(QueryError::Invalid(
-                        "Page exceeds the 16 MiB memory budget; reduce Limit and try again".into(),
-                    ));
+                    return Err(QueryError::from(crate::LimitError::Page {
+                        bytes: MAX_BYTES,
+                    }));
                 }
                 preview.rows += keep;
                 preview.batches.push(retained);
@@ -252,9 +250,10 @@ mod tests {
         };
         let result =
             BrowsePage::default().load(&backend, BrowseQuery::default(), &Cancellation::default());
-        assert!(
-            matches!(result, Err(QueryError::Invalid(message)) if message.contains("reduce Limit"))
-        );
+        assert!(matches!(
+            result,
+            Err(QueryError::Limit(crate::LimitError::Page { .. }))
+        ));
         assert!(backend.dropped.load(Ordering::Relaxed));
 
         backend.dropped.store(false, Ordering::Relaxed);

@@ -32,7 +32,7 @@ pub(super) fn build(query: &Query, schema: &Schema) -> Result<(String, Vec<Value
 fn validate_sql(sql: &str) -> Result<String, QueryError> {
     let statements = Parser::parse_sql(&DuckDbDialect {}, sql)?;
     let [Statement::Query(select)] = statements.as_slice() else {
-        return Err(QueryError::Invalid("Enter one SELECT or WITH query".into()));
+        return Err(QueryError::from(crate::RequestError::NotSingleQuery));
     };
     Ok(select.to_string())
 }
@@ -56,7 +56,7 @@ pub(super) fn browse(
         let field = schema
             .fields()
             .get(sort.column)
-            .ok_or_else(|| QueryError::Invalid("Sort column is no longer available".into()))?;
+            .ok_or_else(|| QueryError::from(crate::RequestError::SortColumnMissing))?;
         sql.push_str(&format!(
             " ORDER BY {} {} NULLS LAST, row_number() OVER ()",
             identifier(field.name()),
@@ -67,14 +67,15 @@ pub(super) fn browse(
     // Honor the requested range after filtering and global sorting.
     if let Some(limit) = query.limit {
         sql.push_str(" LIMIT ?");
-        params.push(Value::BigInt(
-            i64::try_from(limit).map_err(|_| QueryError::Invalid("Limit is too large".into()))?,
-        ));
+        params
+            .push(Value::BigInt(i64::try_from(limit).map_err(|_| {
+                QueryError::from(crate::RequestError::InvalidRange)
+            })?));
     }
     sql.push_str(" OFFSET ?");
     params
         .push(Value::BigInt(i64::try_from(query.offset).map_err(
-            |_| QueryError::Invalid("Offset is too large".into()),
+            |_| QueryError::from(crate::RequestError::InvalidRange),
         )?));
     Ok((sql, params))
 }

@@ -16,8 +16,11 @@ mod temporary;
 
 pub use temporary::cleanup_temporary_storage;
 
-pub use backend::{Backend, BatchCursor, Cancellation, QueryError};
+pub use backend::{Backend, BatchCursor, Cancellation};
+
+mod error;
 pub use duckdb::DuckDbBackend;
+pub use error::{BoxedError, LimitError, Operation, QueryError, RequestError};
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
 pub use model::{BrowseQuery, Preview, Query, Sort, Source, SourceFormat, SqlQuery};

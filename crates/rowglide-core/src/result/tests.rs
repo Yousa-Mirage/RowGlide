@@ -139,8 +139,8 @@ fn row(result: &QueryResult, row: usize) -> Result<(RecordBatch, usize), QueryEr
         if let Some(value) = result.row(row) {
             return Ok(value);
         }
-        if let ResultPhase::Failed(message) = result.snapshot().phase {
-            return Err(disk::error(message));
+        if let ResultPhase::Failed(error) = result.snapshot().phase {
+            return Err(QueryError::CacheRead(error));
         }
         if Instant::now() > deadline {
             return Err(disk::error(format!("Timed out reading row {row}")));

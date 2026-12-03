@@ -72,7 +72,10 @@ impl Default for ResultLimits {
 }
 
 /// Explicit execution status; only Complete means all requested rows were generated.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Equality compares failures by identity: two `Failed` phases are equal only when they
+/// share the same reported error.
+#[derive(Clone, Debug)]
 pub enum ResultPhase {
     /// Waiting for schema or continuously producing more rows.
     Running,
@@ -81,8 +84,24 @@ pub enum ResultPhase {
     /// User interrupted execution; retained rows are a partial result.
     Cancelled,
     /// Query, storage or cache read failed; retained rows must not be presented as complete.
-    Failed(String),
+    /// The typed error is shared so every snapshot can localize the same cause.
+    Failed(Arc<QueryError>),
 }
+
+impl PartialEq for ResultPhase {
+    /// Compare phases by kind, and failures by the identity of their shared error.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Failed(left), Self::Failed(right)) => Arc::ptr_eq(left, right),
+            (Self::Running, Self::Running)
+            | (Self::Complete, Self::Complete)
+            | (Self::Cancelled, Self::Cancelled) => true,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for ResultPhase {}
 
 /// Cheap snapshot used by UI status and row-count updates without disk access.
 #[derive(Clone)]
@@ -214,7 +233,7 @@ impl QueryResult {
         limits: ResultLimits,
     ) -> Result<Self, QueryError> {
         if limits.memory_bytes == 0 || limits.disk_bytes == 0 || limits.batches == 0 {
-            return Err(disk::error("Result budgets must be positive"));
+            return Err(crate::RequestError::NonPositiveBudget.into());
         }
         let (updates_tx, _) = watch::channel(());
         let shared = Arc::new(Shared {
@@ -260,7 +279,7 @@ impl QueryResult {
                 let phase = match outcome {
                     Ok(()) => ResultPhase::Complete,
                     Err(QueryError::Cancelled) => ResultPhase::Cancelled,
-                    Err(error) => ResultPhase::Failed(error.to_string()),
+                    Err(error) => ResultPhase::Failed(Arc::new(error)),
                 };
                 shared.finish(phase);
             })?;

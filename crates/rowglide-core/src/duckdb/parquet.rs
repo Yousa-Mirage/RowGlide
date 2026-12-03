@@ -5,6 +5,9 @@ mod original;
 use std::mem::size_of;
 
 use crate::{Cancellation, ParquetSummary, QueryError, SchemaRow};
+
+/// Upper bound on retained logical-schema rows, labels and field trees.
+const MAX_SCHEMA_BYTES: usize = 8 * 1024 * 1024;
 use duckdb::Connection;
 
 /// Read footer row counts and file properties without scanning data or running COUNT.
@@ -18,7 +21,7 @@ pub(super) fn summary(
         [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let invalid =
-        || QueryError::Invalid("Parquet footer contains an unsupported count or size".into());
+        || QueryError::Format("Parquet footer contains an unsupported count or size".into());
     Ok((
         usize::try_from(rows).map_err(|_| invalid())?,
         ParquetSummary {
@@ -61,10 +64,10 @@ pub(super) fn schema(
             bytes = bytes.saturating_add(field.size());
         }
         bytes = bytes.saturating_add(size_of::<SchemaRow>());
-        if bytes > 8 * 1024 * 1024 {
-            return Err(QueryError::Invalid(
-                "Parquet schema exceeds the 8 MiB memory budget".into(),
-            ));
+        if bytes > MAX_SCHEMA_BYTES {
+            return Err(QueryError::from(crate::LimitError::Metadata {
+                bytes: MAX_SCHEMA_BYTES,
+            }));
         }
         rows.push(SchemaRow {
             field: field.clone(),

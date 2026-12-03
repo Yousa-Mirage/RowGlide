@@ -229,12 +229,41 @@
     "cancelled": "Query cancelled",
     "arrow": "Arrow error: %{error}",
     "io": "I/O error: %{error}",
-    "duckdb": "DuckDB error: %{error}",
     "sql": "SQL error: %{error}",
     "cache": "Result cache error: %{error}",
     "cache_read": "Cannot read cached result: %{error}",
     "open_window": "Cannot open window: %{error}",
-    "parquet": "Parquet: %{error}"
+    "request": {
+      "open_unsupported": "This backend cannot open local files",
+      "reload_unsupported": "This backend cannot reload files",
+      "columns_unsupported": "Column selection is unavailable for this file",
+      "metadata_unsupported": "File details are unavailable for this file",
+      "not_a_file": "Select a regular Parquet or CSV file",
+      "format": "Select a Parquet (.parquet, .pq) or CSV (.csv) file",
+      "non_utf8_path": "The file path must be valid UTF-8",
+      "source_unavailable": "The file is no longer open",
+      "no_columns": "Select at least one column",
+      "invalid_column": "Invalid column selection: %{column}",
+      "single_query": "Enter exactly one SELECT or WITH query",
+      "sort_column": "The sort column is no longer available",
+      "empty_cache_dir": "ROWGLIDE_CACHE_DIR cannot be empty",
+      "no_cache_dir": "Cannot locate the user cache directory",
+      "budget": "Cache budgets must be positive",
+      "row_unavailable": "This result row is unavailable"
+    },
+    "limit": {
+      "page": "The page exceeds the %{mib} MiB memory budget; reduce Limit and try again",
+      "batch": "A result batch exceeds the %{mib} MiB memory budget; select fewer or smaller values",
+      "metadata": "The schema exceeds the %{mib} MiB metadata budget",
+      "memory_cache": "A batch exceeds the memory cache budget; select fewer or smaller values",
+      "memory_reclaim": "Cannot reclaim SQL result memory; close results or narrow the query",
+      "batch_index": "The result exceeds %{batches} batches; narrow the query or add LIMIT",
+      "disk_cache": "SQL results exceed the disk cache budget; close results or narrow the query",
+      "pending_reads": "Too many cache reads are pending; try again shortly"
+    },
+    "engine": "Query engine error: %{error}",
+    "format": "File format error: %{error}",
+    "internal": "Internal error: %{error}"
   },
   "memory": {
     "gib": "Memory %{value} GiB",

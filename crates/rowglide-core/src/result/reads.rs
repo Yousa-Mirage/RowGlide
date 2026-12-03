@@ -43,10 +43,10 @@ impl QueryResult {
                 .segments
                 .partition_point(|s| s.start <= row)
                 .checked_sub(1)
-                .ok_or_else(|| QueryError::Invalid("Result row is unavailable".into()))?;
+                .ok_or_else(|| QueryError::from(crate::RequestError::RowUnavailable))?;
             let segment = state.segments[index];
             if row >= segment.start + segment.rows {
-                return Err(QueryError::Invalid("Result row is unavailable".into()));
+                return Err(QueryError::from(crate::RequestError::RowUnavailable));
             }
             if let Some(entry) = state.cache.get_mut(&index) {
                 entry.touched = self.shared.store.tick();
@@ -60,7 +60,7 @@ impl QueryResult {
         let _slot = self
             .read_waiters
             .try_acquire()
-            .map_err(|_| QueryError::Invalid("Too many pending cache reads; retry later".into()))?;
+            .map_err(|_| QueryError::from(crate::LimitError::PendingReads))?;
         let (reply, receive) = oneshot::channel();
         let mut reply = Some(reply);
         {
@@ -75,7 +75,7 @@ impl QueryResult {
                 .reads
                 .reserve()
                 .await
-                .map_err(|_| QueryError::Backend("Cache reader stopped".into()))?;
+                .map_err(|_| QueryError::Internal("Cache reader stopped".into()))?;
             let mut state = self.shared.state();
             if let Some(entry) = state.cache.get_mut(&index) {
                 entry.touched = self.shared.store.tick();
@@ -97,7 +97,7 @@ impl QueryResult {
         let batch = receive
             .await
             .map_err(|_| {
-                QueryError::Backend("Cache reader ended without completing the read".into())
+                QueryError::Internal("Cache reader ended without completing the read".into())
             })?
             .map_err(QueryError::CacheRead)?;
         self.shared.touched.store(
@@ -135,7 +135,7 @@ pub(super) fn complete(shared: &Shared, index: usize) {
             {
                 let mut state = shared.state();
                 state.read_error = Some(error.clone());
-                state.snapshot.phase = super::ResultPhase::Failed(error.to_string());
+                state.snapshot.phase = super::ResultPhase::Failed(error.clone());
             }
             shared.cancel.cancel();
             fail_pending(shared, error);

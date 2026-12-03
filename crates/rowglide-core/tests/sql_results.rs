@@ -16,12 +16,12 @@ fn finish(result: &QueryResult) -> Result<(), QueryError> {
     loop {
         match result.snapshot().phase {
             ResultPhase::Complete => return Ok(()),
-            ResultPhase::Failed(error) => return Err(QueryError::Backend(error)),
+            ResultPhase::Failed(error) => return Err(QueryError::CacheRead(error)),
             ResultPhase::Cancelled => return Err(QueryError::Cancelled),
             ResultPhase::Running => {}
         }
         if Instant::now() > deadline {
-            return Err(QueryError::Backend("Timed out".into()));
+            return Err(QueryError::Internal("Timed out".into()));
         }
         thread::sleep(Duration::from_millis(5));
     }

@@ -16,6 +16,9 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+/// Largest single engine batch forwarded to consumers, in Arrow buffer bytes.
+const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
+
 /// Owns a cancellation-monitor thread for one DuckDB connection.
 ///
 /// Once cancellation is requested, repeated interrupts cover races between query
@@ -110,7 +113,7 @@ impl Cursor {
     fn receive(&self) -> Result<Message, QueryError> {
         let receiver = self.receiver.as_ref().ok_or(QueryError::Cancelled)?;
         futures_lite::future::block_on(self.cancel.until_cancelled(receiver.recv()))?.map_err(
-            |_| QueryError::Backend("Query worker ended without a completion message".into()),
+            |_| QueryError::Internal("Query worker ended without a completion message".into()),
         )
     }
 }
@@ -143,7 +146,7 @@ impl BatchCursor for Cursor {
                 self.ended = true;
                 Err(error)
             }
-            Message::Schema(_) => Err(QueryError::Backend("Unexpected result schema".into())),
+            Message::Schema(_) => Err(QueryError::Internal("Unexpected result schema".into())),
         }
     }
 }
@@ -206,7 +209,9 @@ pub(super) fn start(
             Ok(Box::new(cursor))
         }
         Message::Error(error) => Err(error),
-        _ => Err(QueryError::Backend("Query did not provide a schema".into())),
+        _ => Err(QueryError::Internal(
+            "Query did not provide a schema".into(),
+        )),
     }
 }
 
@@ -239,10 +244,10 @@ fn produce(
         cancel.check()?;
         let batch = batch?;
         // Avoid retaining a single pathological batch beyond the preview budget.
-        if batch.get_array_memory_size() > 16 * 1024 * 1024 {
-            return Err(QueryError::Invalid(
-                "A result batch exceeds the 16 MiB memory budget; reduce Limit or select smaller values".into(),
-            ));
+        if batch.get_array_memory_size() > MAX_BATCH_BYTES {
+            return Err(QueryError::from(crate::LimitError::Batch {
+                bytes: MAX_BATCH_BYTES,
+            }));
         }
         send(sender, Message::Batch(batch), &cancel)?;
     }
@@ -299,6 +304,6 @@ mod tests {
             worker: None,
             ended: false,
         };
-        assert!(matches!(cursor.next_batch(), Err(QueryError::Backend(_))));
+        assert!(matches!(cursor.next_batch(), Err(QueryError::Internal(_))));
     }
 }

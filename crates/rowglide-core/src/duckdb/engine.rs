@@ -90,13 +90,10 @@ impl DuckDbBackend {
             path.canonicalize()?
         };
         if !path.is_file() {
-            return Err(QueryError::Invalid(
-                "Select a regular Parquet or CSV file".into(),
-            ));
+            return Err(QueryError::from(crate::RequestError::NotAFile));
         }
-        let format = SourceFormat::from_path(&path).ok_or_else(|| {
-            QueryError::Invalid("Select a Parquet (.parquet, .pq) or CSV (.csv) file".into())
-        })?;
+        let format = SourceFormat::from_path(&path)
+            .ok_or_else(|| QueryError::from(crate::RequestError::UnsupportedFormat))?;
         if let Some(file) = self
             .registry()?
             .iter()
@@ -123,15 +120,17 @@ impl DuckDbBackend {
         };
         let schema = if let Some(names) = &columns {
             if names.is_empty() {
-                return Err(QueryError::Invalid("Select at least one column".into()));
+                return Err(QueryError::from(crate::RequestError::NoColumnsSelected));
             }
             let mut seen = std::collections::HashSet::new();
             let indices = names
                 .iter()
                 .map(|name| {
-                    let index = schema.index_of(name)?;
+                    let index = schema
+                        .index_of(name)
+                        .map_err(|_| crate::RequestError::InvalidColumn(name.clone()))?;
                     if !seen.insert(index) {
-                        return Err(QueryError::Invalid("Duplicate selected column".into()));
+                        return Err(crate::RequestError::InvalidColumn(name.clone()).into());
                     }
                     Ok(index)
                 })
@@ -146,9 +145,7 @@ impl DuckDbBackend {
         }
         let mut files = self.registry()?;
         if replacing.is_some_and(|id| files.get(id).is_none_or(Option::is_none)) {
-            return Err(QueryError::Invalid(
-                "File was closed while reloading".into(),
-            ));
+            return Err(QueryError::from(crate::RequestError::SourceUnavailable));
         }
         if let Some(file) = files
             .iter()
@@ -194,7 +191,7 @@ impl DuckDbBackend {
     fn registry(&self) -> Result<MutexGuard<'_, Vec<Option<FileSource>>>, QueryError> {
         self.files
             .lock()
-            .map_err(|_| QueryError::Backend("File registry lock was poisoned".into()))
+            .map_err(|_| QueryError::Internal("File registry lock was poisoned".into()))
     }
 }
 
@@ -232,7 +229,7 @@ pub(super) fn register(
 ) -> Result<(), QueryError> {
     let path = path
         .to_str()
-        .ok_or_else(|| QueryError::Invalid("File path must be valid UTF-8".into()))?;
+        .ok_or_else(|| QueryError::from(crate::RequestError::NonUtf8Path))?;
     conn.execute("SET VARIABLE source_path = ?", [path])?;
     let projection = columns.map_or_else(
         || "*".to_owned(),
@@ -263,7 +260,7 @@ async fn acquire_engine<'a>(
     let permit = cancel
         .until_cancelled(gate.acquire())
         .await?
-        .map_err(|_| QueryError::Backend("Engine admission queue closed".into()))?;
+        .map_err(|_| QueryError::Internal("Engine admission queue closed".into()))?;
     cancel.check()?;
     Ok(permit)
 }
@@ -353,7 +350,7 @@ impl Backend for DuckDbBackend {
             .flatten()
             .find(|file| file.path == canonical)
             .map(|file| file.info.id)
-            .ok_or_else(|| QueryError::Invalid("File is no longer registered".into()))?;
+            .ok_or_else(|| QueryError::from(crate::RequestError::SourceUnavailable))?;
         self.inspect(&canonical, cancel, Some(source), Some(columns.into()))
     }
 
@@ -369,7 +366,7 @@ impl Backend for DuckDbBackend {
             .registry()?
             .get(source)
             .and_then(Clone::clone)
-            .ok_or_else(|| QueryError::Invalid("File is no longer available".into()))?;
+            .ok_or_else(|| QueryError::from(crate::RequestError::SourceUnavailable))?;
         self.inspect(&file.path, cancel, Some(source), file.columns)
     }
 
@@ -396,11 +393,11 @@ impl Backend for DuckDbBackend {
             .registry()?
             .get(source)
             .and_then(Clone::clone)
-            .ok_or_else(|| QueryError::Invalid("File is no longer available".into()))?;
+            .ok_or_else(|| QueryError::from(crate::RequestError::SourceUnavailable))?;
         if file.info.parquet.is_none() {
-            return Err(QueryError::Invalid(
-                "File details require a Parquet source".into(),
-            ));
+            return Err(QueryError::from(crate::RequestError::Unsupported(
+                crate::Operation::Metadata,
+            )));
         }
         let _guard = lock_engine(&self.gate, &cancel)?;
         file.ensure_current()?;
@@ -425,7 +422,7 @@ impl Backend for DuckDbBackend {
             .registry()?
             .get(query.source())
             .and_then(Clone::clone)
-            .ok_or_else(|| QueryError::Invalid("File is no longer available".into()))?;
+            .ok_or_else(|| QueryError::from(crate::RequestError::SourceUnavailable))?;
         if let Query::Browse(browse) = &query
             && browse.schema_revision != file.info.schema_revision
         {

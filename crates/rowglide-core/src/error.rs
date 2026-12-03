@@ -1,0 +1,166 @@
+//! Engine-independent query failures with structured, locale-neutral causes.
+//!
+//! Every condition a user can act on has a typed variant so presentation layers can
+//! translate it. Engine, file-format and SQL-parser failures keep their original error
+//! as an opaque `source`, so this contract does not depend on a particular engine.
+
+use std::{error::Error, sync::Arc};
+
+/// Opaque, thread-safe underlying error retained as a failure's `source`.
+pub type BoxedError = Box<dyn Error + Send + Sync + 'static>;
+
+/// Optional backend capability that an implementation may not provide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// Registering a local file from a filesystem path.
+    OpenFile,
+    /// Reinspecting an already registered file after it changed.
+    ReloadFile,
+    /// Registering a file with only a chosen subset of its columns.
+    SelectColumns,
+    /// Reading the complete logical schema of a source.
+    Metadata,
+}
+
+/// Invalid or no-longer-applicable request that the caller can correct.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RequestError {
+    /// The backend does not implement this optional operation for the source.
+    #[error("Operation is unavailable: {0:?}")]
+    Unsupported(Operation),
+    /// The path does not name a regular file.
+    #[error("Select a regular Parquet or CSV file")]
+    NotAFile,
+    /// The file extension is not a supported Parquet or CSV extension.
+    #[error("Select a Parquet (.parquet, .pq) or CSV (.csv) file")]
+    UnsupportedFormat,
+    /// The engine requires a UTF-8 path and this path is not valid UTF-8.
+    #[error("File path must be valid UTF-8")]
+    NonUtf8Path,
+    /// The source ID was closed or never registered with this backend.
+    #[error("File is no longer available")]
+    SourceUnavailable,
+    /// A column selection was empty.
+    #[error("Select at least one column")]
+    NoColumnsSelected,
+    /// A column selection named this column more than once or named a missing column.
+    #[error("Invalid column selection: {0}")]
+    InvalidColumn(String),
+    /// SQL text was not exactly one SELECT or WITH statement.
+    #[error("Enter one SELECT or WITH query")]
+    NotSingleQuery,
+    /// The requested sort column is not part of the source schema.
+    #[error("Sort column is no longer available")]
+    SortColumnMissing,
+    /// Limit was not positive, or Limit/Offset do not fit the supported signed range.
+    #[error("Limit must be positive; Offset and the page range must fit a signed 64-bit integer")]
+    InvalidRange,
+    /// `ROWGLIDE_CACHE_DIR` was set to an empty value.
+    #[error("ROWGLIDE_CACHE_DIR cannot be empty")]
+    EmptyCacheDirectory,
+    /// No per-user cache directory could be located for temporary files.
+    #[error("Cannot locate the user cache directory")]
+    CacheDirectoryUnavailable,
+    /// A cache or result budget was zero.
+    #[error("Cache budgets must be positive")]
+    NonPositiveBudget,
+    /// The requested result row has not been produced or lies outside the result.
+    #[error("Result row is unavailable")]
+    RowUnavailable,
+}
+
+/// A bounded resource budget would be exceeded; nothing is silently truncated.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LimitError {
+    /// One Browse page would retain more than `bytes` of Arrow buffers.
+    #[error("Page exceeds the {bytes}-byte memory budget; reduce Limit and try again")]
+    Page {
+        /// Maximum retained bytes per page.
+        bytes: usize,
+    },
+    /// One engine batch is larger than the `bytes` transport budget.
+    #[error("A result batch exceeds the {bytes}-byte memory budget; select smaller values")]
+    Batch {
+        /// Maximum bytes per transported batch.
+        bytes: usize,
+    },
+    /// Logical schema metadata is larger than the `bytes` budget.
+    #[error("Schema metadata exceeds the {bytes}-byte memory budget")]
+    Metadata {
+        /// Maximum retained metadata bytes.
+        bytes: usize,
+    },
+    /// One batch is larger than the whole memory cache budget.
+    #[error("A batch exceeds the memory cache budget; select smaller values")]
+    MemoryCache,
+    /// Memory could not be reclaimed by evicting or spilling other results.
+    #[error("Cannot reclaim SQL result memory; release results or narrow the query")]
+    MemoryReclaim,
+    /// The result has more than `batches` indexed segments.
+    #[error("Result exceeds the {batches}-batch index budget; narrow the query or add LIMIT")]
+    BatchIndex {
+        /// Maximum indexed batches per result.
+        batches: usize,
+    },
+    /// All SQL results together exceed the global disk cache budget.
+    #[error("SQL results exceed the global disk cache budget; release results or narrow the query")]
+    DiskCache,
+    /// Too many cache reads are already waiting.
+    #[error("Too many pending cache reads; retry later")]
+    PendingReads,
+}
+
+/// Failure shared by backend operations, batch collection and the UI.
+///
+/// Cancellation is distinct from invalid requests, budgets and data/engine failures.
+/// External failures keep their original cause through `Error::source`; only internal
+/// invariant violations carry free-form text.
+#[derive(Debug, thiserror::Error)]
+pub enum QueryError {
+    /// Typed Browse predicate validation failed before execution.
+    #[error(transparent)]
+    Filter(#[from] crate::FilterError),
+    /// The request's cancellation token was observed by background work.
+    #[error("Query cancelled")]
+    Cancelled,
+    /// The registered file changed or became inaccessible; explicitly reload before reading again.
+    #[error("Source file changed or is unavailable; reload the file before querying")]
+    SourceChanged,
+    /// The request is invalid or no longer applies; the caller can correct it.
+    #[error(transparent)]
+    Request(#[from] RequestError),
+    /// A bounded memory, disk or queue budget would be exceeded.
+    #[error(transparent)]
+    Limit(#[from] LimitError),
+    /// Arrow construction, conversion or IPC processing failed; retains its cause.
+    #[error("Arrow data error: {0}")]
+    Data(#[from] arrow_schema::ArrowError),
+    /// File access, temporary-directory creation or worker-thread startup failed.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    /// The query engine rejected configuration, preparation or execution.
+    #[error("Query engine: {0}")]
+    Engine(#[source] BoxedError),
+    /// The file's format metadata could not be decoded or is unsupported.
+    #[error("File format: {0}")]
+    Format(#[source] BoxedError),
+    /// User SQL could not be parsed before engine execution.
+    #[error("Invalid SQL: {0}")]
+    Sql(#[source] BoxedError),
+    /// Temporary result storage failed; retains the I/O error and cache context.
+    #[error("Result cache: {0}")]
+    CacheIo(#[source] std::io::Error),
+    /// Shared cache-read failure delivered to multiple waiters without losing its source.
+    #[error("Cache read failed: {0}")]
+    CacheRead(#[source] Arc<QueryError>),
+    /// Internal invariant or worker-protocol violation; indicates a bug, not user input.
+    #[error("Internal error: {0}")]
+    Internal(String),
+}
+
+impl QueryError {
+    /// Build an internal invariant failure from a static or formatted description.
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::Internal(message.into())
+    }
+}

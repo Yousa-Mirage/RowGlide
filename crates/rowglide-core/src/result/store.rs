@@ -96,9 +96,7 @@ impl ResultStore {
         generating: bool,
     ) -> Result<MemoryCharge, QueryError> {
         if bytes > requester.limits.memory_bytes || bytes > self.resources.limits.memory_bytes {
-            return Err(disk::error(
-                "A batch exceeds the memory cache budget; select smaller values",
-            ));
+            return Err(QueryError::from(crate::LimitError::MemoryCache));
         }
         let candidates = self.candidates();
         loop {
@@ -161,9 +159,7 @@ impl ResultStore {
                 }
             }
             if !reclaimed {
-                return Err(disk::error(
-                    "Cannot reclaim SQL result memory; release results or narrow the query",
-                ));
+                return Err(QueryError::from(crate::LimitError::MemoryReclaim));
             }
         }
     }
@@ -216,18 +212,16 @@ impl ResultStore {
         shared.cancel.check()?;
         let bytes = buffer_bytes(&batch);
         if bytes > shared.limits.memory_bytes || bytes > self.resources.limits.memory_bytes {
-            return Err(disk::error(
-                "A batch exceeds the memory cache budget; select smaller values",
-            ));
+            return Err(QueryError::from(crate::LimitError::MemoryCache));
         }
         let (index, start) = {
             let state = shared.state();
             (state.segments.len(), state.snapshot.rows)
         };
         if index >= shared.limits.batches {
-            return Err(disk::error(
-                "Result exceeds the batch index budget; narrow the query or add LIMIT",
-            ));
+            return Err(QueryError::from(crate::LimitError::BatchIndex {
+                batches: shared.limits.batches,
+            }));
         }
         let rows = start
             .checked_add(batch.num_rows())

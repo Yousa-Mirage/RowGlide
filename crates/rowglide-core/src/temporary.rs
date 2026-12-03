@@ -102,15 +102,13 @@ pub fn cleanup_temporary_storage() -> Result<(), QueryError> {
 fn root() -> Result<PathBuf, QueryError> {
     if let Some(path) = std::env::var_os("ROWGLIDE_CACHE_DIR") {
         if path.is_empty() {
-            return Err(QueryError::Invalid(
-                "ROWGLIDE_CACHE_DIR cannot be empty".into(),
-            ));
+            return Err(QueryError::from(crate::RequestError::EmptyCacheDirectory));
         }
         return Ok(PathBuf::from(path).join("temporary-v1"));
     }
     dirs::cache_dir()
         .map(|path| path.join("rowglide").join("temporary-v1"))
-        .ok_or_else(|| QueryError::Invalid("Cannot locate the user cache directory".into()))
+        .ok_or_else(|| QueryError::from(crate::RequestError::CacheDirectoryUnavailable))
 }
 
 /// Open and exclusively lock the persistent root coordinator; never remove its file.

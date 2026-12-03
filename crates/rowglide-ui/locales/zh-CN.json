@@ -229,12 +229,41 @@
     "cancelled": "查询已取消",
     "arrow": "Arrow 错误：%{error}",
     "io": "I/O 错误：%{error}",
-    "duckdb": "DuckDB 错误：%{error}",
     "sql": "SQL 错误：%{error}",
     "cache": "结果缓存错误：%{error}",
     "cache_read": "无法读取缓存结果：%{error}",
     "open_window": "无法打开窗口：%{error}",
-    "parquet": "Parquet: %{error}"
+    "request": {
+      "open_unsupported": "当前后端无法打开本地文件",
+      "reload_unsupported": "当前后端无法重新加载文件",
+      "columns_unsupported": "此文件不支持选择列",
+      "metadata_unsupported": "此文件没有可用的详情",
+      "not_a_file": "请选择常规的 Parquet 或 CSV 文件",
+      "format": "请选择 Parquet（.parquet、.pq）或 CSV（.csv）文件",
+      "non_utf8_path": "文件路径必须是有效的 UTF-8",
+      "source_unavailable": "该文件已关闭",
+      "no_columns": "请至少选择一列",
+      "invalid_column": "列选择无效：%{column}",
+      "single_query": "请只输入一条 SELECT 或 WITH 查询",
+      "sort_column": "排序列已不存在",
+      "empty_cache_dir": "ROWGLIDE_CACHE_DIR 不能为空",
+      "no_cache_dir": "无法找到用户缓存目录",
+      "budget": "缓存预算必须为正数",
+      "row_unavailable": "该结果行不可用"
+    },
+    "limit": {
+      "page": "当前页超出 %{mib} MiB 内存预算，请减小 Limit 后重试",
+      "batch": "单个结果批次超出 %{mib} MiB 内存预算，请减少所选的值",
+      "metadata": "Schema 超出 %{mib} MiB 元信息预算",
+      "memory_cache": "单个批次超出内存缓存预算，请减少所选的值",
+      "memory_reclaim": "无法回收 SQL 结果内存，请关闭结果或缩小查询范围",
+      "batch_index": "结果超过 %{batches} 个批次，请缩小查询范围或添加 LIMIT",
+      "disk_cache": "SQL 结果超出磁盘缓存预算，请关闭结果或缩小查询范围",
+      "pending_reads": "等待中的缓存读取过多，请稍后重试"
+    },
+    "engine": "查询引擎错误：%{error}",
+    "format": "文件格式错误：%{error}",
+    "internal": "内部错误：%{error}"
   },
   "memory": {
     "gib": "内存 %{value} GiB",

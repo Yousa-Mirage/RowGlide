@@ -111,7 +111,7 @@ impl BrowseDraft {
             } else {
                 text.trim()
                     .parse::<usize>()
-                    .map_err(|_| QueryError::Invalid(tr_string!("browse.invalid")))
+                    .map_err(|_| QueryError::from(rowglide_core::RequestError::InvalidRange))
             }
         };
         BrowsePage::new(

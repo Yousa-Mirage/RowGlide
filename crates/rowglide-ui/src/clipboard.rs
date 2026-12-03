@@ -165,7 +165,7 @@ mod sql_tests {
         loop {
             match result.snapshot().phase {
                 ResultPhase::Complete => break,
-                ResultPhase::Failed(error) => return Err(error.into()),
+                ResultPhase::Failed(error) => return Err(error.to_string().into()),
                 ResultPhase::Cancelled => return Err("Unexpected cancellation".into()),
                 ResultPhase::Running => {}
             }

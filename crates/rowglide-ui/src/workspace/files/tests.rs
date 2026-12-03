@@ -67,7 +67,7 @@ impl Backend for OpeningBackend {
             .push(path.to_owned());
         if path.extension().is_none() || path.file_name().is_some_and(|name| name == "bad.parquet")
         {
-            return Err(QueryError::Invalid("Fixture cannot read this file".into()));
+            return Err(QueryError::internal("Fixture cannot read this file"));
         }
         let mut files = self
             .files

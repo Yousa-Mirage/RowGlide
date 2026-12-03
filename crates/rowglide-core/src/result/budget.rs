@@ -63,7 +63,7 @@ impl Resources {
     /// Validate nonzero budgets before creating shared counters.
     pub(super) fn new(limits: CacheLimits) -> Result<Arc<Self>, QueryError> {
         if limits.memory_bytes == 0 || limits.disk_bytes == 0 {
-            return Err(QueryError::Invalid("Cache budgets must be positive".into()));
+            return Err(QueryError::from(crate::RequestError::NonPositiveBudget));
         }
         Ok(Arc::new(Self {
             limits,
@@ -88,11 +88,13 @@ impl Resources {
 
     /// Reserve a disk write before issuing it so concurrent resources cannot overcommit.
     pub(super) fn reserve_disk(&self, bytes: u64) -> Result<(), QueryError> {
-        self.disk.try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-            used.checked_add(bytes).filter(|next| *next <= self.limits.disk_bytes)
-        }).map(|_| ()).map_err(|_| QueryError::Invalid(
-            "SQL results exceed the global disk cache budget; release results or narrow the query".into(),
-        ))
+        self.disk
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes)
+                    .filter(|next| *next <= self.limits.disk_bytes)
+            })
+            .map(|_| ())
+            .map_err(|_| QueryError::from(crate::LimitError::DiskCache))
     }
 
     /// Refund a failed/unwritten reservation or bytes whose file was successfully removed.
@@ -175,7 +177,7 @@ mod tests {
             drop(
                 worker
                     .join()
-                    .map_err(|_| QueryError::Backend("Budget worker panicked".into()))?,
+                    .map_err(|_| QueryError::Internal("Budget worker panicked".into()))?,
             );
         }
         assert_eq!(resources.usage().memory_bytes, 0);

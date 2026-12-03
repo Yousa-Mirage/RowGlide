@@ -56,18 +56,17 @@ impl QuerySession {
 
     /// Await one event without blocking the GUI executor; unexpected disconnect is an error.
     pub async fn next(&self) -> Result<SessionEvent, QueryError> {
-        self.events
-            .recv()
-            .await
-            .map_err(|_| QueryError::Backend("Query session ended without a terminal event".into()))
+        self.events.recv().await.map_err(|_| {
+            QueryError::Internal("Query session ended without a terminal event".into())
+        })
     }
 
     /// Receive an event on a dedicated synchronous consumer such as the disk writer.
     /// Never call from the GUI thread or an async executor task.
     pub fn next_blocking(&self) -> Result<SessionEvent, QueryError> {
-        self.events
-            .recv_blocking()
-            .map_err(|_| QueryError::Backend("Query session ended without a terminal event".into()))
+        self.events.recv_blocking().map_err(|_| {
+            QueryError::Internal("Query session ended without a terminal event".into())
+        })
     }
 }
 
@@ -143,7 +142,7 @@ mod tests {
                     SessionEvent::Complete => break,
                     SessionEvent::Failed(error) => return Err(error),
                     SessionEvent::Schema(_) => {
-                        return Err(QueryError::Invalid("Duplicate schema".into()));
+                        return Err(QueryError::internal("Duplicate schema"));
                     }
                 }
             }
@@ -163,7 +162,7 @@ mod tests {
             match session.next_blocking()? {
                 SessionEvent::Failed(QueryError::Cancelled) => break,
                 SessionEvent::Batch(_) => {}
-                _ => return Err(QueryError::Invalid("Expected cancellation".into())),
+                _ => return Err(QueryError::internal("Expected cancellation")),
             }
         }
         Ok(())

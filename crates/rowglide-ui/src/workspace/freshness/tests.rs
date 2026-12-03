@@ -41,12 +41,12 @@ impl Backend for ReloadBackend {
     fn reload(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
         cancel.check()?;
         if self.fail.load(Ordering::Relaxed) {
-            return Err(QueryError::Invalid("Reload fixture failed".into()));
+            return Err(QueryError::internal("Reload fixture failed"));
         }
         self.sources()
             .into_iter()
             .find(|file| file.id == source)
-            .ok_or_else(|| QueryError::Invalid("Unknown fixture".into()))
+            .ok_or_else(|| QueryError::internal("Unknown fixture"))
     }
 
     /// Count dispatches to verify changed tabs never start another query.

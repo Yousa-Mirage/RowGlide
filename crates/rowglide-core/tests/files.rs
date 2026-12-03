@@ -205,7 +205,7 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
         .open(&bad, Cancellation::default())
         .err()
         .ok_or("Corrupt Parquet unexpectedly opened")?;
-    assert!(matches!(corrupt, QueryError::DuckDb(_)));
+    assert!(matches!(corrupt, QueryError::Engine(_)));
     assert!(
         corrupt
             .source()
@@ -228,7 +228,7 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
             assert!(matches!(error, QueryError::Sql(_)));
             assert!(cause.is::<sqlparser::parser::ParserError>());
         } else {
-            assert!(matches!(error, QueryError::DuckDb(_)));
+            assert!(matches!(error, QueryError::Engine(_)));
             assert!(cause.is::<duckdb::Error>());
         }
     }

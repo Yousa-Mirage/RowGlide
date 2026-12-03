@@ -133,24 +133,78 @@ fn apply(language: Language) {
     gpui_kit::component::set_locale(locale);
 }
 
-/// Localize typed error context while preserving engine and application error details.
-/// Core owns errors and remains locale-independent; opaque backend messages are kept
-/// verbatim rather than translated by brittle string matching.
+/// Localize every typed query failure while preserving engine and file-format details.
+/// Core errors are locale-independent and structured; only engine messages and internal
+/// invariant descriptions are embedded verbatim.
 pub(crate) fn query_error(error: &QueryError) -> String {
     match error {
         QueryError::Filter(error) => filter_error(error),
         QueryError::SourceChanged => tr_string!("files.changed"),
         QueryError::Cancelled => tr_string!("errors.cancelled"),
+        QueryError::Request(error) => request_error(error),
+        QueryError::Limit(error) => limit_error(error),
         QueryError::Data(source) => tr_string!("errors.arrow", error = source),
         QueryError::Io(source) => tr_string!("errors.io", error = source),
-        QueryError::Parquet(source) => tr_string!("errors.parquet", error = source),
-        QueryError::DuckDb(source) => tr_string!("errors.duckdb", error = source),
+        QueryError::Format(source) => tr_string!("errors.format", error = source),
+        QueryError::Engine(source) => tr_string!("errors.engine", error = source),
         QueryError::Sql(source) => tr_string!("errors.sql", error = source),
         QueryError::CacheIo(source) => tr_string!("errors.cache", error = source),
         QueryError::CacheRead(source) => {
             tr_string!("errors.cache_read", error = query_error(source))
         }
-        QueryError::Invalid(message) | QueryError::Backend(message) => message.clone(),
+        QueryError::Internal(message) => tr_string!("errors.internal", error = message),
+    }
+}
+
+/// Translate a correctable request failure; column names are kept verbatim.
+fn request_error(error: &rowglide_core::RequestError) -> String {
+    use rowglide_core::{Operation, RequestError};
+    match error {
+        RequestError::Unsupported(Operation::OpenFile) => {
+            tr_string!("errors.request.open_unsupported")
+        }
+        RequestError::Unsupported(Operation::ReloadFile) => {
+            tr_string!("errors.request.reload_unsupported")
+        }
+        RequestError::Unsupported(Operation::SelectColumns) => {
+            tr_string!("errors.request.columns_unsupported")
+        }
+        RequestError::Unsupported(Operation::Metadata) => {
+            tr_string!("errors.request.metadata_unsupported")
+        }
+        RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
+        RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
+        RequestError::NonUtf8Path => tr_string!("errors.request.non_utf8_path"),
+        RequestError::SourceUnavailable => tr_string!("errors.request.source_unavailable"),
+        RequestError::NoColumnsSelected => tr_string!("errors.request.no_columns"),
+        RequestError::InvalidColumn(column) => {
+            tr_string!("errors.request.invalid_column", column = column)
+        }
+        RequestError::NotSingleQuery => tr_string!("errors.request.single_query"),
+        RequestError::SortColumnMissing => tr_string!("errors.request.sort_column"),
+        RequestError::InvalidRange => tr_string!("browse.invalid"),
+        RequestError::EmptyCacheDirectory => tr_string!("errors.request.empty_cache_dir"),
+        RequestError::CacheDirectoryUnavailable => tr_string!("errors.request.no_cache_dir"),
+        RequestError::NonPositiveBudget => tr_string!("errors.request.budget"),
+        RequestError::RowUnavailable => tr_string!("errors.request.row_unavailable"),
+    }
+}
+
+/// Translate a resource-budget failure, formatting byte limits in whole MiB.
+fn limit_error(error: &rowglide_core::LimitError) -> String {
+    use rowglide_core::LimitError;
+    let mib = |bytes: usize| bytes / (1024 * 1024);
+    match error {
+        LimitError::Page { bytes } => tr_string!("errors.limit.page", mib = mib(*bytes)),
+        LimitError::Batch { bytes } => tr_string!("errors.limit.batch", mib = mib(*bytes)),
+        LimitError::Metadata { bytes } => tr_string!("errors.limit.metadata", mib = mib(*bytes)),
+        LimitError::MemoryCache => tr_string!("errors.limit.memory_cache"),
+        LimitError::MemoryReclaim => tr_string!("errors.limit.memory_reclaim"),
+        LimitError::BatchIndex { batches } => {
+            tr_string!("errors.limit.batch_index", batches = batches)
+        }
+        LimitError::DiskCache => tr_string!("errors.limit.disk_cache"),
+        LimitError::PendingReads => tr_string!("errors.limit.pending_reads"),
     }
 }
 
@@ -332,5 +386,53 @@ mod tests {
             ),
             "已加载 12 行 · 部分结果 · raw diagnostic"
         );
+    }
+
+    /// Every structured request and budget failure resolves to catalog text, not a raw key.
+    #[test]
+    fn structured_errors_have_translations() {
+        use rowglide_core::{LimitError, Operation, QueryError, RequestError};
+        let request = [
+            RequestError::Unsupported(Operation::OpenFile),
+            RequestError::Unsupported(Operation::ReloadFile),
+            RequestError::Unsupported(Operation::SelectColumns),
+            RequestError::Unsupported(Operation::Metadata),
+            RequestError::NotAFile,
+            RequestError::UnsupportedFormat,
+            RequestError::NonUtf8Path,
+            RequestError::SourceUnavailable,
+            RequestError::NoColumnsSelected,
+            RequestError::InvalidColumn("price".into()),
+            RequestError::NotSingleQuery,
+            RequestError::SortColumnMissing,
+            RequestError::InvalidRange,
+            RequestError::EmptyCacheDirectory,
+            RequestError::CacheDirectoryUnavailable,
+            RequestError::NonPositiveBudget,
+            RequestError::RowUnavailable,
+        ]
+        .map(QueryError::from);
+        let limit = [
+            LimitError::Page { bytes: 16 << 20 },
+            LimitError::Batch { bytes: 16 << 20 },
+            LimitError::Metadata { bytes: 8 << 20 },
+            LimitError::MemoryCache,
+            LimitError::MemoryReclaim,
+            LimitError::BatchIndex { batches: 65536 },
+            LimitError::DiskCache,
+            LimitError::PendingReads,
+        ]
+        .map(QueryError::from);
+        for error in request.iter().chain(&limit) {
+            let text = super::query_error(error);
+            assert!(
+                !text.starts_with("errors.") && !text.starts_with("browse."),
+                "{text}"
+            );
+        }
+        let column = super::query_error(&RequestError::InvalidColumn("price".into()).into());
+        assert!(column.contains("price"));
+        let page = super::query_error(&LimitError::Page { bytes: 16 << 20 }.into());
+        assert!(page.contains("16"));
     }
 }

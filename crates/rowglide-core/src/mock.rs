@@ -85,7 +85,7 @@ impl Backend for MockBackend {
             .sources()
             .into_iter()
             .find(|s| s.id == query.source())
-            .ok_or_else(|| QueryError::Invalid("Unknown demo dataset".into()))?;
+            .ok_or_else(|| QueryError::internal("Unknown demo dataset"))?;
         let nested = source.id != 1;
         let mut ids: Vec<usize> = (0..source.rows.unwrap_or(0)).collect();
 
@@ -130,10 +130,21 @@ impl Backend for MockBackend {
             }
             // Recognize demo presets only; this is not a SQL parser.
             Query::Sql(sql) => {
-                match sql.text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().trim_end_matches(';') {
+                match sql
+                    .text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+                    .trim_end_matches(';')
+                {
                     "select * from current_file limit 100" => ids.truncate(100),
                     "select * from current_file where false" => ids.clear(),
-                    _ => return Err(QueryError::Invalid("Demo SQL only. Try SELECT * FROM current_file LIMIT 100; or SELECT * FROM current_file WHERE false;".into())),
+                    _ => {
+                        return Err(QueryError::internal(
+                            "Demo SQL only. Try SELECT * FROM current_file LIMIT 100; or SELECT * FROM current_file WHERE false;",
+                        ));
+                    }
                 }
             }
         }
@@ -152,8 +163,8 @@ impl Backend for MockBackend {
 /// Returns an error for nested columns, which the demo does not order.
 fn sort_ids(ids: &mut [usize], sort: crate::Sort) -> Result<(), QueryError> {
     if sort.column >= 5 {
-        return Err(QueryError::Invalid(
-            "Nested columns cannot be sorted in the demo".into(),
+        return Err(QueryError::internal(
+            "Nested columns cannot be sorted in the demo",
         ));
     }
     ids.sort_by(|a, b| {
