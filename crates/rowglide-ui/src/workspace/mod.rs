@@ -27,7 +27,6 @@ use crate::theme;
 use state::{TabMode, TabState};
 
 use crate::table::{Grid, GridEvents, SortRequested};
-use arrow_array::ArrayRef;
 use gpui_kit::base::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{
     ActiveTheme, Sizable,
@@ -37,7 +36,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rowglide_core::{Backend, BrowsePage, BrowseQuery, Cancellation};
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 /// Identifies which right-side panel a divider drag resizes.
 #[derive(Clone)]
@@ -68,13 +67,9 @@ pub(crate) struct Workspace {
     results: Arc<rowglide_core::ResultStore>,
     /// Open file sessions in Folder Tabs order.
     tabs: Vec<TabState>,
-    /// Newest successful file paths, capped at five and displayed only on the welcome page.
-    recent_files: Vec<PathBuf>,
-    /// Optional persistent preferences; tests can omit disk-backed history.
-    recent_store: Option<Arc<rowglide_core::RecentFiles>>,
-    /// Rejects a startup history snapshot after newer opening results have been applied.
-    recent_revision: u64,
-    /// Index of the selected session; only accessed when tabs is nonempty.
+    /// Recent-file history shown on the welcome page and in the File menu.
+    recent: welcome::RecentHistory,
+    /// Index of the selected session; read through the fallible `active_tab()` accessors.
     active_tab: usize,
     /// Browse request candidate; the tab retains the last successfully applied Browse query.
     query: BrowseQuery,
@@ -114,14 +109,8 @@ pub(crate) struct Workspace {
     _memory_task: Task<()>,
     /// One serial metadata poller, cancelled when the workspace is dropped.
     _source_watch_task: Task<()>,
-    /// Explicit reload completion; old visible results survive until success.
-    reload_task: Option<Task<()>>,
-    /// Cancels pending engine admission when reloading stops or the workspace closes.
-    reload_cancel: Cancellation,
-    /// Source being reloaded; prevents duplicate reloads and handles tab closure.
-    reloading: Option<usize>,
-    /// Invalidates metadata samples started before a reload or source closure.
-    source_revision: u64,
+    /// Explicit source reload lifecycle and metadata-sample invalidation.
+    reload: freshness::ReloadState,
 
     /// Copy worker and feedback, independent of query lifecycle and per-tab state.
     clipboard: clipboard::ClipboardState,
@@ -144,16 +133,10 @@ pub(crate) struct Workspace {
     file_info: file_info::InfoView,
     /// Whether to render the SQL panel; synchronized with the active tab mode.
     sql_open: bool,
-    /// Selected column label, retained Arrow array and row for the inspector.
-    selected: Option<(String, ArrayRef, usize)>,
-    /// Preferred inspector width, shared across cells and retained while the panel is closed.
-    inspector_width: Pixels,
+    /// Selected cell, pending SQL cell, expanded nodes and width of the value inspector.
+    inspector: inspector::InspectorState,
     /// Preferred metadata panel width, retained across sections, files and panel closure.
     file_info_width: Pixels,
-    /// Clicked SQL cell awaiting an asynchronous cache read; cleared on session changes.
-    pending_cell: Option<(usize, usize)>,
-    /// Expanded inspector node paths for the active result.
-    expanded: HashSet<String>,
     /// Large-file projection dialog awaiting user confirmation.
     column_picker: Option<columns::ColumnPicker>,
     /// Parquet files larger than this many bytes open through the column picker.
@@ -322,9 +305,11 @@ impl Workspace {
         let mut this = Self {
             menu_bar: (!cfg!(target_os = "macos")).then(|| component::menu::AppMenuBar::new(cx)),
             tabs: backend.sources().into_iter().map(TabState::new).collect(),
-            recent_files: Vec::new(),
-            recent_store,
-            recent_revision: 0,
+            recent: welcome::RecentHistory {
+                files: Vec::new(),
+                store: recent_store,
+                revision: 0,
+            },
             active_tab: 0,
             query: BrowseQuery::default(),
             backend,
@@ -345,10 +330,7 @@ impl Workspace {
             memory_bytes: None,
             _memory_task: Self::watch_memory(cx),
             _source_watch_task: Self::watch_sources(cx),
-            reload_task: None,
-            reload_cancel: Cancellation::default(),
-            reloading: None,
-            source_revision: 0,
+            reload: freshness::ReloadState::default(),
             clipboard: clipboard::ClipboardState::default(),
             sizing_task: None,
             opening_cancel: Cancellation::default(),
@@ -357,11 +339,8 @@ impl Workspace {
             error: false,
             sql_open: false,
             file_info: file_info::InfoView::new(window, cx),
-            selected: None,
-            inspector_width: px(320.),
+            inspector: inspector::InspectorState::new(px(320.)),
             file_info_width: px(480.),
-            pending_cell: None,
-            expanded: HashSet::new(),
             column_picker: None,
             large_file_bytes: columns::LARGE_FILE_BYTES,
         };
@@ -382,7 +361,7 @@ impl Workspace {
 
     /// Synchronize the native menu or reload the in-window bar after file state changes.
     fn refresh_file_menu(&self, cx: &mut Context<Self>) {
-        crate::menu::refresh(&self.recent_files, !self.tabs.is_empty(), cx);
+        crate::menu::refresh(&self.recent.files, !self.tabs.is_empty(), cx);
         if let Some(bar) = &self.menu_bar {
             bar.update(cx, |bar, cx| bar.reload(cx));
         }
@@ -446,7 +425,7 @@ impl Drop for Workspace {
     /// This only signals tokens; worker-owned resources perform their own cleanup as
     /// background tasks observe cancellation.
     fn drop(&mut self) {
-        self.reload_cancel.cancel();
+        self.reload.cancel.cancel();
         self.opening_cancel.cancel();
     }
 }
@@ -558,7 +537,7 @@ impl Render for Workspace {
                 cx.listener(|this, event: &DragMoveEvent<ResizePanel>, _, cx| {
                     let maximum = (event.bounds.size.width * 0.65).max(px(1.));
                     let (width, minimum) = match event.drag(cx) {
-                        ResizePanel::Inspector => (&mut this.inspector_width, px(240.)),
+                        ResizePanel::Inspector => (&mut this.inspector.width, px(240.)),
                         ResizePanel::FileInfo => (&mut this.file_info_width, px(320.)),
                     };
                     *width = (event.bounds.right() - event.event.position.x)
@@ -599,7 +578,7 @@ impl Render for Workspace {
             );
         if tab.info.open && tab.source.parquet.is_some() {
             body = body.child(self.render_file_info(tab, cx));
-        } else if let Some((name, array, row)) = self.selected.clone() {
+        } else if let Some((name, array, row)) = self.inspector.selected.clone() {
             body = body.child(self.render_inspector(name, array, row, cx));
         }
 

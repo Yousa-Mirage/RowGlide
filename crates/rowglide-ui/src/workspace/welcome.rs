@@ -7,15 +7,26 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
 };
 use gpui_kit::*;
+use std::{path::PathBuf, sync::Arc};
+
+/// Recent-file history shown on the welcome page and in the File menu.
+pub(super) struct RecentHistory {
+    /// Newest successful file paths, capped at five.
+    pub(super) files: Vec<PathBuf>,
+    /// Optional persistent store; tests and headless sessions can omit disk history.
+    pub(super) store: Option<Arc<rowglide_core::RecentFiles>>,
+    /// Rejects a startup history snapshot after newer opening results have been applied.
+    pub(super) revision: u64,
+}
 
 impl Workspace {
     /// Read optional preferences in the background without delaying the initial window.
     /// A startup open can finish first; its newer history must win over this snapshot.
     pub(super) fn load_recent(&mut self, cx: &mut Context<Self>) {
-        let Some(store) = self.recent_store.clone() else {
+        let Some(store) = self.recent.store.clone() else {
             return;
         };
-        let revision = self.recent_revision;
+        let revision = self.recent.revision;
         cx.spawn(async move |this, cx| {
             let entries = cx
                 .background_executor()
@@ -24,8 +35,8 @@ impl Workspace {
             match entries {
                 Ok(entries) => {
                     let _ = this.update(cx, |this, cx| {
-                        if this.recent_revision == revision && this.recent_files != entries {
-                            this.recent_files = entries;
+                        if this.recent.revision == revision && this.recent.files != entries {
+                            this.recent.files = entries;
                             this.refresh_file_menu(cx);
                             cx.notify();
                         }
@@ -111,7 +122,7 @@ impl Workspace {
                             .flex_col()
                             .gap_2()
                             .child(self.welcome_heading(tr!("welcome.recent"), cx))
-                            .children(self.recent_files.iter().take(5).enumerate().map(
+                            .children(self.recent.files.iter().take(5).enumerate().map(
                                 |(index, path)| {
                                     let name = path
                                         .file_name()
@@ -164,7 +175,7 @@ impl Workspace {
                                         }))
                                 },
                             ))
-                            .children(self.recent_files.is_empty().then(|| {
+                            .children(self.recent.files.is_empty().then(|| {
                                 div()
                                     .px_3()
                                     .py_2()

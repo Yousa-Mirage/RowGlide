@@ -24,7 +24,7 @@ impl Workspace {
         tab: &crate::workspace::state::TabState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let blocked = tab.changed || self.reloading == Some(tab.source.id);
+        let blocked = tab.changed || self.reload.source == Some(tab.source.id);
         let dirty = !self.browse_draft(cx).matches_query(&tab.browse);
         let can_add = !blocked
             && tab

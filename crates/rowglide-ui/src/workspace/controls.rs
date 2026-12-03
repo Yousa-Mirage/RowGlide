@@ -110,9 +110,9 @@ impl Workspace {
             true
         });
         if changed {
-            self.pending_cell = None;
-            self.selected = None;
-            self.expanded.clear();
+            self.inspector.pending_cell = None;
+            self.inspector.selected = None;
+            self.inspector.expanded.clear();
             cx.notify();
         }
     }
@@ -181,7 +181,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let border = cx.theme().border;
         let sql_mode = tab.mode == TabMode::Sql;
-        let blocked = tab.changed || self.reloading == Some(tab.source.id);
+        let blocked = tab.changed || self.reload.source == Some(tab.source.id);
         div()
             .key_context("RowglideBrowse")
             .px_5()

@@ -288,7 +288,7 @@ impl Workspace {
             return;
         };
         self.close_file_info(cx);
-        self.selected = self
+        self.inspector.selected = self
             .table
             .read(cx)
             .delegate()
@@ -300,9 +300,9 @@ impl Workspace {
                     local,
                 )
             });
-        self.pending_cell = self.selected.is_none().then_some((row, col));
-        self.expanded.clear();
-        self.expanded.insert("value".into());
+        self.inspector.pending_cell = self.inspector.selected.is_none().then_some((row, col));
+        self.inspector.expanded.clear();
+        self.inspector.expanded.insert("value".into());
         cx.notify();
     }
 
@@ -319,9 +319,9 @@ impl Workspace {
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_tab().is_some_and(|tab| tab.info.open) {
             self.close_file_info(cx);
-        } else if self.selected.is_some() || self.pending_cell.is_some() {
-            self.selected = None;
-            self.pending_cell = None;
+        } else if self.inspector.selected.is_some() || self.inspector.pending_cell.is_some() {
+            self.inspector.selected = None;
+            self.inspector.pending_cell = None;
         } else if self.table.read(cx).delegate().header_anchor.is_some() {
             self.table.update(cx, |table, cx| {
                 table.delegate_mut().clear_headers();

@@ -49,15 +49,15 @@ fn grid_navigation_and_inspector(cx: &mut TestAppContext) {
             window.press("right", cx);
             assert_eq!(view.read(cx).table.read(cx).selected_cell(), Some((0, 1)));
             window.press("enter", cx);
-            assert!(view.read(cx).selected.is_some());
+            assert!(view.read(cx).inspector.selected.is_some());
             window.press("escape", cx);
-            assert!(view.read(cx).selected.is_none());
+            assert!(view.read(cx).inspector.selected.is_none());
             assert_eq!(view.read(cx).table.read(cx).selected_cell(), Some((0, 1)));
             window.press("escape", cx);
             assert_eq!(view.read(cx).table.read(cx).selected_cell(), None);
             window.press("down", cx);
             window.press("space", cx);
-            assert!(view.read(cx).selected.is_some());
+            assert!(view.read(cx).inspector.selected.is_some());
         })?;
         Ok(())
     })();
@@ -279,11 +279,11 @@ fn inspector_disclosure_and_focus_restore(cx: &mut TestAppContext) {
             window.press("tab", cx);
             assert_eq!(window.find("expand-value").focused(), Some(true));
             window.press("space", cx);
-            assert!(!view.read(cx).expanded.contains("value"));
+            assert!(!view.read(cx).inspector.expanded.contains("value"));
             window.press("enter", cx);
-            assert!(view.read(cx).expanded.contains("value"));
+            assert!(view.read(cx).inspector.expanded.contains("value"));
             window.press("escape", cx);
-            assert!(view.read(cx).selected.is_none());
+            assert!(view.read(cx).inspector.selected.is_none());
             assert!(view.read(cx).table.focus_handle(cx).is_focused(window));
             window.press("enter", cx);
             window.click("close-inspector", cx);
@@ -305,7 +305,7 @@ fn editor_traversal_and_input_escape(cx: &mut TestAppContext) {
             window.press("enter", cx);
             window.press("secondary-f", cx);
             window.press("escape", cx);
-            assert!(view.read(cx).selected.is_none());
+            assert!(view.read(cx).inspector.selected.is_none());
             assert!(view.read(cx).table.focus_handle(cx).is_focused(window));
             view.update(cx, |view, cx| view.switch_mode(window, cx));
             window.render_frame(cx);
@@ -343,7 +343,7 @@ async fn escape_dismisses_menu_before_inspector(cx: &mut TestAppContext) {
         .await;
         cx.update_window(handle, |_, window, cx| {
             window.key_down("escape", false, cx);
-            assert!(view.read(cx).selected.is_some());
+            assert!(view.read(cx).inspector.selected.is_some());
         })?;
         cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| window.key_up("escape", cx))?;
@@ -353,7 +353,7 @@ async fn escape_dismisses_menu_before_inspector(cx: &mut TestAppContext) {
         .await;
         cx.update_window(handle, |_, window, cx| {
             window.press("escape", cx);
-            assert!(view.read(cx).selected.is_none());
+            assert!(view.read(cx).inspector.selected.is_none());
         })?;
         Ok::<(), Box<dyn std::error::Error>>(())
     }
@@ -411,7 +411,7 @@ fn empty_grid_keyboard_is_safe(cx: &mut TestAppContext) {
             window.press("enter", cx);
             window.press("space", cx);
             window.press("secondary-c", cx);
-            assert!(view.read(cx).selected.is_none());
+            assert!(view.read(cx).inspector.selected.is_none());
             assert!(view.read(cx).clipboard.message.is_none());
             assert!(view.read(cx).table.read(cx).selected_cell().is_none());
         })?;
@@ -682,7 +682,7 @@ fn restore_hidden_columns_in_schema_order(cx: &mut TestAppContext) {
                 );
                 view.inspect_cell(0, 0, cx);
                 assert_eq!(
-                    view.selected.as_ref().map(|value| &value.0),
+                    view.inspector.selected.as_ref().map(|value| &value.0),
                     Some(schema.field(1).name())
                 );
                 view.change_column_visibility(

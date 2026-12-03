@@ -14,6 +14,31 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use std::collections::HashSet;
+
+/// Value inspector state for the displayed result; tabs keep their own saved copies.
+pub(super) struct InspectorState {
+    /// Selected column label, retained Arrow array and row shown in the panel.
+    pub(super) selected: Option<(String, ArrayRef, usize)>,
+    /// Clicked SQL cell awaiting an asynchronous cache read; cleared on session changes.
+    pub(super) pending_cell: Option<(usize, usize)>,
+    /// Expanded nested-value node paths for the selected cell.
+    pub(super) expanded: HashSet<String>,
+    /// Preferred panel width, shared across cells and retained while the panel is closed.
+    pub(super) width: Pixels,
+}
+
+impl InspectorState {
+    /// An empty inspector that opens at `width`.
+    pub(super) fn new(width: Pixels) -> Self {
+        Self {
+            selected: None,
+            pending_cell: None,
+            expanded: HashSet::new(),
+            width,
+        }
+    }
+}
 
 impl Workspace {
     /// Build a resizable panel headed by the selected column's name and Arrow type.
@@ -37,7 +62,7 @@ impl Workspace {
         let copy_json_target = target;
         div()
             .relative()
-            .w(self.inspector_width)
+            .w(self.inspector.width)
             .max_w(relative(0.65))
             .flex_shrink_0()
             .h_full()
@@ -151,7 +176,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let children = cells::children(&array, row);
-        let open = self.expanded.contains(&path);
+        let open = self.inspector.expanded.contains(&path);
         let has_children = !children.is_empty() && depth < 12;
         let hover_background = cx.theme().accent;
         let click_path = path.clone();
@@ -177,8 +202,8 @@ impl Workspace {
                             .accessibility_label(tr!("a11y.toggle_node", name = label))
                             .aria_expanded(open)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.expanded.remove(&click_path) {
-                                    this.expanded.insert(click_path.clone());
+                                if !this.inspector.expanded.remove(&click_path) {
+                                    this.inspector.expanded.insert(click_path.clone());
                                 }
                                 cx.notify();
                             })),

@@ -279,7 +279,7 @@ impl Workspace {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        if tab.changed || self.reloading == Some(tab.source.id) {
+        if tab.changed || self.reload.source == Some(tab.source.id) {
             cx.notify();
             return;
         }
@@ -306,9 +306,9 @@ impl Workspace {
         self.sizing_task = None;
         self.error = false;
         self.status = Status::Message("query.loading");
-        self.selected = None;
-        self.pending_cell = None;
-        self.expanded.clear();
+        self.inspector.selected = None;
+        self.inspector.pending_cell = None;
+        self.inspector.expanded.clear();
 
         self.table.update(cx, |table, cx| {
             table.delegate_mut().clear_cell_range();
@@ -416,9 +416,9 @@ impl Workspace {
                             tab.browse_result.widths.clone()
                         });
                         this.status = Status::Browse(page, elapsed);
-                        this.selected = None;
-                        this.pending_cell = None;
-                        this.expanded.clear();
+                        this.inspector.selected = None;
+                        this.inspector.pending_cell = None;
+                        this.inspector.expanded.clear();
                         let empty_label = this.browse_empty_label(&candidate);
                         this.table.update(cx, |table, cx| {
                             table.delegate_mut().clear_cell_range();
@@ -512,7 +512,7 @@ impl Workspace {
             .table
             .update(cx, |table, _| table.delegate_mut().visible.take());
         let widths = self.table.read(cx).delegate().widths.clone();
-        self.pending_cell = None;
+        self.inspector.pending_cell = None;
         // Hidden work keeps running: Browse completions are stored with this tab, and SQL
         // keeps generating into its result. Only the SQL observer stops until restored.
         if let Some(tab) = self.active_tab_mut()
@@ -529,8 +529,8 @@ impl Workspace {
             table.delegate_mut().sql_snapshot = None;
             table.delegate_mut().sql_result.take()
         });
-        let selected = self.selected.take();
-        let expanded = std::mem::take(&mut self.expanded);
+        let selected = self.inspector.selected.take();
+        let expanded = std::mem::take(&mut self.inspector.expanded);
         let status = self.status.clone();
         let error = self.error;
         let touched = self.next_generation();
@@ -581,8 +581,8 @@ impl Workspace {
         let status = result.status.clone();
         self.error = result.error;
         self.status = status;
-        self.selected = selected;
-        self.expanded = expanded;
+        self.inspector.selected = selected;
+        self.inspector.expanded = expanded;
         let sortable = !self.sql_open;
         let sort = if sortable { self.query.sort } else { None };
         let empty_label = self.browse_empty_label(&self.query);

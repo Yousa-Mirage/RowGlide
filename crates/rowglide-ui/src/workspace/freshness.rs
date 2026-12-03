@@ -12,6 +12,19 @@ use gpui_kit::*;
 use rowglide_core::Cancellation;
 use std::time::Duration;
 
+/// Explicit source reload lifecycle plus invalidation of background metadata samples.
+#[derive(Default)]
+pub(super) struct ReloadState {
+    /// Reload completion; old visible results survive until it succeeds.
+    pub(super) task: Option<Task<()>>,
+    /// Cancels pending engine admission when reloading stops or the workspace closes.
+    pub(super) cancel: Cancellation,
+    /// Source ID being reloaded; prevents duplicate reloads and handles tab closure.
+    pub(super) source: Option<usize>,
+    /// Invalidates metadata samples started before a reload or source closure.
+    pub(super) revision: u64,
+}
+
 /// Stable notification identity for a failed explicit reload.
 struct ReloadFailure;
 
@@ -31,7 +44,7 @@ impl Workspace {
                             .filter(|tab| !tab.changed)
                             .map(|tab| tab.source.id)
                             .collect::<Vec<_>>(),
-                        this.source_revision,
+                        this.reload.revision,
                     )
                 }) else {
                     break;
@@ -50,7 +63,7 @@ impl Workspace {
                     .await;
                 if this
                     .update(cx, |this, cx| {
-                        if this.source_revision == revision {
+                        if this.reload.revision == revision {
                             this.mark_changed(&changed, cx);
                         }
                     })
@@ -110,12 +123,12 @@ impl Workspace {
             .child(
                 Button::new("reload-source")
                     .small()
-                    .label(if self.reloading.is_some() {
-                        tr!("files.reloading")
+                    .label(if self.reload.source.is_some() {
+                        tr!("files.reload.source")
                     } else {
                         tr!("files.reload")
                     })
-                    .disabled(self.reloading.is_some())
+                    .disabled(self.reload.source.is_some())
                     .on_click(cx.listener(|this, _, window, cx| this.reload_source(window, cx))),
             )
     }
@@ -125,7 +138,7 @@ impl Workspace {
     /// page and keeps the SQL draft, but never automatically reruns user SQL. Closed tabs and
     /// cancelled reloads cannot be recreated by a late completion.
     pub(super) fn reload_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.is_empty() || self.reloading.is_some() {
+        if self.tabs.is_empty() || self.reload.source.is_some() {
             return;
         }
         window.remove_notification::<ReloadFailure>(cx);
@@ -136,12 +149,12 @@ impl Workspace {
         let Some(source) = self.active_tab().map(|tab| tab.source.id) else {
             return;
         };
-        self.reloading = Some(source);
-        self.source_revision += 1;
-        self.reload_cancel = Cancellation::default();
-        let cancel = self.reload_cancel.clone();
+        self.reload.source = Some(source);
+        self.reload.revision += 1;
+        self.reload.cancel = Cancellation::default();
+        let cancel = self.reload.cancel.clone();
         let backend = self.backend.clone();
-        self.reload_task = Some(cx.spawn_in(window, async move |this, cx| {
+        self.reload.task = Some(cx.spawn_in(window, async move |this, cx| {
             let worker_cancel = cancel.clone();
             let result = cx
                 .background_executor()
@@ -151,8 +164,8 @@ impl Workspace {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.source_revision += 1;
-                this.reloading = None;
+                this.reload.revision += 1;
+                this.reload.source = None;
                 let Some(index) = this.tabs.iter().position(|tab| tab.source.id == source) else {
                     return;
                 };

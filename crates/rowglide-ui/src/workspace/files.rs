@@ -73,20 +73,20 @@ impl Workspace {
             return;
         }
 
-        self.source_revision += 1;
-        if self.reloading == Some(source) {
-            self.reload_cancel.cancel();
-            self.reload_task = None;
-            self.reloading = None;
+        self.reload.revision += 1;
+        if self.reload.source == Some(source) {
+            self.reload.cancel.cancel();
+            self.reload.task = None;
+            self.reload.source = None;
         }
         let was_active = index == self.active_tab;
         if was_active {
             // The removed tab's requests cancel themselves when dropped below.
             self.sizing_task = None;
             self.close_file_info(cx);
-            self.selected = None;
-            self.pending_cell = None;
-            self.expanded.clear();
+            self.inspector.selected = None;
+            self.inspector.pending_cell = None;
+            self.inspector.expanded.clear();
             self.table.update(cx, |table, cx| {
                 table.delegate_mut().clear_cell_range();
                 table.clear_selection(cx);
@@ -201,7 +201,7 @@ impl Workspace {
         self.opening_cancel = Cancellation::default();
         let cancel = self.opening_cancel.clone();
         let backend = self.backend.clone();
-        let recent = self.recent_store.clone();
+        let recent = self.recent.store.clone();
         let large_file_bytes = self.large_file_bytes;
         let selections = crate::preferences::get(cx).column_selections();
         if self.tabs.is_empty() {
@@ -305,12 +305,12 @@ impl Workspace {
                 return;
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.recent_revision += 1;
+                this.recent.revision += 1;
                 let history_changed = recent_files.is_some_and(|entries| {
-                    if this.recent_files == entries {
+                    if this.recent.files == entries {
                         return false;
                     }
-                    this.recent_files = entries;
+                    this.recent.files = entries;
                     true
                 });
                 let had_tabs = !this.tabs.is_empty();

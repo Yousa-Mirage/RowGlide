@@ -327,7 +327,7 @@ async fn file_menu_reopens_and_closes_recent(cx: &mut TestAppContext) {
         history.record(&path)?;
         let fixture = fixture_with_history(Some(history), cx)?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            !fixture.view.read(cx).recent_files.is_empty()
+            !fixture.view.read(cx).recent.files.is_empty()
         })
         .await;
         let file_items = |cx: &gpui_kit::App| {
@@ -407,7 +407,7 @@ async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {
             cx,
         )?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            fixture.view.read(cx).recent_files.len() == 5
+            fixture.view.read(cx).recent.files.len() == 5
         })
         .await;
         cx.update_window(fixture.window, |_, window, cx| {
@@ -422,15 +422,15 @@ async fn welcome_recent_files_reopen_and_return_home(cx: &mut TestAppContext) {
         cx.update_window(fixture.window, |_, window, cx| {
             fixture.view.update(cx, |view, cx| {
                 assert_eq!(
-                    view.recent_files[0]
+                    view.recent.files[0]
                         .file_name()
                         .and_then(|name| name.to_str()),
                     Some("4.parquet")
                 );
-                assert_eq!(view.recent_files.len(), 5);
+                assert_eq!(view.recent.files.len(), 5);
                 view.close_tab(view.tabs[0].source.id, window, cx);
                 assert!(view.tabs.is_empty());
-                assert_eq!(view.recent_files.len(), 5);
+                assert_eq!(view.recent.files.len(), 5);
             });
             window.render_frame(cx);
             assert!(window.find("open-files").visible());

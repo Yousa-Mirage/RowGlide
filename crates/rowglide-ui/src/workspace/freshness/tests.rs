@@ -116,7 +116,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
             });
         })?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
-            fixture.view.read(cx).reloading.is_none()
+            fixture.view.read(cx).reload.source.is_none()
         })
         .await;
         assert_eq!(fixture.backend.queries.load(Ordering::Relaxed), before);
@@ -130,7 +130,7 @@ async fn changed_tab_requires_successful_reload(cx: &mut TestAppContext) {
         })?;
         cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
             let view = fixture.view.read(cx);
-            view.reloading.is_none() && !view.busy()
+            view.reload.source.is_none() && !view.busy()
         })
         .await;
         cx.update(|cx| {
@@ -163,7 +163,7 @@ async fn closing_reloading_tab_ignores_completion(cx: &mut TestAppContext) {
                 view.reload_source(window, cx);
                 view.close_tab(source, window, cx);
                 assert!(view.current().changed);
-                assert!(view.reloading.is_none());
+                assert!(view.reload.source.is_none());
             });
         })?;
         cx.run_until_parked();

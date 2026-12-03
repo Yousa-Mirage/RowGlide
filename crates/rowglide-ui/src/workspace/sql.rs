@@ -86,15 +86,15 @@ impl Workspace {
                     });
                     this.size_columns(cx);
                     // Finish the original click after its batch arrives, without another click.
-                    if let Some((row, col)) = this.pending_cell
+                    if let Some((row, col)) = this.inspector.pending_cell
                         && let Some((batch, local)) = this.table.read(cx).delegate().row(row)
                     {
-                        this.selected = Some((
+                        this.inspector.selected = Some((
                             batch.schema().field(col).name().clone(),
                             batch.column(col).clone(),
                             local,
                         ));
-                        this.pending_cell = None;
+                        this.inspector.pending_cell = None;
                     }
                     cx.notify();
                     true
