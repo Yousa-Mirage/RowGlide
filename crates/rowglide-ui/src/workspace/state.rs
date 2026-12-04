@@ -222,6 +222,9 @@ pub(super) struct TabState {
     pub(super) browse_result: ResultState,
     /// SQL-only result buffers and inspector state.
     pub(super) sql_result: ResultState,
+    /// Whether the displayed SQL failure already started a CSV/TSV text fallback; reset
+    /// when a statement runs, so restoring the failed result does not retry it.
+    pub(super) sql_fallback_tried: bool,
 }
 
 impl TabState {
@@ -247,6 +250,7 @@ impl TabState {
             last_sql: None,
             browse_result: ResultState::default(),
             sql_result: ResultState::default(),
+            sql_fallback_tried: false,
         }
     }
 
@@ -502,6 +506,7 @@ mod tests {
             rows: Some(1),
             parquet: None,
             dataset: None,
+            text_columns: Vec::new(),
         })
     }
 

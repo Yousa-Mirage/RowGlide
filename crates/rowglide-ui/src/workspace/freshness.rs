@@ -4,7 +4,7 @@
 mod tests;
 
 use super::{
-    Workspace,
+    Status, Workspace,
     state::{TabMode, TabState},
 };
 use crate::i18n::tr;
@@ -12,7 +12,7 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, WindowExt, button::Button, notification::Notification,
 };
 use gpui_kit::*;
-use rowglide_core::Cancellation;
+use rowglide_core::{Cancellation, QueryError, Source};
 use std::time::Duration;
 
 /// Explicit source reload lifecycle plus invalidation of background metadata samples.
@@ -144,6 +144,39 @@ impl Workspace {
         if self.tabs.is_empty() || self.reload.source.is_some() {
             return;
         }
+        self.reinspect(Reinspect::Reload, window, cx);
+    }
+
+    /// Repair a CSV/TSV scan that met a value not fitting its inferred column type.
+    ///
+    /// Runs the backend's text fallback for the active source through the reload
+    /// lifecycle. When columns are reread as text, the tab is rebuilt (keeping its mode
+    /// and SQL draft), a fresh Browse page loads and a warning dialog names the columns.
+    /// When nothing can be reread, or the active tab is not an unchanged delimited source
+    /// that is free to reinspect, the scan failure is reported as before.
+    pub(super) fn fall_back_to_text(
+        &mut self,
+        cause: Reinspect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let eligible = self.reload.source.is_none()
+            && self
+                .active_tab()
+                .is_some_and(|tab| !tab.changed && tab.source.format.is_delimited());
+        if eligible {
+            self.reinspect(cause, window, cx);
+        } else {
+            self.report_retype_failure(self.active_tab, cause, None, cx);
+        }
+    }
+
+    /// Shared reload and text-fallback lifecycle for the active source; see the callers.
+    ///
+    /// Saves and stops the active tab's work, runs the backend call off the GUI thread
+    /// and keeps the old results visible meanwhile. A late completion for a closed tab or
+    /// a cancelled run is discarded.
+    fn reinspect(&mut self, cause: Reinspect, window: &mut Window, cx: &mut Context<Self>) {
         window.remove_notification::<ReloadFailure>(cx);
         self.save_session(cx);
         // Work against the old registration must not land after the source is replaced.
@@ -152,6 +185,7 @@ impl Workspace {
         let Some(source) = self.active_tab().map(|tab| tab.source.id) else {
             return;
         };
+        let retyping = !matches!(cause, Reinspect::Reload);
         self.reload.source = Some(source);
         self.reload.revision += 1;
         self.reload.cancel = Cancellation::default();
@@ -161,7 +195,13 @@ impl Workspace {
             let worker_cancel = cancel.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { backend.reload(source, worker_cancel) })
+                .spawn(async move {
+                    if retyping {
+                        backend.text_fallback(source, worker_cancel)
+                    } else {
+                        backend.reload(source, worker_cancel)
+                    }
+                })
                 .await;
             if cancel.check().is_err() {
                 return;
@@ -172,21 +212,26 @@ impl Workspace {
                 let Some(index) = this.tabs.iter().position(|tab| tab.source.id == source) else {
                     return;
                 };
-                match result {
-                    Ok(source) => {
-                        // Capture edits made while inspection ran, including the active SQL draft.
-                        if index == this.active_tab {
-                            this.save_session(cx);
-                        }
-                        let sql = this.tabs[index].sql.clone();
-                        this.tabs[index] = TabState::new(source);
-                        this.tabs[index].sql = sql;
-                        if index == this.active_tab {
-                            this.restore_session(window, cx);
-                            this.focus_content(window, cx);
+                match (result, cause) {
+                    (Ok(source), Reinspect::Reload) => {
+                        this.replace_source(index, source, false, window, cx);
+                    }
+                    (Ok(source), cause) => {
+                        let before = &this.tabs[index].source.text_columns;
+                        let added = source
+                            .text_columns
+                            .iter()
+                            .filter(|name| !before.contains(name))
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        if added.is_empty() {
+                            this.report_retype_failure(index, cause, None, cx);
+                        } else {
+                            this.replace_source(index, source, true, window, cx);
+                            show_text_columns(&added, window, cx);
                         }
                     }
-                    Err(error) => {
+                    (Err(error), Reinspect::Reload) => {
                         this.tabs[index].changed = true;
                         // Fades out after 5 s; the changed-file banner keeps offering reload.
                         window.push_notification(
@@ -201,12 +246,121 @@ impl Workspace {
                             cx,
                         );
                     }
+                    (Err(error), cause) => {
+                        this.report_retype_failure(index, cause, Some(error), cx);
+                    }
                 }
                 cx.notify();
             });
         }));
         // Move the saved snapshot back to the table while inspection runs.
         self.restore_session(window, cx);
+        if retyping {
+            self.error = false;
+            self.status = Status::Message("files.retyping");
+        }
         cx.notify();
     }
+
+    /// Replace the tab at `index` with a fresh session for the reinspected `source`.
+    ///
+    /// The SQL draft survives (edits made meanwhile are saved first for the active tab);
+    /// `keep_mode` also keeps Browse/SQL mode. The active tab restores the new session,
+    /// which loads its first Browse page, and takes focus.
+    fn replace_source(
+        &mut self,
+        index: usize,
+        source: Source,
+        keep_mode: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Capture edits made while inspection ran, including the active SQL draft.
+        if index == self.active_tab {
+            self.save_session(cx);
+        }
+        let sql = self.tabs[index].sql.clone();
+        let mode = self.tabs[index].mode;
+        self.tabs[index] = TabState::new(source);
+        self.tabs[index].sql = sql;
+        if keep_mode {
+            self.tabs[index].mode = mode;
+        }
+        if index == self.active_tab {
+            self.restore_session(window, cx);
+            self.focus_content(window, cx);
+        }
+    }
+
+    /// Show why a text fallback changed nothing, on the tab at `index` if it is active.
+    ///
+    /// A Browse cause reports `error` (the fallback's own failure) or else the original
+    /// scan failure, keeping the previous page. A SQL cause leaves the failed result,
+    /// which already shows its error, unless the fallback itself failed.
+    fn report_retype_failure(
+        &mut self,
+        index: usize,
+        cause: Reinspect,
+        error: Option<QueryError>,
+        cx: &mut Context<Self>,
+    ) {
+        if index != self.active_tab {
+            return;
+        }
+        match (cause, error) {
+            (Reinspect::Browse(original), error) if !self.sql_open => {
+                self.finish_query_error(error.unwrap_or(original), cx);
+            }
+            (Reinspect::Sql, Some(error)) if self.sql_open => {
+                self.error = true;
+                self.status = Status::Error(error.into());
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Why the active source is inspected again.
+pub(super) enum Reinspect {
+    /// The user asked to reload a changed file.
+    Reload,
+    /// A Browse page met a CSV/TSV value that does not fit its column's inferred type;
+    /// the error is reported if no column can be reread as text.
+    Browse(QueryError),
+    /// A SQL result failed on such a value; its failed result stays visible if no
+    /// column can be reread as text.
+    Sql,
+}
+
+/// Request from the SQL result observer, which has no window, to run the text fallback.
+pub(super) struct RetypeRequested;
+
+impl EventEmitter<RetypeRequested> for Workspace {}
+
+/// Whether `error` is a CSV/TSV value that does not fit its inferred column type, the
+/// failure the text fallback can repair.
+pub(super) fn needs_text_fallback(error: &QueryError) -> bool {
+    matches!(
+        error,
+        QueryError::Unreadable {
+            problem: rowglide_core::FileProblem::CsvValue { .. },
+            ..
+        }
+    )
+}
+
+/// Open a warning dialog naming the CSV/TSV columns that are now read as text.
+fn show_text_columns(columns: &[String], window: &mut Window, cx: &mut App) {
+    let separator = crate::i18n::tr_string!("files.column_separator");
+    let message = SharedString::from(crate::i18n::tr_string!(
+        "files.text_columns",
+        columns = columns.join(&separator)
+    ));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(tr!("files.text_columns_title"))
+            .description(message.clone())
+            .ok_text(tr!("files.text_columns_ok"))
+    });
 }

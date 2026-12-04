@@ -49,6 +49,7 @@ impl Backend for MockBackend {
                 rows: Some(50000),
                 parquet: None,
                 dataset: None,
+                text_columns: Vec::new(),
             },
             Source {
                 id: 1,
@@ -60,6 +61,7 @@ impl Backend for MockBackend {
                 rows: Some(2400),
                 parquet: None,
                 dataset: None,
+                text_columns: Vec::new(),
             },
             Source {
                 id: 2,
@@ -71,6 +73,7 @@ impl Backend for MockBackend {
                 rows: Some(0),
                 parquet: None,
                 dataset: None,
+                text_columns: Vec::new(),
             },
         ]
     }

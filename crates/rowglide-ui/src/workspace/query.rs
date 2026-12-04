@@ -294,6 +294,8 @@ impl Workspace {
             return;
         };
         let cancel = tab.result_mut().request.restart(generation);
+        // A new statement may meet a misfit value again; let it trigger the fallback.
+        tab.sql_fallback_tried = false;
         // SQL may return a completely different schema on each execution.
         let result = tab.result_mut();
         result.widths = None;
@@ -435,7 +437,15 @@ impl Workspace {
                     }
                     Err(error) => {
                         this.load_applied_query();
-                        this.finish_query_error(error, cx);
+                        if super::freshness::needs_text_fallback(&error) {
+                            this.fall_back_to_text(
+                                super::freshness::Reinspect::Browse(error),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            this.finish_query_error(error, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -451,7 +461,7 @@ impl Workspace {
     /// Browse retains its previous successful result; stop loading and show the cause.
     /// Cancellation is a normal terminal state and does not use the error color.
     /// Streamed SQL failures use snapshots instead so committed rows remain available.
-    fn finish_query_error(&mut self, error: QueryError, cx: &mut Context<Self>) {
+    pub(super) fn finish_query_error(&mut self, error: QueryError, cx: &mut Context<Self>) {
         self.set_busy(false);
         self.error = !matches!(error, QueryError::Cancelled);
         self.status = Status::Error(error.into());

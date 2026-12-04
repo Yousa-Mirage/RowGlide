@@ -6,7 +6,9 @@
 //! without an explicit offset are read in the column's fixed time zone (DuckDB exports
 //! every TIMESTAMPTZ as UTC), matching how the table displays them.
 
-use super::{CompareOp, FilterError, ValueProblem};
+#[cfg(any(test, feature = "test-support"))]
+use super::CompareOp;
+use super::{FilterError, ValueProblem};
 use arrow_schema::{DataType, TimeUnit};
 use chrono::{Datelike, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 

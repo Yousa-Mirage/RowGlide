@@ -327,6 +327,7 @@ mod tests {
             rows: None,
             parquet: None,
             dataset: None,
+            text_columns: Vec::new(),
         };
         assert!(!needs_choice(&large, &[open], 8));
 

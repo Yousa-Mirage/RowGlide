@@ -41,6 +41,11 @@
     "placeholder": "筛选文本列…"
   },
   "files": {
+    "retyping": "正在查找与推断类型不符的列…",
+    "text_columns_title": "部分列已按文本显示",
+    "text_columns": "这些列中有值与从文件推断的类型不符，现已按文本读取：%{columns}。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
+    "column_separator": "、",
+    "text_columns_ok": "知道了",
     "choose_columns": "选择要加载的列",
     "choose_columns_hint": "此 Parquet 文件或数据集大于 1 GiB，减少列数可以降低内存占用。",
     "select_all": "选择全部",
@@ -272,8 +277,9 @@
       "reload_unsupported": "当前后端无法重新加载文件",
       "columns_unsupported": "此文件不支持选择列",
       "metadata_unsupported": "此文件没有可用的详情",
-      "not_a_file": "请选择常规的 Parquet 或 CSV 文件",
-      "format": "请选择 Parquet（.parquet、.pq）或 CSV（.csv）文件",
+      "not_a_file": "请选择常规的 Parquet、CSV 或 TSV 文件",
+      "format": "请选择 Parquet（.parquet、.pq）、CSV（.csv）或 TSV（.tsv）文件；CSV 和 TSV 可以是 .gz 或 .zst 压缩文件",
+      "text_fallback_unsupported": "此文件不能改为按文本读取列",
       "non_utf8_path": "文件路径必须是有效的 UTF-8",
       "source_unavailable": "该文件已关闭",
       "no_columns": "请至少选择一列",

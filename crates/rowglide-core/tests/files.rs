@@ -478,6 +478,7 @@ fn scan_error(
         Some(text) => Query::sql(source.id, text),
         None => Query::Browse(BrowseQuery {
             source: source.id,
+            schema_revision: source.schema_revision,
             limit: None,
             ..BrowseQuery::default()
         }),
@@ -543,29 +544,192 @@ fn scan_failures_report_classified_problems() -> Result<(), Box<dyn Error>> {
         "{error:?}"
     );
 
-    // Rows beyond the 20,480-row inference sample; the header is line 1.
+    // Rows beyond the 20,480-row inference sample; the header is line 1. A small file
+    // with an extra field fails the full sniff and falls back to the sample, so it
+    // still opens and only the scan reports the row.
     let rows = (0..30_000)
         .map(|i| format!("{i},x{i}\n"))
         .collect::<String>();
-    for (name, bad, expected) in [
-        (
-            "columns.csv",
-            "1,2,3\n",
-            FileProblem::CsvColumns { line: 30_002 },
+    let columns = temp.path().join("columns.csv");
+    fs::write(&columns, format!("id,name\n{rows}1,2,3\n"))?;
+    let error = scan_error(&backend, &columns, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable {
+                problem: FileProblem::CsvColumns { line: 30_002 },
+                ..
+            }
         ),
-        (
-            "value.csv",
-            "oops,y\n",
-            FileProblem::CsvValue { line: 30_002 },
+        "{error:?}"
+    );
+    // Only files above the full-sniff limit infer from a sample and can meet a value
+    // that does not fit later.
+    let (value, line) = large_csv(temp.path(), "value.csv", "oops,y\n")?;
+    let error = scan_error(&backend, &value, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable { problem: FileProblem::CsvValue { line: reported }, .. }
+                if *reported == line
         ),
+        "{error:?}"
+    );
+    Ok(())
+}
+
+/// Write `id,name` rows past the 16 MiB full-sniff limit, then `tail`, to `dir/name`.
+/// Returns the path and the 1-based line number of `tail`'s first line.
+fn large_csv(
+    dir: &std::path::Path,
+    name: &str,
+    tail: &str,
+) -> Result<(std::path::PathBuf, u64), Box<dyn Error>> {
+    const ROWS: u64 = 1_200_000;
+    let mut text = String::with_capacity(20 * 1024 * 1024);
+    text.push_str("id,name\n");
+    for i in 0..ROWS {
+        text.push_str(&format!("{i},x{i}\n"));
+    }
+    assert!(
+        text.len() > 16 * 1024 * 1024,
+        "fixture must exceed the sniff limit"
+    );
+    text.push_str(tail);
+    let path = dir.join(name);
+    fs::write(&path, text)?;
+    Ok((path, ROWS + 2))
+}
+
+/// Return the Arrow type of `column` in `source`'s registered schema.
+fn column_type(
+    source: &rowglide_core::Source,
+    column: &str,
+) -> Result<arrow_schema::DataType, Box<dyn Error>> {
+    Ok(source.schema.field_with_name(column)?.data_type().clone())
+}
+
+/// Small files infer types from every row, so a late misfit makes the column text at
+/// once. Large files infer from a sample; after a scan meets a misfit, the text
+/// fallback finds every failing column (including one whose bad values share rows with
+/// another's, which needs a second pass), rereads them as text, keeps other types and
+/// the source ID, and survives reloads. A second fallback finds nothing to change.
+#[test]
+fn csv_types_fit_every_row_or_fall_back_to_text() -> Result<(), Box<dyn Error>> {
+    use arrow_schema::DataType;
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let rows = (0..30_000)
+        .map(|i| format!("{i},x{i}\n"))
+        .collect::<String>();
+    let small = temp.path().join("small.csv");
+    fs::write(&small, format!("id,name\n{rows}oops,y\n"))?;
+    let source = backend.open(&small, Cancellation::default())?;
+    assert_eq!(column_type(&source, "id")?, DataType::Utf8);
+    assert!(source.text_columns.is_empty());
+    scan_error(&backend, &small, None)
+        .err()
+        .ok_or("small file failed")?;
+
+    // More misfit `id` rows than one pass records, then `code`'s only misfit: the
+    // first pass stops recording before reaching it, so a second pass must find it.
+    let mut text = String::with_capacity(24 * 1024 * 1024);
+    text.push_str("id,name,code\n");
+    for i in 0..1_200_000_u64 {
+        text.push_str(&format!("{i},x{i},{i}\n"));
+    }
+    for _ in 0..10_001 {
+        text.push_str("oops,y,1\n");
+    }
+    text.push_str("oops,y,bad\n");
+    let large = temp.path().join("large.csv");
+    fs::write(&large, text)?;
+    let source = backend.open(&large, Cancellation::default())?;
+    assert_eq!(column_type(&source, "id")?, DataType::Int64);
+    assert_eq!(column_type(&source, "code")?, DataType::Int64);
+    let error = scan_error(&backend, &large, None)?;
+    assert!(
+        matches!(
+            error,
+            QueryError::Unreadable {
+                problem: FileProblem::CsvValue { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let retyped = backend.text_fallback(source.id, Cancellation::default())?;
+    assert_eq!(retyped.id, source.id);
+    assert_eq!(retyped.schema_revision, source.schema_revision + 1);
+    assert_eq!(retyped.text_columns, ["id", "code"]);
+    assert_eq!(column_type(&retyped, "id")?, DataType::Utf8);
+    assert_eq!(column_type(&retyped, "code")?, DataType::Utf8);
+    if let Ok(error) = scan_error(&backend, &large, None) {
+        return Err(format!("fallback still fails: {error:?}").into());
+    }
+    let again = backend.text_fallback(source.id, Cancellation::default())?;
+    assert_eq!(again.schema_revision, retyped.schema_revision);
+    assert_eq!(again.text_columns, retyped.text_columns);
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert_eq!(reloaded.text_columns, retyped.text_columns);
+    assert_eq!(column_type(&reloaded, "id")?, DataType::Utf8);
+
+    let parquet = temp.path().join("plain.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
+        [parquet.to_string_lossy().as_ref()],
+    )?;
+    let parquet = backend.open(&parquet, Cancellation::default())?;
+    assert!(matches!(
+        backend.text_fallback(parquet.id, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::TextFallback)
+        ))
+    ));
+    Ok(())
+}
+
+/// TSV forces a tab delimiter, so commas stay inside values; gzip and zstd CSV/TSV
+/// files open by name and read like their plain forms.
+#[test]
+fn tsv_and_compressed_delimited_files_open() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let tsv = temp.path().join("plain.tsv");
+    fs::write(&tsv, "id\tname\n1\tx, y\n2\tz; w\n")?;
+    let conn = Connection::open_in_memory()?;
+    let gz = temp.path().join("rows.csv.gz");
+    let zst = temp.path().join("rows.TSV.zst");
+    conn.execute(
+        "COPY (SELECT range AS id, 'a, ' || range AS name FROM range(3)) TO ? (FORMAT csv, COMPRESSION gzip)",
+        [gz.to_string_lossy().as_ref()],
+    )?;
+    conn.execute(
+        "COPY (SELECT range AS id, 'a, ' || range AS name FROM range(3)) TO ? (FORMAT csv, DELIMITER '\t', COMPRESSION zstd)",
+        [zst.to_string_lossy().as_ref()],
+    )?;
+    for (path, format, rows) in [
+        (&tsv, SourceFormat::Tsv, 2),
+        (&gz, SourceFormat::Csv, 3),
+        (&zst, SourceFormat::Tsv, 3),
     ] {
-        let path = temp.path().join(name);
-        fs::write(&path, format!("id,name\n{rows}{bad}"))?;
-        let error = scan_error(&backend, &path, None)?;
-        assert!(
-            matches!(&error, QueryError::Unreadable { problem, .. } if *problem == expected),
-            "{name}: {error:?}"
-        );
+        let source = backend.open(path, Cancellation::default())?;
+        assert_eq!(source.format, format, "{}", path.display());
+        assert_eq!(source.schema.fields().len(), 2, "{}", path.display());
+        let cancel = Cancellation::default();
+        let preview = Preview::collect(
+            backend.query(
+                Query::Browse(BrowseQuery {
+                    source: source.id,
+                    ..BrowseQuery::default()
+                }),
+                cancel.clone(),
+            )?,
+            &cancel,
+        )?;
+        assert_eq!(preview.rows, rows, "{}", path.display());
+        let names = arrow_cast::display::array_value_to_string(preview.batches[0].column(1), 0)?;
+        assert!(names.contains(", "), "{names}");
     }
     Ok(())
 }

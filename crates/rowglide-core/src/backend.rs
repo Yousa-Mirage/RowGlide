@@ -142,6 +142,17 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::ReloadFile).into())
     }
 
+    /// After a scan reported `FileProblem::CsvValue`, find every CSV/TSV column whose
+    /// values do not fit its inferred type and reinspect the source with those columns
+    /// read as text, keeping its ID like `reload`. Blocking: reads the whole file at
+    /// least once off the GUI thread. The returned `Source::text_columns` lists every
+    /// column read as text; an unchanged list means no column failed and nothing was
+    /// replaced. Backends without delimited text return `Operation::TextFallback` as
+    /// unsupported.
+    fn text_fallback(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::TextFallback).into())
+    }
+
     /// Read the complete logical schema, with recorded physical types, on a background worker.
     ///
     /// Formats without schema metadata (such as CSV) and fixture backends return

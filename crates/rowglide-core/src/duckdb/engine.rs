@@ -2,8 +2,8 @@
 
 use super::{database::Database, freshness::SourceStamp, parquet, sql, stream};
 use crate::{
-    Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Query, QueryError, RequestError,
-    Source, SourceFormat,
+    Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Operation, Query, QueryError,
+    RequestError, Source, SourceFormat,
     dataset::{self, Parts},
 };
 use duckdb::Connection;
@@ -84,6 +84,13 @@ pub(super) struct FileSource {
     pub(super) target: Target,
     /// Selected top-level names for every subsequent scan; None exposes the full file.
     pub(super) columns: Option<Arc<[String]>>,
+    /// Delimited text only: DuckDB type names of every file column in file order, fixed
+    /// when the file was inspected and bound as `source_types` on every scan. `None`
+    /// for Parquet.
+    pub(super) types: Option<Arc<[String]>>,
+    /// Delimited-text columns forced to VARCHAR after a value did not fit the inferred
+    /// type; kept across reloads while the names still exist.
+    text_columns: Arc<[String]>,
     /// Whether Browse reads the Parquet reader directly and breaks sort ties by file
     /// position; decided at inspection from the full schema.
     file_position: bool,
@@ -118,9 +125,19 @@ impl FileSource {
             relation: format!(
                 "SELECT {} FROM {}",
                 projection(self.columns.as_deref()),
-                reader(&self.target, self.info.format)
+                reader(&self.target, self.info.format, self.typing())
             ),
             tie_break: sql::TieBreak::FilePosition,
+        }
+    }
+
+    /// How scans obtain column types: the fixed inspected types for delimited text.
+    /// Parquet ignores the value.
+    pub(super) fn typing(&self) -> Typing {
+        if self.types.is_some() {
+            Typing::Fixed
+        } else {
+            Typing::Sniff { whole: false }
         }
     }
 
@@ -219,12 +236,16 @@ impl DuckDbBackend {
     /// Folders are enumerated and schema-checked before registration, and enumerated
     /// again afterwards so parts added meanwhile report `SourceChanged`. Reload failures
     /// preserve the prior descriptor, including its latched change flag.
+    ///
+    /// `text` names delimited-text columns to read as VARCHAR instead of their inferred
+    /// type; names missing from the file are dropped. Parquet ignores it.
     fn inspect(
         &self,
         path: &Path,
         cancel: Cancellation,
         replacing: Option<usize>,
         columns: Option<Arc<[String]>>,
+        text: Arc<[String]>,
     ) -> Result<Source, QueryError> {
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -247,14 +268,18 @@ impl DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &target, format)?;
+        let Inspected {
+            schema,
+            types,
+            text,
+        } = read_schema(conn, &target, format, &text)?;
         let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
                 let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
                 (Some(rows), Some(summary))
             }
-            SourceFormat::Csv => (None, None),
+            SourceFormat::Csv | SourceFormat::Tsv => (None, None),
         };
         let schema = if let Some(names) = &columns {
             if names.is_empty() {
@@ -313,12 +338,15 @@ impl DuckDbBackend {
             rows,
             parquet,
             dataset: target.parts().map(Parts::summary),
+            text_columns: text.to_vec(),
         };
         let file = Some(FileSource {
             info: info.clone(),
             path,
             target,
             columns,
+            types,
+            text_columns: text,
             file_position,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
@@ -360,22 +388,42 @@ fn bind_paths(conn: &Connection, files: &[PathBuf]) -> Result<(), QueryError> {
     Ok(())
 }
 
+/// Bind positional DuckDB type names as the connection-local `source_types` list,
+/// passed as one NUL-joined parameter like `bind_paths`. The names come from DuckDB's
+/// own inference (or are `VARCHAR`), never from file contents or user input.
+fn bind_types(conn: &Connection, types: &[String]) -> Result<(), QueryError> {
+    conn.execute(
+        "SET VARIABLE source_types = string_split(?, chr(0))",
+        [types.join("\0")],
+    )?;
+    Ok(())
+}
+
 /// Expose a file or dataset as the connection-local `current_file` view.
 ///
-/// Binds the UTF-8 paths through a DuckDB variable rather than SQL interpolation, then
-/// defines the view over `reader` with the `projection` of `columns`. Returns errors for
-/// non-UTF-8 paths or reader/view setup.
+/// Binds the UTF-8 paths (and, for delimited text, the fixed `types`) through DuckDB
+/// variables rather than SQL interpolation, then defines the view over `reader` with
+/// the `projection` of `columns`. Without `types`, delimited text infers types from a
+/// sample. Returns errors for non-UTF-8 paths or reader/view setup.
 pub(super) fn register(
     conn: &Connection,
     target: &Target,
     format: SourceFormat,
+    types: Option<&[String]>,
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     bind_paths(conn, target.files())?;
+    let typing = match types {
+        Some(types) => {
+            bind_types(conn, types)?;
+            Typing::Fixed
+        }
+        None => Typing::Sniff { whole: false },
+    };
     Ok(conn.execute_batch(&format!(
         "CREATE TEMP VIEW current_file AS SELECT {} FROM {}",
         projection(columns),
-        reader(target, format)
+        reader(target, format, typing)
     ))?)
 }
 
@@ -394,20 +442,135 @@ fn projection(columns: Option<&[String]>) -> String {
     )
 }
 
+/// Plain delimited files up to this size are sniffed in full when opened, so their
+/// inferred types fit every row; larger files infer from the first `SAMPLE_ROWS` rows.
+/// A full sniff reads roughly 100 MiB per second.
+const FULL_SNIFF_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Full-sniff limit for gzip or zstd files, which expand several times when read.
+const FULL_SNIFF_COMPRESSED_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Rows sampled to infer the types of larger delimited files, and to detect the dialect
+/// on every scan.
+const SAMPLE_ROWS: u32 = 20_480;
+
+/// Faulty rows one text-fallback pass records. This bounds memory, not accuracy: a
+/// failing column hidden by the limit (or by an earlier error on the same row) is found
+/// by the next pass.
+const REJECTS_PER_PASS: u32 = 10_000;
+
+/// How a delimited-text reader obtains its column types. Parquet ignores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Typing {
+    /// Infer types from the first `SAMPLE_ROWS` rows or, when `whole`, from every row.
+    Sniff {
+        /// Read the whole file to infer types instead of a sample.
+        whole: bool,
+    },
+    /// Use the positional DuckDB type names bound as `source_types`.
+    Fixed,
+    /// Like `Fixed`, but skip rows whose values do not convert and record up to
+    /// `REJECTS_PER_PASS` of them in the connection's `reject_errors` table.
+    Rejects,
+}
+
 /// Table function reading the bound `source_paths` list.
 ///
 /// Parquet uses `read_parquet`, with Hive partition columns only for partitioned
-/// datasets; CSV uses bounded automatic inference over the first 20,480 rows.
-fn reader(target: &Target, format: SourceFormat) -> String {
-    match format {
+/// datasets. CSV detects its dialect and TSV forces a tab delimiter; both decompress
+/// `.gz` / `.zst` by file name and take their types as `typing` says.
+fn reader(target: &Target, format: SourceFormat, typing: Typing) -> String {
+    let delimiter = match format {
         SourceFormat::Parquet => {
             let hive = target
                 .parts()
                 .is_some_and(|parts| !parts.partitions.is_empty());
-            format!("read_parquet(getvariable('source_paths'), hive_partitioning = {hive})")
+            return format!(
+                "read_parquet(getvariable('source_paths'), hive_partitioning = {hive})"
+            );
         }
-        SourceFormat::Csv => "read_csv(getvariable('source_paths'), sample_size=20480)".into(),
+        SourceFormat::Csv => "",
+        SourceFormat::Tsv => ", delim = '\\t'",
+    };
+    let typing = match typing {
+        Typing::Sniff { whole: true } => "sample_size = -1".to_owned(),
+        Typing::Sniff { whole: false } => format!("sample_size = {SAMPLE_ROWS}"),
+        Typing::Fixed => {
+            format!("sample_size = {SAMPLE_ROWS}, types = getvariable('source_types')")
+        }
+        Typing::Rejects => format!(
+            "sample_size = {SAMPLE_ROWS}, types = getvariable('source_types'), \
+             store_rejects = true, rejects_limit = {REJECTS_PER_PASS}"
+        ),
+    };
+    format!("read_csv(getvariable('source_paths'){delimiter}, {typing})")
+}
+
+/// Whether a delimited file is small enough to infer its types from every row.
+/// Unreadable metadata falls back to sampling; the reader reports the real problem.
+fn sniffs_whole(path: &Path) -> bool {
+    let limit = if SourceFormat::is_compressed(path) {
+        FULL_SNIFF_COMPRESSED_BYTES
+    } else {
+        FULL_SNIFF_BYTES
+    };
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= limit)
+}
+
+/// Column types fixed for a delimited file by `infer_types`.
+struct FixedTypes {
+    /// DuckDB type names of every file column, in file order.
+    types: Arc<[String]>,
+    /// Requested text columns found in the file, in file order; their types are VARCHAR.
+    text: Arc<[String]>,
+}
+
+/// Infer a delimited file's column types once, for every later scan to reuse.
+///
+/// Small files are sniffed in full (see `sniffs_whole`). If a full sniff cannot settle
+/// on a dialect, as when one late row has extra fields, the sample is sniffed instead,
+/// so the file still opens and only scans reaching that row report it. Returns DuckDB
+/// type names for every file column in order, with columns named in `text` replaced by
+/// `VARCHAR`, plus those names in file order (names absent from the file are dropped).
+fn infer_types(
+    conn: &Connection,
+    target: &Target,
+    format: SourceFormat,
+    text: &[String],
+) -> Result<FixedTypes, QueryError> {
+    let describe = |whole: bool| -> Result<Vec<(String, String)>, duckdb::Error> {
+        conn.prepare(&format!(
+            "SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM {})",
+            reader(target, format, Typing::Sniff { whole })
+        ))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+    };
+    bind_paths(conn, target.files())?;
+    let columns = if target.files().iter().all(|file| sniffs_whole(file)) {
+        match describe(true) {
+            Err(error) if error.to_string().contains("Error when sniffing file") => {
+                describe(false)?
+            }
+            columns => columns?,
+        }
+    } else {
+        describe(false)?
+    };
+    let mut types = Vec::with_capacity(columns.len());
+    let mut applied = Vec::new();
+    for (name, inferred) in columns {
+        if text.contains(&name) {
+            types.push("VARCHAR".to_owned());
+            applied.push(name);
+        } else {
+            types.push(inferred);
+        }
     }
+    Ok(FixedTypes {
+        types: types.into(),
+        text: applied.into(),
+    })
 }
 
 /// Whether Browse can order equal sort keys by the Parquet reader's virtual
@@ -443,27 +606,116 @@ fn io_problem(error: std::io::Error) -> QueryError {
     }
 }
 
+/// What inspection learned about a source's columns.
+struct Inspected {
+    /// Arrow schema of the full (unprojected) source.
+    schema: arrow_schema::SchemaRef,
+    /// Fixed delimited-text types for every later scan; `None` for Parquet.
+    types: Option<Arc<[String]>>,
+    /// Delimited-text columns read as VARCHAR on request, in file order.
+    text: Arc<[String]>,
+}
+
 /// Register `target` as `current_file` and read its schema without fetching rows.
 ///
-/// Datasets with several parts must first pass `check_schemas`. Recognized engine
-/// failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or undetectable CSV,
-/// permission denied) become `QueryError::Unreadable` with the engine error kept as
-/// `source`, wrapped with the failing part for datasets; other failures, including
-/// cancellation, pass through unchanged.
+/// Delimited text first fixes its column types with `infer_types`, reading `text`
+/// columns as VARCHAR. Datasets with several parts must first pass `check_schemas`.
+/// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
+/// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
+/// error kept as `source`, wrapped with the failing part for datasets; other failures,
+/// including cancellation, pass through unchanged.
 fn read_schema(
     conn: &Connection,
     target: &Target,
     format: SourceFormat,
-) -> Result<arrow_schema::SchemaRef, QueryError> {
-    let read = || -> Result<arrow_schema::SchemaRef, QueryError> {
-        register(conn, target, format, None)?;
+    text: &[String],
+) -> Result<Inspected, QueryError> {
+    let read = || -> Result<Inspected, QueryError> {
+        let (types, text) = if format.is_delimited() {
+            let FixedTypes { types, text } = infer_types(conn, target, format, text)?;
+            (Some(types), text)
+        } else {
+            (None, Arc::from([]))
+        };
+        register(conn, target, format, types.as_deref(), None)?;
         if let Some(parts) = target.parts().filter(|parts| parts.files.len() > 1) {
             check_schemas(conn, parts)?;
         }
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
-        Ok(statement.stream_arrow([])?.get_schema())
+        Ok(Inspected {
+            schema: statement.stream_arrow([])?.get_schema(),
+            types,
+            text,
+        })
     };
     read().map_err(|error| classify(error, target, format, Stage::Inspect))
+}
+
+/// Find every registered column whose values do not all convert to the fixed types.
+///
+/// Each pass scans the whole file under the engine gate with `Typing::Rejects` and
+/// collects the columns of recorded conversion failures; those become VARCHAR for the
+/// next pass, until a pass finds no new column. Every pass adds a column, so the number
+/// of passes is bounded by the column count. Rows with structural problems are skipped
+/// here and still fail normal scans. Returns names in discovery order; errors are
+/// classified as scan failures.
+fn failing_columns(
+    conn: &Connection,
+    file: &FileSource,
+    cancel: &Cancellation,
+) -> Result<Vec<String>, QueryError> {
+    let Some(fixed) = &file.types else {
+        return Ok(Vec::new());
+    };
+    let format = file.info.format;
+    let scan = || -> Result<Vec<String>, QueryError> {
+        bind_paths(conn, file.target.files())?;
+        let mut types = fixed.to_vec();
+        bind_types(conn, &types)?;
+        let names = {
+            let mut statement = conn.prepare(&format!(
+                "SELECT column_name FROM (DESCRIBE SELECT * FROM {})",
+                reader(&file.target, format, Typing::Fixed)
+            ))?;
+            statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let pass = format!(
+            "SELECT count(COLUMNS(*)) FROM (SELECT {} FROM {})",
+            projection(file.columns.as_deref()),
+            reader(&file.target, format, Typing::Rejects)
+        );
+        let mut found = Vec::new();
+        loop {
+            cancel.check()?;
+            bind_types(conn, &types)?;
+            conn.prepare(&pass)?.query([])?.next()?;
+            let failed = conn
+                .prepare(
+                    "SELECT DISTINCT column_name FROM reject_errors \
+                     WHERE error_type = 'CAST' AND column_name IS NOT NULL",
+                )?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            // The pass created these temporary tables; empty them for the next one.
+            conn.execute_batch("DELETE FROM reject_errors; DELETE FROM reject_scans;")?;
+            let mut progressed = false;
+            for name in failed {
+                if let Some(index) = names.iter().position(|column| *column == name)
+                    && types[index] != "VARCHAR"
+                {
+                    types[index] = "VARCHAR".to_owned();
+                    found.push(name);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                return Ok(found);
+            }
+        }
+    };
+    scan().map_err(|error| classify(error, &file.target, format, Stage::Scan))
 }
 
 /// What the engine was doing when it failed, which decides what an ambiguous
@@ -610,7 +862,7 @@ fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<Fil
     if first.contains("Permission denied") {
         return Some(FileProblem::PermissionDenied);
     }
-    if format == SourceFormat::Csv
+    if format.is_delimited()
         && !message.contains("not utf-8 encoded")
         && let Some(line) = csv_line(first)
     {
@@ -643,8 +895,10 @@ fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<Fil
             Stage::Inspect => FileProblem::CorruptParquet,
             Stage::Scan => FileProblem::CorruptData,
         }),
-        SourceFormat::Csv if message.contains("not utf-8 encoded") => Some(FileProblem::NotUtf8),
-        SourceFormat::Csv if first.contains("Error when sniffing file") => {
+        SourceFormat::Csv | SourceFormat::Tsv if message.contains("not utf-8 encoded") => {
+            Some(FileProblem::NotUtf8)
+        }
+        SourceFormat::Csv | SourceFormat::Tsv if first.contains("Error when sniffing file") => {
             Some(FileProblem::CsvLayout)
         }
         _ => None,
@@ -735,7 +989,7 @@ impl Backend for DuckDbBackend {
     /// schemas, cancellation and DuckDB inspection failures. Parquet totals come from the
     /// footers (summed over parts); CSV totals remain unknown.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
-        self.inspect(path, cancel, None, None)
+        self.inspect(path, cancel, None, None, Arc::from([]))
     }
 
     /// Read top-level names under the engine gate without registering the file or folder.
@@ -751,7 +1005,7 @@ impl Backend for DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &target, format)?;
+        let schema = read_schema(conn, &target, format, &[])?.schema;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -770,8 +1024,17 @@ impl Backend for DuckDbBackend {
             .iter()
             .flatten()
             .find(|file| file.path == canonical)
-            .map(|file| file.info.id);
-        self.inspect(&canonical, cancel, existing, Some(columns.into()))
+            .map(|file| (file.info.id, file.text_columns.clone()));
+        let text = existing
+            .as_ref()
+            .map_or_else(|| Arc::from([]), |(_, text)| text.clone());
+        self.inspect(
+            &canonical,
+            cancel,
+            existing.map(|(id, _)| id),
+            Some(columns.into()),
+            text,
+        )
     }
 
     /// Check the registered fingerprint without blocking on DuckDB execution.
@@ -787,7 +1050,53 @@ impl Backend for DuckDbBackend {
             .get(source)
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
-        self.inspect(&file.path, cancel, Some(source), file.columns)
+        self.inspect(
+            &file.path,
+            cancel,
+            Some(source),
+            file.columns,
+            file.text_columns,
+        )
+    }
+
+    /// Scan a CSV/TSV source for columns whose values do not fit the inferred types and,
+    /// if any are found, reinspect it with those columns read as text.
+    ///
+    /// The scan holds one engine slot and reads the whole file at least once (see
+    /// `failing_columns`); the reinspection then commits like `reload`, keeping the ID
+    /// and bumping the schema revision, with earlier text columns kept. When no column
+    /// fails, the registration is untouched and its current descriptor is returned.
+    /// Parquet sources report `Operation::TextFallback` as unsupported; changed files
+    /// report `SourceChanged`.
+    fn text_fallback(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        let file = self
+            .registry()?
+            .get(source)
+            .and_then(Clone::clone)
+            .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
+        if !file.info.format.is_delimited() {
+            return Err(RequestError::Unsupported(Operation::TextFallback).into());
+        }
+        let found = {
+            let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
+            file.ensure_current()?;
+            let session = self.database.connect()?;
+            let conn = &session.conn;
+            let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
+            let found = failing_columns(conn, &file, &cancel)?;
+            file.ensure_current()?;
+            found
+        };
+        if found.is_empty() {
+            return Ok(file.info);
+        }
+        let text = file
+            .text_columns
+            .iter()
+            .cloned()
+            .chain(found)
+            .collect::<Arc<[String]>>();
+        self.inspect(&file.path, cancel, Some(source), file.columns, text)
     }
 
     /// Remove registry metadata without taking the engine gate or touching the file.
@@ -816,7 +1125,7 @@ impl Backend for DuckDbBackend {
             .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
         if file.info.parquet.is_none() {
             return Err(QueryError::from(RequestError::Unsupported(
-                crate::Operation::Metadata,
+                Operation::Metadata,
             )));
         }
         // The footer is read with the Parquet reader, not DuckDB, so no engine slot is taken.

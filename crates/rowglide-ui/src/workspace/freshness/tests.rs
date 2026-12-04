@@ -1,11 +1,12 @@
 //! Headless freshness lifecycle coverage without OS timers or real file scans.
 
 use super::super::Workspace;
+use gpui_kit::component::WindowExt;
 use gpui_kit::test::TestAppContextExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
 use rowglide_core::{
-    Backend, BatchCursor, CacheLimits, Cancellation, MockBackend, Query, QueryError, ResultStore,
-    Source,
+    Backend, BatchCursor, CacheLimits, Cancellation, FileProblem, MockBackend, Query, QueryError,
+    ResultStore, Source, SourceFormat,
 };
 use std::{
     sync::{
@@ -24,12 +25,25 @@ struct ReloadBackend {
     changed: AtomicBool,
     /// Number of requests actually sent to the backend.
     queries: AtomicUsize,
+    /// True makes every query fail as a CSV value that does not fit its inferred type.
+    misfit: AtomicBool,
+    /// True lets the text fallback reread the first column as text and clear `misfit`.
+    retype: AtomicBool,
+    /// Number of text fallbacks requested.
+    fallbacks: AtomicUsize,
 }
 
 impl Backend for ReloadBackend {
-    /// Expose the standard mock sources, including nested data and an empty table.
+    /// Expose the standard mock sources, presented as CSV so the text fallback applies.
     fn sources(&self) -> Vec<Source> {
-        MockBackend.sources()
+        MockBackend
+            .sources()
+            .into_iter()
+            .map(|source| Source {
+                format: SourceFormat::Csv,
+                ..source
+            })
+            .collect()
     }
 
     /// Return the controlled freshness state to exercise the real periodic task.
@@ -49,13 +63,37 @@ impl Backend for ReloadBackend {
             .ok_or_else(|| QueryError::internal("Unknown fixture"))
     }
 
-    /// Count dispatches to verify changed tabs never start another query.
+    /// Count fallbacks; with `retype`, list the first column as text and stop misfits,
+    /// otherwise return the registration unchanged (nothing to reread).
+    fn text_fallback(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.fallbacks.fetch_add(1, Ordering::Relaxed);
+        let mut file = self.reload(source, cancel)?;
+        if self.retype.load(Ordering::Relaxed) {
+            self.misfit.store(false, Ordering::Relaxed);
+            file.text_columns = file
+                .schema
+                .fields()
+                .first()
+                .map(|field| vec![field.name().clone()])
+                .unwrap_or_default();
+        }
+        Ok(file)
+    }
+
+    /// Count dispatches to verify changed tabs never start another query; while
+    /// `misfit` is set, fail like a CSV scan meeting a value of the wrong type.
     fn query(
         &self,
         query: Query,
         cancel: Cancellation,
     ) -> Result<Box<dyn BatchCursor>, QueryError> {
         self.queries.fetch_add(1, Ordering::Relaxed);
+        if self.misfit.load(Ordering::Relaxed) {
+            return Err(QueryError::Unreadable {
+                problem: FileProblem::CsvValue { line: 7 },
+                source: "misfit fixture".into(),
+            });
+        }
         MockBackend.query(query, cancel)
     }
 }
@@ -72,8 +110,16 @@ struct Fixture {
 
 /// Initialize the production workspace and its regular initial Browse query.
 fn fixture(cx: &mut TestAppContext) -> Result<Fixture, Box<dyn std::error::Error>> {
+    fixture_with(cx, ReloadBackend::default())
+}
+
+/// Like `fixture`, with a preconfigured backend whose flags apply to the first query.
+fn fixture_with(
+    cx: &mut TestAppContext,
+    backend: ReloadBackend,
+) -> Result<Fixture, Box<dyn std::error::Error>> {
     let results = ResultStore::new(CacheLimits::default())?;
-    let backend = Arc::new(ReloadBackend::default());
+    let backend = Arc::new(backend);
     let (window, view) = cx.update(|cx| {
         gpui_kit::init(cx);
         super::super::init(cx);
@@ -189,6 +235,121 @@ async fn periodic_check_marks_all_sources(cx: &mut TestAppContext) {
         cx.run_until_parked();
         cx.update(|cx| assert!(fixture.view.read(cx).tabs.iter().all(|tab| tab.changed)));
         assert_eq!(fixture.backend.queries.load(Ordering::Relaxed), queries);
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Wait until no reinspection or query is running in the fixture's active tab.
+async fn settle(cx: &mut TestAppContext, fixture: &Fixture) {
+    cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+        let view = fixture.view.read(cx);
+        view.reload.source.is_none() && !view.busy()
+    })
+    .await;
+}
+
+/// A Browse page meeting a misfit CSV value rereads the failing column as text, rebuilds
+/// the tab, loads the page again without an error and explains the change in a dialog.
+#[gpui_kit::test]
+async fn browse_misfit_rereads_columns_as_text(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                misfit: AtomicBool::new(true),
+                retype: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            let view = fixture.view.read(cx);
+            !view.current().source.text_columns.is_empty() && !view.busy()
+        })
+        .await;
+        settle(cx, &fixture).await;
+        assert_eq!(fixture.backend.fallbacks.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert!(!view.error, "{}", view.status);
+            assert!(view.table.read(cx).delegate().has_result());
+            assert!(window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// When no column can be reread as text, the original scan failure is shown once, no
+/// dialog opens and the fallback is not retried in a loop.
+#[gpui_kit::test]
+async fn misfit_without_text_columns_reports_the_error(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                misfit: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            fixture.view.read(cx).error
+        })
+        .await;
+        settle(cx, &fixture).await;
+        cx.run_until_parked();
+        assert_eq!(fixture.backend.fallbacks.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert!(view.error);
+            assert!(view.status.to_string().contains('7'), "{}", view.status);
+            assert!(view.current().source.text_columns.is_empty());
+            assert!(!window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// A SQL result failing on a misfit value triggers the same fallback once; the tab
+/// stays in SQL mode with its draft, and the dialog asks to rerun it.
+#[gpui_kit::test]
+async fn sql_misfit_rereads_columns_as_text(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        settle(cx, &fixture).await;
+        fixture.backend.misfit.store(true, Ordering::Relaxed);
+        fixture.backend.retype.store(true, Ordering::Relaxed);
+        cx.update_window(fixture.window, |_, window, cx| {
+            fixture.view.update(cx, |view, cx| {
+                view.switch_mode(window, cx);
+                view.sql.update(cx, |editor, cx| {
+                    editor.set_value("SELECT * FROM current_file", window, cx)
+                });
+                view.run_sql(window, cx);
+            });
+        })?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            !fixture
+                .view
+                .read(cx)
+                .current()
+                .source
+                .text_columns
+                .is_empty()
+        })
+        .await;
+        settle(cx, &fixture).await;
+        assert_eq!(fixture.backend.fallbacks.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert_eq!(view.current().mode, super::super::TabMode::Sql);
+            assert_eq!(view.current().sql, "SELECT * FROM current_file");
+            assert!(window.has_active_dialog(cx));
+        })?;
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;

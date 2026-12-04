@@ -238,6 +238,13 @@ impl Workspace {
                     this.change_column_visibility(event, cx)
                 },
             ),
+            cx.subscribe_in(
+                &cx.entity(),
+                window,
+                |this, _, _: &freshness::RetypeRequested, window, cx| {
+                    this.fall_back_to_text(freshness::Reinspect::Sql, window, cx);
+                },
+            ),
             cx.subscribe(&table, |this, table, event, cx| {
                 if this.tabs.is_empty() {
                     return;

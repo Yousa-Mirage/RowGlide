@@ -20,6 +20,8 @@ pub enum Operation {
     SelectColumns,
     /// Reading the complete logical schema of a source.
     Metadata,
+    /// Rereading delimited-text columns as text after a value did not fit their type.
+    TextFallback,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -29,10 +31,12 @@ pub enum RequestError {
     #[error("Operation is unavailable: {0:?}")]
     Unsupported(Operation),
     /// The path does not name a regular file.
-    #[error("Select a regular Parquet or CSV file")]
+    #[error("Select a regular Parquet, CSV or TSV file")]
     NotAFile,
-    /// The file extension is not a supported Parquet or CSV extension.
-    #[error("Select a Parquet (.parquet, .pq) or CSV (.csv) file")]
+    /// The file name does not end in a supported Parquet, CSV or TSV extension.
+    #[error(
+        "Select a Parquet (.parquet, .pq), CSV (.csv) or TSV (.tsv) file; CSV and TSV may be .gz or .zst compressed"
+    )]
     UnsupportedFormat,
     /// The engine requires a UTF-8 path and this path is not valid UTF-8.
     #[error("File path must be valid UTF-8")]

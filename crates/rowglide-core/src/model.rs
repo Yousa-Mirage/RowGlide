@@ -15,22 +15,48 @@ use std::{
 pub enum SourceFormat {
     /// Apache Parquet: typed columns, footer row count and logical schema metadata.
     Parquet,
-    /// Delimited text read with bounded automatic type inference; no footer metadata.
+    /// Comma-separated text (dialect detected), optionally gzip or zstd compressed.
+    /// Column types are inferred when the file is opened; no footer metadata.
     Csv,
+    /// Tab-separated text, optionally gzip or zstd compressed; otherwise read like CSV.
+    Tsv,
 }
 
 impl SourceFormat {
-    /// Detect a supported format from a case-insensitive `.parquet`, `.pq` or `.csv`
-    /// extension. Returns `None` for other or missing extensions; contents are not read.
+    /// Detect a supported format from a case-insensitive file name: `.parquet` / `.pq`,
+    /// or `.csv` / `.tsv` optionally followed by `.gz` or `.zst`. Returns `None` for
+    /// other or missing extensions, including compressed Parquet; contents are not read.
     pub fn from_path(path: &Path) -> Option<Self> {
-        let extension = path.extension()?.to_str()?;
-        if extension.eq_ignore_ascii_case("parquet") || extension.eq_ignore_ascii_case("pq") {
-            Some(Self::Parquet)
-        } else if extension.eq_ignore_ascii_case("csv") {
+        let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+        if name.ends_with(".parquet") || name.ends_with(".pq") {
+            return Some(Self::Parquet);
+        }
+        let name = name
+            .strip_suffix(".gz")
+            .or_else(|| name.strip_suffix(".zst"))
+            .unwrap_or(&name);
+        if name.ends_with(".csv") {
             Some(Self::Csv)
+        } else if name.ends_with(".tsv") {
+            Some(Self::Tsv)
         } else {
             None
         }
+    }
+
+    /// Whether the file name ends in `.gz` or `.zst` (case-insensitive), which the
+    /// delimited-text reader decompresses transparently. Parquet is never compressed
+    /// as a whole file.
+    pub fn is_compressed(path: &Path) -> bool {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_ascii_lowercase)
+            .is_some_and(|name| name.ends_with(".gz") || name.ends_with(".zst"))
+    }
+
+    /// Whether the source is delimited text (CSV or TSV) read with inferred column types.
+    pub fn is_delimited(self) -> bool {
+        matches!(self, Self::Csv | Self::Tsv)
     }
 
     /// Short, untranslated product name of this format for status and detail views.
@@ -38,6 +64,7 @@ impl SourceFormat {
         match self {
             Self::Parquet => "Parquet",
             Self::Csv => "CSV",
+            Self::Tsv => "TSV",
         }
     }
 }
@@ -74,6 +101,10 @@ pub struct Source {
     pub parquet: Option<crate::ParquetSummary>,
     /// Part count and Hive keys when the source is a folder dataset; `None` for files.
     pub dataset: Option<crate::DatasetSummary>,
+    /// Delimited-text columns read as text because some value did not fit the type
+    /// inferred when the file was opened, in schema order. Empty for every other source
+    /// and for CSV/TSV files whose inferred types fit all rows.
+    pub text_columns: Vec<String>,
 }
 
 /// A single-column ordering applied to the complete filtered Browse result.
@@ -268,18 +299,29 @@ mod tests {
     use super::SourceFormat;
     use std::path::Path;
 
-    /// Extensions map case-insensitively to one reader; other and missing ones are rejected.
+    /// Names map case-insensitively to one reader; compressed delimited text is accepted,
+    /// compressed Parquet and other or missing extensions are rejected.
     #[test]
     fn source_format_follows_extension() {
         for (path, expected) in [
             ("a.parquet", Some(SourceFormat::Parquet)),
             ("a.PQ", Some(SourceFormat::Parquet)),
             ("dir/b.Csv", Some(SourceFormat::Csv)),
+            ("b.csv.GZ", Some(SourceFormat::Csv)),
+            ("b.tsv", Some(SourceFormat::Tsv)),
+            ("b.TSV.zst", Some(SourceFormat::Tsv)),
+            ("b.parquet.gz", None),
+            ("b.gz", None),
+            ("b.csv.bz2", None),
             ("c.json", None),
             ("parquet", None),
+            ("csv", None),
         ] {
             assert_eq!(SourceFormat::from_path(Path::new(path)), expected, "{path}");
         }
+        assert!(SourceFormat::is_compressed(Path::new("a.CSV.Gz")));
+        assert!(!SourceFormat::is_compressed(Path::new("a.csv")));
         assert_eq!(SourceFormat::Csv.to_string(), "CSV");
+        assert_eq!(SourceFormat::Tsv.to_string(), "TSV");
     }
 }

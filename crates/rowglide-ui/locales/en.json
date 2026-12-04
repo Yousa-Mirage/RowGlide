@@ -41,6 +41,11 @@
     "placeholder": "Filter text columns…"
   },
   "files": {
+    "retyping": "Looking for columns whose values do not fit their inferred types…",
+    "text_columns_title": "Some columns are shown as text",
+    "text_columns": "Some values in these columns do not fit the type inferred from the file, so they are now read as text: %{columns}. Browse filters and sorting were reset; rerun any SQL you were using.",
+    "column_separator": ", ",
+    "text_columns_ok": "OK",
     "choose_columns": "Choose columns to load",
     "choose_columns_hint": "This Parquet file or dataset is larger than 1 GiB. Loading fewer columns reduces memory use.",
     "select_all": "Select all",
@@ -272,8 +277,9 @@
       "reload_unsupported": "This backend cannot reload files",
       "columns_unsupported": "Column selection is unavailable for this file",
       "metadata_unsupported": "File details are unavailable for this file",
-      "not_a_file": "Select a regular Parquet or CSV file",
-      "format": "Select a Parquet (.parquet, .pq) or CSV (.csv) file",
+      "not_a_file": "Select a regular Parquet, CSV or TSV file",
+      "format": "Select a Parquet (.parquet, .pq), CSV (.csv) or TSV (.tsv) file; CSV and TSV may be .gz or .zst compressed",
+      "text_fallback_unsupported": "Columns of this file cannot be reread as text",
       "non_utf8_path": "The file path must be valid UTF-8",
       "source_unavailable": "The file is no longer open",
       "no_columns": "Select at least one column",

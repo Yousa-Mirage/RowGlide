@@ -248,6 +248,7 @@ fn produce(
         conn,
         &file.target,
         file.info.format,
+        file.types.as_deref(),
         file.columns.as_deref(),
     )?;
     let (sql, params) = sql::build(&query, &file.info.schema, &file.browse_source())?;
