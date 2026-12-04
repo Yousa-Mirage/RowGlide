@@ -49,12 +49,13 @@ fn detected(bytes: &[u8], detection: Detection) -> Result<Detected, QueryError> 
     detect(&path, detection, &Cancellation::default())
 }
 
-/// Shorthand for an expected detection result.
+/// Shorthand for an expected detection result of a file with text.
 fn expect(label: &str, in_place: bool) -> Result<Detected, QueryError> {
     Ok(Detected {
         encoding: TextEncoding::for_label(label)
             .ok_or_else(|| QueryError::internal(format!("unknown encoding {label}")))?,
         in_place,
+        blank: false,
     })
 }
 
@@ -85,6 +86,35 @@ fn validator_handles_split_and_invalid_sequences() {
     assert!(!validator.valid(false));
 }
 
+/// Files with nothing but whitespace after an optional byte-order mark are blank,
+/// including compressed and UTF-16 ones; one visible character, or a sample that does
+/// not reach the end, is not.
+#[test]
+fn blank_files_are_reported() -> Result<(), QueryError> {
+    let whole = Detection::Whole;
+    for bytes in [
+        &b""[..],
+        b"\n\r\n \t\n",
+        b"\xef\xbb\xbf",
+        b"\xef\xbb\xbf\n",
+        b"\xff\xfe\n\x00 \x00",
+        b"\xfe\xff",
+    ] {
+        assert!(detected(bytes, whole)?.blank, "{bytes:?}");
+    }
+    for bytes in [&b"a"[..], b"\n\n,\n", b"\xff\xfe\n\x00a\x00", b"\x00"] {
+        assert!(!detected(bytes, whole)?.blank, "{bytes:?}");
+    }
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(b"\n\n")?;
+    let (_directory, path) = file("blank.csv.gz", &gz.finish()?)?;
+    assert!(detect(&path, whole, &Cancellation::default())?.blank);
+    let spaces = vec![b' '; SAMPLE_BYTES + 1];
+    assert!(!detected(&spaces, Detection::Sample)?.blank);
+    assert!(detected(&spaces, whole)?.blank);
+    Ok(())
+}
+
 /// UTF-8, ASCII and byte-order marks are recognized; text in legacy encodings is
 /// guessed by language.
 #[test]
@@ -92,7 +122,6 @@ fn detects_common_encodings() -> Result<(), QueryError> {
     let whole = Detection::Whole;
     assert_eq!(detected(CHINESE.as_bytes(), whole)?, expect("utf-8", true)?);
     assert_eq!(detected(b"a,b\n1,2\n", whole)?, expect("utf-8", true)?);
-    assert_eq!(detected(b"", whole)?, expect("utf-8", true)?);
     let bom = [b"\xef\xbb\xbf".as_slice(), CHINESE.as_bytes()].concat();
     assert_eq!(detected(&bom, whole)?, expect("utf-8", true)?);
     let utf16 = [b"\xff\xfe".as_slice(), &encode(CHINESE, "utf-16le")?].concat();

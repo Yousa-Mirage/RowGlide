@@ -88,8 +88,10 @@ impl Target {
     /// Parquet files and datasets pass through with no encoding. For CSV/TSV the
     /// encoding is detected (see `decoding::detect`) from the bytes `detection` covers;
     /// files small enough to sniff whole are always detected from every byte. Valid
-    /// UTF-8 is read in place; anything else is converted into a UTF-8 copy. Blocking
-    /// file I/O that may read the whole file; checks `cancel` between chunks.
+    /// UTF-8 is read in place; anything else is converted into a UTF-8 copy. A file with
+    /// no text but whitespace fails with `FileProblem::EmptyText` here, before DuckDB
+    /// would invent a `column0` for it. Blocking file I/O that may read the whole file;
+    /// checks `cancel` between chunks.
     fn decode(
         self,
         format: SourceFormat,
@@ -106,6 +108,12 @@ impl Target {
             detection
         };
         let detected = decoding::detect(&path, detection, cancel)?;
+        if detected.blank {
+            return Err(QueryError::Unreadable {
+                problem: FileProblem::EmptyText,
+                source: "the file holds no text but whitespace".into(),
+            });
+        }
         if detected.in_place {
             let encoding = SourceEncoding {
                 encoding: detected.encoding,

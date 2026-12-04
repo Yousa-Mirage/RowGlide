@@ -150,6 +150,10 @@ pub(crate) struct Detected {
     /// place. `false` for every other encoding and for UTF-8 with invalid bytes, which
     /// must be converted (invalid bytes become U+FFFD).
     pub(crate) in_place: bool,
+    /// The whole decompressed stream was read and, after any byte-order mark, holds
+    /// only ASCII whitespace (and NUL bytes, for UTF-16), so it has no header or rows.
+    /// Always `false` when only a sample was read.
+    pub(crate) blank: bool,
 }
 
 /// Detect the encoding of a delimited file from its decompressed bytes.
@@ -160,8 +164,9 @@ pub(crate) struct Detected {
 /// a UTF-8 byte-order mark, or with at least `MOSTLY_UTF8` valid multi-byte sequences
 /// per invalid one, is UTF-8 that needs converting. Anything else is guessed from byte
 /// statistics by `chardetng`, which favors the legacy encoding common for the language
-/// the text appears to be in (for example GBK for Simplified Chinese). Blocking; checks
-/// `cancel` between chunks.
+/// the text appears to be in (for example GBK for Simplified Chinese). Also reports
+/// whether the file is blank (see `Detected::blank`); UTF-16 files are read only until
+/// their first non-blank byte. Blocking; checks `cancel` between chunks.
 pub(crate) fn detect(
     path: &Path,
     detection: Detection,
@@ -171,12 +176,20 @@ pub(crate) fn detect(
     let mut detector = chardetng::EncodingDetector::new();
     let mut first = true;
     let mut bom = None;
+    let mut content = false;
     let complete = read_prefix(path, detection, cancel, |chunk| {
+        let mut text = chunk;
         if std::mem::take(&mut first) {
-            bom = Encoding::for_bom(chunk).map(|(encoding, _)| encoding);
-            if bom.is_some_and(|encoding| encoding != encoding_rs::UTF_8) {
-                return false;
-            }
+            let found = Encoding::for_bom(chunk);
+            bom = found.map(|(encoding, _)| encoding);
+            text = &chunk[found.map_or(0, |(_, length)| length)..];
+        }
+        let utf16 = bom.is_some_and(|encoding| encoding != encoding_rs::UTF_8);
+        content |= text
+            .iter()
+            .any(|byte| !(byte.is_ascii_whitespace() || (utf16 && *byte == 0)));
+        if utf16 {
+            return !content;
         }
         validator.feed(chunk);
         // `last` is never passed: the end of the stream is only known after this call.
@@ -187,12 +200,15 @@ pub(crate) fn detect(
         return Ok(Detected {
             encoding: TextEncoding::new(encoding),
             in_place: false,
+            blank: complete && !content,
         });
     }
+    let blank = complete && !content;
     if validator.valid(complete) {
         return Ok(Detected {
             encoding: TextEncoding::UTF_8,
             in_place: true,
+            blank,
         });
     }
     let encoding = if bom.is_some() || validator.mostly_valid() {
@@ -203,6 +219,7 @@ pub(crate) fn detect(
     Ok(Detected {
         encoding,
         in_place: false,
+        blank,
     })
 }
 

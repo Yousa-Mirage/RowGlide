@@ -194,6 +194,9 @@ pub enum FileProblem {
     CorruptCompression,
     /// The CSV delimiter, quoting or row structure could not be detected.
     CsvLayout,
+    /// A CSV/TSV file holds no text, or only whitespace (after decompression and any
+    /// byte-order mark), so it has neither a header nor rows.
+    EmptyText,
     /// CSV row `line` (1-based, counting the header) has more fields than the detected
     /// columns, or a column count the reader did not report; found after the inference
     /// sample. Reinspecting with `Backend::truncate_rows` drops the extra fields.
@@ -234,6 +237,7 @@ impl std::fmt::Display for FileProblem {
             Self::NotUtf8 => f.write_str("CSV file is not UTF-8 encoded"),
             Self::CorruptCompression => f.write_str("Compressed data is damaged or truncated"),
             Self::CsvLayout => f.write_str("Cannot detect the CSV structure"),
+            Self::EmptyText => f.write_str("CSV file is empty"),
             Self::CsvColumns { line } => {
                 write!(f, "CSV line {line} has a different number of columns")
             }

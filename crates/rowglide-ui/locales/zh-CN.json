@@ -269,6 +269,7 @@
       "corrupt_data": "Parquet 数据已损坏，无法读取这部分数据",
       "not_utf8": "文件中有不是 UTF-8 的字节，且无法识别出其他编码",
       "csv_layout": "无法识别 CSV 的分隔符或结构，文件可能不是文本 CSV",
+      "empty_text": "文件是空的：没有表头，也没有数据行",
       "csv_columns": "CSV 第 %{line} 行的列数多于表头",
       "csv_missing_columns": "CSV 第 %{line} 行的列数少于表头",
       "csv_value": "CSV 第 %{line} 行的值与按前面各行推断的列类型不符",

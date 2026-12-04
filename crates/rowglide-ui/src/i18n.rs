@@ -165,6 +165,7 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
         FileProblem::NotUtf8 => tr_string!("errors.file.not_utf8"),
         FileProblem::CorruptCompression => tr_string!("errors.file.corrupt_compression"),
         FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
+        FileProblem::EmptyText => tr_string!("errors.file.empty_text"),
         FileProblem::CsvColumns { line } => tr_string!("errors.file.csv_columns", line = line),
         FileProblem::CsvMissingColumns { line } => {
             tr_string!("errors.file.csv_missing_columns", line = line)
@@ -603,6 +604,7 @@ mod tests {
             FileProblem::NotUtf8,
             FileProblem::CorruptCompression,
             FileProblem::CsvLayout,
+            FileProblem::EmptyText,
             FileProblem::CsvColumns { line: 30_002 },
             FileProblem::CsvMissingColumns { line: 30_002 },
             FileProblem::CsvValue { line: 30_002 },

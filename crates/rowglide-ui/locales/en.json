@@ -269,6 +269,7 @@
       "corrupt_data": "Parquet data is damaged and cannot be read",
       "not_utf8": "The file contains bytes that are not valid UTF-8, and no other encoding could be detected for it",
       "csv_layout": "Cannot detect the CSV delimiter or structure; the file may not be a text CSV",
+      "empty_text": "The file is empty: it has no header and no rows",
       "csv_columns": "CSV line %{line} has more columns than the header",
       "csv_missing_columns": "CSV line %{line} has fewer columns than the header",
       "csv_value": "A value on CSV line %{line} does not match the column type inferred from earlier rows",

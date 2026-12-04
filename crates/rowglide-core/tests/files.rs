@@ -92,6 +92,45 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Empty and whitespace-only CSV/TSV files fail to open as `FileProblem::EmptyText`
+/// instead of opening as one invented `column0`; so does reloading a file emptied
+/// since. A header without rows still opens, with no rows.
+#[test]
+fn empty_text_files_are_rejected_at_open() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let empty = |result: Result<rowglide_core::Source, QueryError>| {
+        matches!(
+            result,
+            Err(QueryError::Unreadable {
+                problem: FileProblem::EmptyText,
+                ..
+            })
+        )
+    };
+    for (name, text) in [
+        ("empty.csv", ""),
+        ("blank.csv", "\n \r\n\t\n"),
+        ("bom.csv", "\u{feff}\n"),
+        ("empty.tsv", ""),
+    ] {
+        let path = temp.path().join(name);
+        fs::write(&path, text)?;
+        assert!(empty(backend.open(&path, Cancellation::default())), "{name}");
+    }
+    let path = temp.path().join("header.csv");
+    fs::write(&path, "a,b\n")?;
+    let source = backend.open(&path, Cancellation::default())?;
+    assert_eq!(source.schema.fields().len(), 2);
+    assert_eq!(
+        sql_row(&backend, &source, "SELECT count(*) FROM current_file")?,
+        ["0"]
+    );
+    fs::write(&path, "")?;
+    assert!(empty(backend.reload(source.id, Cancellation::default())));
+    Ok(())
+}
+
 /// DuckDB-only syntax runs as written: the validator only tokenizes, so nothing is
 /// rejected or rewritten before DuckDB, and trailing semicolons and comments are fine.
 #[test]
