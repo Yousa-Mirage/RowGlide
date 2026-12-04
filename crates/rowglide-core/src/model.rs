@@ -118,6 +118,12 @@ pub struct Source {
     /// rows include such rows, or by `Backend::truncate_rows`; `false` for Parquet,
     /// simulated sources and files whose sniffed rows are no longer than the header.
     pub truncated_rows: bool,
+    /// Delimited text only: scans accept lines (records) up to 1 GiB instead of the
+    /// engine's default limit of about 2 MB, with buffers sized to match, which makes
+    /// scans of large files slower and less parallel. Set at inspection when the sniffed
+    /// rows need it, or by `Backend::read_long_lines`; `false` for Parquet, simulated
+    /// sources and files whose lines fit the default limit.
+    pub long_lines: bool,
 }
 
 /// A character encoding delimited text can be decoded from.

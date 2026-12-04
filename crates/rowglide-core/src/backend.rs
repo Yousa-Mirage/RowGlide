@@ -196,6 +196,18 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::TruncateRows).into())
     }
 
+    /// After a scan reported `FileProblem::CsvLongLine`, reinspect a CSV/TSV source with
+    /// lines up to 1 GiB allowed, keeping its ID like `reload`.
+    ///
+    /// The returned `Source::long_lines` is true. Types are inferred again; text columns,
+    /// the encoding detection scope and handling of short and long rows are kept, and
+    /// later reloads keep the raised limit. Memory grows by several times the longest
+    /// line while it is read. Blocking: sniffs the file off the GUI thread. Backends
+    /// without delimited text return `Operation::ReadLongLines` as unsupported.
+    fn read_long_lines(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::ReadLongLines).into())
+    }
+
     /// Read the complete logical schema, with recorded physical types, on a background worker.
     ///
     /// Formats without schema metadata (such as CSV) and fixture backends return

@@ -194,7 +194,13 @@ impl FileSource {
             relation: format!(
                 "SELECT {} FROM {}",
                 projection(visible(self.columns.as_deref(), self.csv.as_ref())),
-                reader(&self.target, self.info.format, self.typing(), self.ragged())
+                reader(
+                    &self.target,
+                    self.info.format,
+                    self.typing(),
+                    self.ragged(),
+                    self.lines()
+                )
             ),
             tie_break: sql::TieBreak::FilePosition,
         }
@@ -216,13 +222,19 @@ impl FileSource {
         self.csv.as_ref().map_or(Ragged::Strict, |csv| csv.ragged)
     }
 
+    /// Longest line scans accept (see `CsvLayout::lines`); `Default` for Parquet.
+    fn lines(&self) -> Lines {
+        self.csv.as_ref().map_or(Lines::Default, |csv| csv.lines)
+    }
+
     /// How inspecting this source again reads it: with its current text columns,
-    /// encoding detection scope and handling of short and long rows.
+    /// encoding detection scope, handling of short and long rows and line limit.
     fn rereading(&self) -> Reading {
         Reading {
             text: self.text_columns.clone(),
             detection: self.detection,
             ragged: self.ragged(),
+            lines: self.lines(),
         }
     }
 
@@ -324,17 +336,21 @@ struct Reading {
     /// The least lenient handling of short and long rows to use, even if the sniffed
     /// rows do not need it (see `infer_types`, which may choose a more lenient one).
     ragged: Ragged,
+    /// The lowest line limit to use, raised by `infer_types` when the sniffed rows
+    /// need it.
+    lines: Lines,
 }
 
 impl Reading {
     /// How a newly opened file is read: no text columns, encoding detected from a
-    /// sample (or every byte of small files), short and long rows handled only if the
-    /// sniffed rows need it.
+    /// sample (or every byte of small files), short and long rows and long lines
+    /// handled only if the sniffed rows need it.
     fn opening() -> Self {
         Self {
             text: Arc::from([]),
             detection: Detection::Sample,
             ragged: Ragged::Strict,
+            lines: Lines::Default,
         }
     }
 }
@@ -378,6 +394,7 @@ impl DuckDbBackend {
             text,
             detection,
             ragged,
+            lines,
         } = reading;
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -402,7 +419,8 @@ impl DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let Inspected { schema, csv, text } = read_schema(conn, &target, format, &text, ragged)?;
+        let Inspected { schema, csv, text } =
+            read_schema(conn, &target, format, &text, ragged, lines)?;
         let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
@@ -474,6 +492,7 @@ impl DuckDbBackend {
             truncated_rows: csv
                 .as_ref()
                 .is_some_and(|csv| csv.ragged == Ragged::Truncate),
+            long_lines: csv.as_ref().is_some_and(|csv| csv.lines == Lines::Long),
         };
         let file = Some(FileSource {
             info: info.clone(),
@@ -550,17 +569,21 @@ pub(super) fn register(
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     bind_paths(conn, target.files())?;
-    let (typing, ragged) = match csv {
+    let (typing, ragged, lines) = match csv {
         Some(csv) => {
             bind_types(conn, &csv.types)?;
-            (Typing::Fixed, csv.ragged)
+            (Typing::Fixed, csv.ragged, csv.lines)
         }
-        None => (Typing::Sniff { whole: false }, Ragged::Strict),
+        None => (
+            Typing::Sniff { whole: false },
+            Ragged::Strict,
+            Lines::Default,
+        ),
     };
     Ok(conn.execute_batch(&format!(
         "CREATE TEMP VIEW current_file AS SELECT {} FROM {}",
         projection(visible(columns, csv)),
-        reader(target, format, typing, ragged)
+        reader(target, format, typing, ragged, lines)
     ))?)
 }
 
@@ -603,6 +626,34 @@ const SAMPLE_ROWS: u32 = 20_480;
 /// by the next pass.
 const REJECTS_PER_PASS: u32 = 10_000;
 
+/// Longest delimited-text line (record) `Lines::Long` scans accept, in bytes: 1 GiB
+/// instead of DuckDB's default of 2,000,000, so files with very large fields
+/// (documents, JSON, base64) open. The cap keeps a malformed file, such as one whose
+/// unclosed quote turns the rest of the file into one field, failing with
+/// `FileProblem::CsvLongLine` instead of buffering the whole file.
+const MAX_LINE_BYTES: u64 = 1 << 30;
+
+/// Read buffer of `Lines::Long` scans, in bytes. DuckDB requires buffers larger than the
+/// line limit and otherwise sizes them at 16 times it, which would allocate 16 GiB
+/// buffers for compressed files; just above the limit keeps memory at several times
+/// the longest line.
+const LONG_LINE_BUFFER_BYTES: u64 = MAX_LINE_BYTES + (1 << 20);
+
+/// Longest delimited-text line (record) scans accept.
+///
+/// DuckDB sizes its read buffers from the line limit, and a file is split into buffers
+/// for parallel scans, so a raised limit costs every scan of the file: larger buffers,
+/// fewer threads, and whole-buffer allocations for compressed files. Only files with
+/// such lines use it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Lines {
+    /// DuckDB's default limit (2,000,000 bytes) and buffers. Longer lines fail scans
+    /// with `FileProblem::CsvLongLine`.
+    Default,
+    /// Lines up to `MAX_LINE_BYTES`, in buffers of `LONG_LINE_BUFFER_BYTES`.
+    Long,
+}
+
 /// How a delimited-text reader obtains its column types. Parquet ignores it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Typing {
@@ -622,11 +673,18 @@ pub(super) enum Typing {
 ///
 /// Parquet uses `read_parquet`, with Hive partition columns only for partitioned
 /// datasets. CSV detects its dialect and TSV forces a tab delimiter; both decompress
-/// `.gz` / `.zst` by file name, take their types as `typing` says and treat rows of
-/// another width as `ragged` says. Padded scans run on one thread, because DuckDB's
-/// parallel reader rejects padding as soon as it meets a quoted field containing a
-/// newline. Parquet ignores `ragged`.
-fn reader(target: &Target, format: SourceFormat, typing: Typing, ragged: Ragged) -> String {
+/// `.gz` / `.zst` by file name, take their types as `typing` says, treat rows of
+/// another width as `ragged` says and accept lines as long as `lines` allows. Padded
+/// scans run on one thread, because DuckDB's parallel reader rejects padding as soon
+/// as it meets a quoted field containing a newline. Parquet ignores `ragged` and
+/// `lines`.
+fn reader(
+    target: &Target,
+    format: SourceFormat,
+    typing: Typing,
+    ragged: Ragged,
+    lines: Lines,
+) -> String {
     let delimiter = match format {
         SourceFormat::Parquet => {
             let hive = target
@@ -655,7 +713,21 @@ fn reader(target: &Target, format: SourceFormat, typing: Typing, ragged: Ragged)
         Ragged::Pad => ", null_padding = true, parallel = false",
         Ragged::Truncate => ", null_padding = true, parallel = false, strict_mode = false",
     };
-    format!("read_csv(getvariable('source_paths'){delimiter}, {typing}{ragged})")
+    format!(
+        "read_csv(getvariable('source_paths'){delimiter}, {typing}{ragged}{})",
+        line_options(lines)
+    )
+}
+
+/// `read_csv` options, each with a leading comma, for the line limit `lines`; empty
+/// for DuckDB's defaults.
+fn line_options(lines: Lines) -> String {
+    match lines {
+        Lines::Default => String::new(),
+        Lines::Long => {
+            format!(", max_line_size = {MAX_LINE_BYTES}, buffer_size = {LONG_LINE_BUFFER_BYTES}")
+        }
+    }
 }
 
 /// Whether a delimited file is small enough to infer its types from every row.
@@ -697,6 +769,8 @@ pub(super) struct CsvLayout {
     /// `Ragged::Truncate` only: the header's columns, which scans select. `None`
     /// otherwise.
     pub(super) header: Option<Arc<[String]>>,
+    /// Longest line scans accept.
+    pub(super) lines: Lines,
 }
 
 /// Column layout fixed for a delimited file by `infer_types`.
@@ -726,6 +800,9 @@ struct FixedTypes {
 /// pads. Irregular rows after the sniffed rows are left to the
 /// `pad_rows` and `truncate_rows` repairs.
 ///
+/// Sniffs use the `lines` limit; when a sniffed line is longer than the default limit,
+/// the whole inference runs again with `Lines::Long`.
+///
 /// Returns DuckDB type names for every sniffed column in order, with columns named in
 /// `text` replaced by `VARCHAR`, plus those names in file order (names absent from the
 /// file are dropped).
@@ -735,11 +812,34 @@ fn infer_types(
     format: SourceFormat,
     text: &[String],
     ragged: Ragged,
+    lines: Lines,
+) -> Result<FixedTypes, QueryError> {
+    match infer_layout(conn, target, format, text, ragged, lines) {
+        Err(error) if lines == Lines::Default && line_too_long(&error) => {
+            infer_layout(conn, target, format, text, ragged, Lines::Long)
+        }
+        result => result,
+    }
+}
+
+/// Whether `error` is DuckDB's report of a line longer than the reader's limit.
+fn line_too_long(error: &QueryError) -> bool {
+    error.to_string().contains("Maximum line size")
+}
+
+/// One attempt of `infer_types` with the line limit `lines`.
+fn infer_layout(
+    conn: &Connection,
+    target: &Target,
+    format: SourceFormat,
+    text: &[String],
+    ragged: Ragged,
+    lines: Lines,
 ) -> Result<FixedTypes, QueryError> {
     let describe = |whole: bool, ragged: Ragged| -> Result<Vec<(String, String)>, duckdb::Error> {
         conn.prepare(&format!(
             "SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM {})",
-            reader(target, format, Typing::Sniff { whole }, ragged)
+            reader(target, format, Typing::Sniff { whole }, ragged, lines)
         ))?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect()
@@ -778,7 +878,7 @@ fn infer_types(
         // An empty trailing header field (a delimiter ending the header line) gets a
         // generated name too; only columns past the header's real fields are extra.
         // Unreadable header fields keep the name-based width.
-        if let Ok(fields) = header_fields(conn, format) {
+        if let Ok(fields) = header_fields(conn, format, lines) {
             width = width.max(fields);
         }
     }
@@ -809,6 +909,7 @@ fn infer_types(
             types: types.into(),
             ragged,
             header,
+            lines,
         },
         text: applied.into(),
     })
@@ -836,7 +937,11 @@ fn header_width(columns: &[(String, String)]) -> usize {
 /// padding is NULL; UNPIVOT then counts the non-NULL fields. Distinguishes an empty
 /// trailing header field, which DuckDB names like a generated column, from columns a
 /// padded sniff added for longer rows. Requires `bind_paths` first.
-fn header_fields(conn: &Connection, format: SourceFormat) -> Result<usize, duckdb::Error> {
+fn header_fields(
+    conn: &Connection,
+    format: SourceFormat,
+    lines: Lines,
+) -> Result<usize, duckdb::Error> {
     let delimiter = match format {
         SourceFormat::Tsv => ", delim = '\\t'",
         SourceFormat::Csv | SourceFormat::Parquet => "",
@@ -845,8 +950,9 @@ fn header_fields(conn: &Connection, format: SourceFormat) -> Result<usize, duckd
         &format!(
             "SELECT count(*) FROM (UNPIVOT (SELECT * FROM read_csv(getvariable('source_paths')\
              {delimiter}, header = false, all_varchar = true, null_padding = true, \
-             parallel = false, sample_size = {SAMPLE_ROWS}, nullstr = 'rowglide:no-null') \
-             LIMIT 1) ON COLUMNS(*) INTO NAME name VALUE value)"
+             parallel = false, sample_size = {SAMPLE_ROWS}, nullstr = 'rowglide:no-null'{}) \
+             LIMIT 1) ON COLUMNS(*) INTO NAME name VALUE value)",
+            line_options(lines)
         ),
         [],
         |row| row.get(0),
@@ -901,7 +1007,8 @@ struct Inspected {
 ///
 /// Delimited text first fixes its column types with `infer_types`, reading `text`
 /// columns as VARCHAR and handling short and long rows at least as leniently as
-/// `ragged`. Datasets with several parts must first pass `check_schemas`.
+/// `ragged` and accepting lines at least as long as `lines` allows. Datasets with
+/// several parts must first pass `check_schemas`.
 /// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
 /// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
 /// error kept as `source`, wrapped with the failing part for datasets; other failures,
@@ -912,10 +1019,12 @@ fn read_schema(
     format: SourceFormat,
     text: &[String],
     ragged: Ragged,
+    lines: Lines,
 ) -> Result<Inspected, QueryError> {
     let read = || -> Result<Inspected, QueryError> {
         let (csv, text) = if format.is_delimited() {
-            let FixedTypes { layout, text } = infer_types(conn, target, format, text, ragged)?;
+            let FixedTypes { layout, text } =
+                infer_types(conn, target, format, text, ragged, lines)?;
             (Some(layout), text)
         } else {
             (None, Arc::from([]))
@@ -958,7 +1067,7 @@ fn failing_columns(
         let names = {
             let mut statement = conn.prepare(&format!(
                 "SELECT column_name FROM (DESCRIBE SELECT * FROM {})",
-                reader(&file.target, format, Typing::Fixed, csv.ragged)
+                reader(&file.target, format, Typing::Fixed, csv.ragged, csv.lines)
             ))?;
             statement
                 .query_map([], |row| row.get::<_, String>(0))?
@@ -967,7 +1076,7 @@ fn failing_columns(
         let pass = format!(
             "SELECT count(COLUMNS(*)) FROM (SELECT {} FROM {})",
             projection(visible(file.columns.as_deref(), Some(csv))),
-            reader(&file.target, format, Typing::Rejects, csv.ragged)
+            reader(&file.target, format, Typing::Rejects, csv.ragged, csv.lines)
         );
         let mut found = Vec::new();
         loop {
@@ -1157,6 +1266,8 @@ fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<Fil
             }
         } else if first.starts_with("Conversion Error:") {
             FileProblem::CsvValue { line }
+        } else if message.contains("Maximum line size") {
+            FileProblem::CsvLongLine { line }
         } else {
             FileProblem::CsvRow { line }
         });
@@ -1310,7 +1421,8 @@ impl Backend for DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &target, format, &[], Ragged::Strict)?.schema;
+        let schema =
+            read_schema(conn, &target, format, &[], Ragged::Strict, Lines::Default)?.schema;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -1425,6 +1537,20 @@ impl Backend for DuckDbBackend {
         let reading = Reading {
             ragged: current.ragged.max(Ragged::Pad),
             ..current
+        };
+        self.inspect(&file.path, cancel, Some(source), file.columns, reading)
+    }
+
+    /// Reinspect a CSV/TSV source with lines up to `MAX_LINE_BYTES` accepted, committing
+    /// like `reload` (same ID, schema revision bumped, text columns, encoding detection
+    /// and handling of short and long rows kept). Types are inferred again; later
+    /// reinspections keep the raised limit, and scans use larger buffers (see `Lines`).
+    /// Parquet sources report `Operation::ReadLongLines` as unsupported.
+    fn read_long_lines(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        let file = self.delimited(source, Operation::ReadLongLines)?;
+        let reading = Reading {
+            lines: Lines::Long,
+            ..file.rereading()
         };
         self.inspect(&file.path, cancel, Some(source), file.columns, reading)
     }
@@ -1671,6 +1797,12 @@ mod tests {
         assert_eq!(
             csv("Invalid Input Error: CSV Error on Line: 9\nValue with unterminated quote found."),
             Some(FileProblem::CsvRow { line: 9 })
+        );
+        assert_eq!(
+            csv(
+                "Invalid Input Error: CSV Error on Line: 30002\nOriginal Line: 30000,yyy\nMaximum line size of 2000000 bytes exceeded. Actual Size:2500008 bytes."
+            ),
+            Some(FileProblem::CsvLongLine { line: 30_002 })
         );
         assert_eq!(
             csv(

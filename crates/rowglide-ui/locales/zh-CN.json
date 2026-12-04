@@ -68,6 +68,7 @@
     "padded_title": "部分行缺少列",
     "padded": "部分行的列数少于表头，缺少的列现在显示为 NULL。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
     "truncating": "正在重新读取文件，丢弃超出表头的字段…",
+    "long_lines": "正在重新读取文件，允许超长行…",
     "truncated_title": "部分行的字段多于表头",
     "truncated": "%{names} 中有些行的字段多于表头，多出的值已丢弃，只显示表头中的列。",
     "view_reset": "浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
@@ -273,6 +274,7 @@
       "csv_columns": "CSV 第 %{line} 行的列数多于表头",
       "csv_missing_columns": "CSV 第 %{line} 行的列数少于表头",
       "csv_value": "CSV 第 %{line} 行的值与按前面各行推断的列类型不符",
+      "csv_long_line": "CSV 第 %{line} 行超过 1 GiB 的行长度上限，可能有未闭合的引号",
       "csv_row": "CSV 第 %{line} 行无法解析，可能有未闭合的引号",
       "corrupt_compression": "压缩数据已损坏或不完整"
     },
@@ -306,7 +308,8 @@
       "row_unavailable": "该结果行不可用",
       "detect_encoding_unsupported": "此文件不能检测编码",
       "pad_rows_unsupported": "此文件不能把缺少的列读为空值",
-      "truncate_rows_unsupported": "此文件不能丢弃多出的字段"
+      "truncate_rows_unsupported": "此文件不能丢弃多出的字段",
+      "read_long_lines_unsupported": "此文件不能放宽行长度上限"
     },
     "limit": {
       "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",

@@ -171,6 +171,9 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
             tr_string!("errors.file.csv_missing_columns", line = line)
         }
         FileProblem::CsvValue { line } => tr_string!("errors.file.csv_value", line = line),
+        FileProblem::CsvLongLine { line } => {
+            tr_string!("errors.file.csv_long_line", line = line)
+        }
         FileProblem::CsvRow { line } => tr_string!("errors.file.csv_row", line = line),
     }
 }
@@ -281,6 +284,9 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         }
         RequestError::Unsupported(Operation::TruncateRows) => {
             tr_string!("errors.request.truncate_rows_unsupported")
+        }
+        RequestError::Unsupported(Operation::ReadLongLines) => {
+            tr_string!("errors.request.read_long_lines_unsupported")
         }
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
@@ -561,6 +567,7 @@ mod tests {
             RequestError::Unsupported(Operation::DetectEncoding),
             RequestError::Unsupported(Operation::PadRows),
             RequestError::Unsupported(Operation::TruncateRows),
+            RequestError::Unsupported(Operation::ReadLongLines),
             RequestError::NotAFile,
             RequestError::UnsupportedFormat,
             RequestError::NonUtf8Path,
@@ -608,6 +615,7 @@ mod tests {
             FileProblem::CsvColumns { line: 30_002 },
             FileProblem::CsvMissingColumns { line: 30_002 },
             FileProblem::CsvValue { line: 30_002 },
+            FileProblem::CsvLongLine { line: 30_002 },
             FileProblem::CsvRow { line: 30_002 },
         ] {
             let text = super::query_error(&QueryError::Unreadable {

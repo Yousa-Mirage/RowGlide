@@ -134,6 +134,100 @@ fn empty_text_files_are_rejected_at_open() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Fields larger than DuckDB's default 2 MB line limit open, browse and query, in
+/// strict files and in padded ones (which read on one thread): the sniff meets the
+/// long line and inspection switches to long lines. Ordinary files keep the default.
+#[test]
+fn fields_past_two_megabytes_are_read() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let field = "y".repeat(2_500_000);
+    for (name, text, padded) in [
+        ("big.csv", format!("id,doc\n1,\"{field}\"\n2,x\n"), false),
+        ("big_short.csv", format!("id,doc\n1,\"{field}\"\n2\n"), true),
+    ] {
+        let path = temp.path().join(name);
+        fs::write(&path, text)?;
+        let source = backend.open(&path, Cancellation::default())?;
+        assert_eq!(source.null_padding, padded, "{name}");
+        assert!(source.long_lines, "{name}");
+        assert_eq!(
+            sql_row(
+                &backend,
+                &source,
+                "SELECT count(*), max(length(doc)) FROM current_file"
+            )?,
+            ["2", "2500000"],
+            "{name}"
+        );
+        assert_eq!(browse_lines(&backend, &source, "")?.len(), 2, "{name}");
+    }
+    let path = temp.path().join("plain.csv");
+    fs::write(&path, "id,doc\n1,x\n")?;
+    assert!(!backend.open(&path, Cancellation::default())?.long_lines);
+    Ok(())
+}
+
+/// A line past the default limit after the sniffed rows of a file too large to sniff
+/// whole fails scans as `CsvLongLine`; `read_long_lines` rereads the file with the
+/// raised limit, keeping its ID, and reloads keep it. Parquet cannot be reread so.
+#[test]
+fn late_long_lines_are_read_on_request() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let padding = "p".repeat(600);
+    let rows = (0..30_000)
+        .map(|i| format!("{i},{padding}\n"))
+        .collect::<String>();
+    let path = temp.path().join("late.csv");
+    let long = "y".repeat(2_500_000);
+    fs::write(&path, format!("id,doc\n{rows}30000,{long}\n30001,z\n"))?;
+    let source = backend.open(&path, Cancellation::default())?;
+    assert!(!source.long_lines);
+    let error = scan_error(&backend, &path, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable {
+                problem: FileProblem::CsvLongLine { .. },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let long_lines = backend.read_long_lines(source.id, Cancellation::default())?;
+    assert_eq!(long_lines.id, source.id);
+    assert_eq!(long_lines.schema_revision, source.schema_revision + 1);
+    assert!(long_lines.long_lines);
+    assert_eq!(
+        sql_row(
+            &backend,
+            &long_lines,
+            "SELECT count(*), max(length(doc)) FROM current_file"
+        )?,
+        ["30002", "2500000"]
+    );
+    assert!(
+        backend
+            .reload(source.id, Cancellation::default())?
+            .long_lines
+    );
+
+    let parquet = temp.path().join("plain.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
+        [parquet.to_string_lossy().as_ref()],
+    )?;
+    let parquet = backend.open(&parquet, Cancellation::default())?;
+    assert!(matches!(
+        backend.read_long_lines(parquet.id, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::ReadLongLines)
+        ))
+    ));
+    Ok(())
+}
+
 /// DuckDB-only syntax runs as written: the validator only tokenizes, so nothing is
 /// rejected or rewritten before DuckDB, and trailing semicolons and comments are fine.
 #[test]

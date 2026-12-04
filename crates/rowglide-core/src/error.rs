@@ -28,6 +28,8 @@ pub enum Operation {
     PadRows,
     /// Rereading a delimited-text file with rows longer than the header truncated.
     TruncateRows,
+    /// Rereading a delimited-text file with lines longer than the default limit allowed.
+    ReadLongLines,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -217,6 +219,13 @@ pub enum FileProblem {
         /// File line reported by the reader.
         line: u64,
     },
+    /// CSV `line` is longer than the line limit scans use; found after the inference
+    /// sample, or longer than even the raised limit. Reinspecting with
+    /// `Backend::read_long_lines` raises the limit.
+    CsvLongLine {
+        /// File line reported by the reader.
+        line: u64,
+    },
     /// CSV `line` cannot be parsed for another reason, such as broken quoting.
     CsvRow {
         /// File line reported by the reader.
@@ -248,6 +257,7 @@ impl std::fmt::Display for FileProblem {
                 f,
                 "CSV line {line} has a value that does not match its column type"
             ),
+            Self::CsvLongLine { line } => write!(f, "CSV line {line} is too long"),
             Self::CsvRow { line } => write!(f, "CSV line {line} cannot be parsed"),
         }
     }

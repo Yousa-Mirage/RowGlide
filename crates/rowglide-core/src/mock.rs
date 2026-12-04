@@ -53,6 +53,7 @@ impl Backend for MockBackend {
                 encoding: None,
                 null_padding: false,
                 truncated_rows: false,
+                long_lines: false,
             },
             Source {
                 id: 1,
@@ -68,6 +69,7 @@ impl Backend for MockBackend {
                 encoding: None,
                 null_padding: false,
                 truncated_rows: false,
+                long_lines: false,
             },
             Source {
                 id: 2,
@@ -83,6 +85,7 @@ impl Backend for MockBackend {
                 encoding: None,
                 null_padding: false,
                 truncated_rows: false,
+                long_lines: false,
             },
         ]
     }

@@ -87,6 +87,7 @@ impl Backend for OpeningBackend {
             truncated_rows: path
                 .file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with("long")),
+            long_lines: false,
         };
         files.push((path.to_owned(), source.clone()));
         Ok(source)

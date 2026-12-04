@@ -49,6 +49,11 @@ struct ReloadBackend {
     long_rows: AtomicBool,
     /// Number of row truncations requested.
     truncations: AtomicUsize,
+    /// True makes every query fail as a line longer than the line limit, until long
+    /// lines are allowed.
+    long_line: AtomicBool,
+    /// Number of long-line rereads requested.
+    long_line_reads: AtomicUsize,
 }
 
 /// GBK, which the fixture's detection finds.
@@ -78,6 +83,7 @@ impl Backend for ReloadBackend {
                 }),
                 null_padding: self.padded.load(Ordering::Relaxed),
                 truncated_rows: false,
+                long_lines: false,
                 ..source
             })
             .collect()
@@ -151,11 +157,22 @@ impl Backend for ReloadBackend {
         Ok(file)
     }
 
+    /// Count the request, stop `long_line` failures and report the source as allowing
+    /// long lines. Fails like `reload` when `fail` is set.
+    fn read_long_lines(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.long_line_reads.fetch_add(1, Ordering::Relaxed);
+        let mut file = self.reload(source, cancel)?;
+        self.long_line.store(false, Ordering::Relaxed);
+        file.long_lines = true;
+        Ok(file)
+    }
+
     /// Count dispatches to verify changed tabs never start another query; while
     /// `misfit` is set, fail like a CSV scan meeting a value of the wrong type, and
     /// while `not_utf8` is set, like one meeting text that is not UTF-8, and while
     /// `short_rows` is set, like one meeting a row with missing columns, and while
-    /// `long_rows` is set, like one meeting a row with extra fields.
+    /// `long_rows` is set, like one meeting a row with extra fields, and while
+    /// `long_line` is set, like one meeting a line past the line limit.
     fn query(
         &self,
         query: Query,
@@ -184,6 +201,12 @@ impl Backend for ReloadBackend {
             return Err(QueryError::Unreadable {
                 problem: FileProblem::CsvColumns { line: 11 },
                 source: "long row fixture".into(),
+            });
+        }
+        if self.long_line.load(Ordering::Relaxed) {
+            return Err(QueryError::Unreadable {
+                problem: FileProblem::CsvLongLine { line: 13 },
+                source: "long line fixture".into(),
             });
         }
         MockBackend.query(query, cancel)
@@ -546,6 +569,36 @@ async fn browse_long_rows_are_truncated(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// A Browse page meeting a line past the line limit rereads the source with long
+/// lines allowed and loads the page, without a dialog since no value changes.
+#[gpui_kit::test]
+async fn browse_long_lines_are_allowed(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                long_line: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            fixture.view.read(cx).current().source.long_lines
+        })
+        .await;
+        settle(cx, &fixture).await;
+        assert_eq!(fixture.backend.long_line_reads.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert!(!view.error, "{}", view.status);
+            assert!(view.table.read(cx).delegate().has_result());
+            assert!(!window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// A source that already pads short rows is not padded again: the scan failure is
 /// shown instead, without a dialog.
 #[gpui_kit::test]
@@ -636,6 +689,10 @@ fn repairs_match_their_scan_failures() {
     assert_eq!(
         repair_for(&unreadable(FileProblem::CsvColumns { line: 3 })),
         Some(Repair::Truncation)
+    );
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::CsvLongLine { line: 3 })),
+        Some(Repair::LongLines)
     );
     assert_eq!(
         repair_for(&unreadable(FileProblem::CsvRow { line: 3 })),

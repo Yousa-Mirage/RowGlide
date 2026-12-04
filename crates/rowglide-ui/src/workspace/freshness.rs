@@ -153,14 +153,14 @@ impl Workspace {
     /// text; `Repair::Encoding` detects the encoding again from every byte after text
     /// past the opening sample turned out not to be UTF-8; `Repair::Padding` reads rows
     /// with fewer fields than the header with NULL in the missing columns;
-    /// `Repair::Truncation` drops fields past the header from longer rows. Each runs
-    /// through the
-    /// reload lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft),
-    /// a fresh Browse page loads and a warning dialog explains the change. When nothing
-    /// changes, or the active tab is not an unchanged delimited source that is free to
-    /// reinspect (for encodings: one read as UTF-8; for padding or truncation: one not
-    /// padding or truncating yet), the scan failure from
-    /// `trigger` is reported as before.
+    /// `Repair::Truncation` drops fields past the header from longer rows;
+    /// `Repair::LongLines` raises the line limit. Each runs through the reload
+    /// lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft), a fresh
+    /// Browse page loads and, for repairs that change what the data shows, a warning
+    /// dialog explains the change. When nothing changes, or the active tab is not an
+    /// unchanged delimited source that is free to reinspect (for encodings: one read as
+    /// UTF-8; for padding, truncation or long lines: one not doing so yet), the scan
+    /// failure from `trigger` is reported as before.
     pub(super) fn repair(
         &mut self,
         repair: Repair,
@@ -180,6 +180,7 @@ impl Workspace {
                             .is_some_and(|encoding| encoding.encoding.is_utf8()),
                         Repair::Padding => !tab.source.null_padding,
                         Repair::Truncation => !tab.source.truncated_rows,
+                        Repair::LongLines => !tab.source.long_lines,
                     }
             });
         if eligible {
@@ -216,6 +217,8 @@ impl Workspace {
             Pad,
             /// `Backend::truncate_rows`.
             Truncate,
+            /// `Backend::read_long_lines`.
+            LongLines,
         }
         let (call, status) = match &cause {
             Reinspect::Reload => (Call::Reload, None),
@@ -223,6 +226,7 @@ impl Workspace {
             Reinspect::Repair(Repair::Encoding, _) => (Call::Redetect, Some("files.redetecting")),
             Reinspect::Repair(Repair::Padding, _) => (Call::Pad, Some("files.padding")),
             Reinspect::Repair(Repair::Truncation, _) => (Call::Truncate, Some("files.truncating")),
+            Reinspect::Repair(Repair::LongLines, _) => (Call::LongLines, Some("files.long_lines")),
         };
         self.reload.source = Some(source);
         self.reload.revision += 1;
@@ -240,6 +244,7 @@ impl Workspace {
                         Call::Redetect => backend.redetect_encoding(source, worker_cancel),
                         Call::Pad => backend.pad_rows(source, worker_cancel),
                         Call::Truncate => backend.truncate_rows(source, worker_cancel),
+                        Call::LongLines => backend.read_long_lines(source, worker_cancel),
                     }
                 })
                 .await;
@@ -300,6 +305,14 @@ impl Workspace {
                             let name = source.name.clone();
                             this.replace_source(index, source, true, window, cx);
                             show_truncated(&[name], true, window, cx);
+                        } else {
+                            this.report_repair_failure(index, trigger, None, cx);
+                        }
+                    }
+                    (Ok(source), Reinspect::Repair(Repair::LongLines, trigger)) => {
+                        // Only the line limit changes, not the data shown: no dialog.
+                        if source.long_lines && !this.tabs[index].source.long_lines {
+                            this.replace_source(index, source, true, window, cx);
                         } else {
                             this.report_repair_failure(index, trigger, None, cx);
                         }
@@ -424,6 +437,8 @@ pub(super) enum Repair {
     Padding,
     /// A row had more fields than the header: drop the fields past the header.
     Truncation,
+    /// A line was longer than the default line limit: raise the limit.
+    LongLines,
 }
 
 /// The scan whose failure started a repair.
@@ -440,8 +455,8 @@ pub(super) struct RepairRequested(pub(super) Repair);
 impl EventEmitter<RepairRequested> for Workspace {}
 
 /// The repair that can fix a scan failing with `error`, if any: a CSV/TSV value that
-/// does not fit its inferred column type, text that is not valid UTF-8, or a row with
-/// fewer or more fields than the header.
+/// does not fit its inferred column type, text that is not valid UTF-8, a row with
+/// fewer or more fields than the header, or a line longer than the line limit.
 pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
     match error {
         QueryError::Unreadable {
@@ -460,6 +475,10 @@ pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
             problem: FileProblem::CsvColumns { .. },
             ..
         } => Some(Repair::Truncation),
+        QueryError::Unreadable {
+            problem: FileProblem::CsvLongLine { .. },
+            ..
+        } => Some(Repair::LongLines),
         _ => None,
     }
 }

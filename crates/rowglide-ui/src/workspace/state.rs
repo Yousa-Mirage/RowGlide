@@ -512,6 +512,7 @@ mod tests {
             encoding: None,
             null_padding: false,
             truncated_rows: false,
+            long_lines: false,
         })
     }
 
