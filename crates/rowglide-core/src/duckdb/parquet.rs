@@ -10,15 +10,23 @@ use crate::{Cancellation, ParquetSummary, QueryError, SchemaRow};
 const MAX_SCHEMA_BYTES: usize = 8 * 1024 * 1024;
 use duckdb::Connection;
 
-/// Read footer row counts and file properties without scanning data or running COUNT.
+/// Read footer row counts and file properties of every bound part without scanning
+/// data or running COUNT.
+///
+/// Sums rows and bytes over the `source_paths` list. The producer is reported only when
+/// every part records the same one; the format version is the highest among parts.
 /// Caller supplies the Arrow top-level column count; nested leaf counts are distinct.
 pub(super) fn summary(
     conn: &Connection,
     columns: usize,
 ) -> Result<(usize, ParquetSummary), QueryError> {
     let (rows, size, created_by, version): (i64, i64, Option<String>, i64) = conn.query_row(
-        "SELECT num_rows, file_size_bytes, created_by, format_version FROM parquet_file_metadata(getvariable('source_path'))",
-        [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        "SELECT sum(num_rows)::BIGINT, sum(file_size_bytes)::BIGINT, \
+         CASE WHEN count(DISTINCT created_by) = 1 AND count(created_by) = count(*) \
+         THEN any_value(created_by) END, max(format_version) \
+         FROM parquet_file_metadata(getvariable('source_paths'))",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let invalid =
         || QueryError::Format("Parquet footer contains an unsupported count or size".into());

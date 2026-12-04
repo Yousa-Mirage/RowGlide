@@ -227,6 +227,15 @@
     "open_many": "%{count} files could not be opened",
     "open_more": "…and %{count} more",
     "reload_one": "Cannot reload %{name}",
+    "dataset": {
+      "no_parquet": "The folder contains no Parquet files",
+      "delta": "Delta Lake tables are not supported; reading their part files directly may include deleted data",
+      "iceberg": "Iceberg tables are not supported; reading their part files directly may include deleted data",
+      "directory": "Subfolder %{path} is not a key=value partition, so the folder cannot be opened as one dataset",
+      "partitions": "%{path} uses different partition folders than the other parts",
+      "schema": "%{part} has a different schema than %{reference}, so the parts cannot be read together",
+      "part": "Part %{part}: %{error}"
+    },
     "file": {
       "not_found": "File not found or has been moved",
       "permission_denied": "No permission to read this file",
@@ -265,6 +274,7 @@
       "row_unavailable": "This result row is unavailable"
     },
     "limit": {
+      "dataset_parts": "The folder contains more than %{parts} Parquet files",
       "page": "The page exceeds the %{mib} MiB memory budget; reduce Limit and try again",
       "batch": "A result batch exceeds the %{mib} MiB memory budget; select fewer or smaller values",
       "metadata": "The schema exceeds the %{mib} MiB metadata budget",

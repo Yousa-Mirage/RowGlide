@@ -227,6 +227,15 @@
     "open_many": "%{count} 个文件无法打开",
     "open_more": "另有 %{count} 个文件",
     "reload_one": "无法重新加载 %{name}",
+    "dataset": {
+      "no_parquet": "文件夹中没有 Parquet 文件",
+      "delta": "暂不支持 Delta Lake 表，直接读取其分片可能包含已删除的数据",
+      "iceberg": "暂不支持 Iceberg 表，直接读取其分片可能包含已删除的数据",
+      "directory": "子文件夹 %{path} 不是 key=value 分区，无法作为一个数据集打开",
+      "partitions": "%{path} 的分区目录与其他分片不一致",
+      "schema": "%{part} 的结构与 %{reference} 不一致，无法合并读取",
+      "part": "分片 %{part}：%{error}"
+    },
     "file": {
       "not_found": "文件不存在或已被移动",
       "permission_denied": "没有读取此文件的权限",
@@ -265,6 +274,7 @@
       "row_unavailable": "该结果行不可用"
     },
     "limit": {
+      "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",
       "page": "当前页超出 %{mib} MiB 内存预算，请减小 Limit 后重试",
       "batch": "单个结果批次超出 %{mib} MiB 内存预算，请减少所选的值",
       "metadata": "Schema 超出 %{mib} MiB 元信息预算",

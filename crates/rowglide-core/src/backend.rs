@@ -90,7 +90,7 @@ pub trait Backend: Send + Sync {
     ///
     /// The returned vector is a snapshot, not a live registry or a list of open queries.
     fn sources(&self) -> Vec<Source>;
-    /// Register and inspect a local source on a background worker.
+    /// Register and inspect a local file or Parquet dataset folder on a background worker.
     ///
     /// Returns source metadata or an error for unsupported, inaccessible or invalid
     /// input. The default implementation rejects file opening, allowing fixture-only

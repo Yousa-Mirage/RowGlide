@@ -319,6 +319,7 @@ mod tests {
             format: SourceFormat::Parquet,
             rows: None,
             parquet: None,
+            dataset: None,
         };
         assert!(!needs_choice(&large, &[open], 8));
         Ok(())

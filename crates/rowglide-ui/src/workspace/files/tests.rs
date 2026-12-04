@@ -79,6 +79,7 @@ impl Backend for OpeningBackend {
             format: rowglide_core::SourceFormat::Parquet,
             rows: Some(0),
             parquet: None,
+            dataset: None,
         };
         files.push((path.to_owned(), source.clone()));
         Ok(source)

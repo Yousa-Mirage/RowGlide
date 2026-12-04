@@ -48,6 +48,7 @@ impl Backend for MockBackend {
                 format: SourceFormat::Parquet,
                 rows: Some(50000),
                 parquet: None,
+                dataset: None,
             },
             Source {
                 id: 1,
@@ -58,6 +59,7 @@ impl Backend for MockBackend {
                 format: SourceFormat::Csv,
                 rows: Some(2400),
                 parquet: None,
+                dataset: None,
             },
             Source {
                 id: 2,
@@ -68,6 +70,7 @@ impl Backend for MockBackend {
                 format: SourceFormat::Parquet,
                 rows: Some(0),
                 parquet: None,
+                dataset: None,
             },
         ]
     }

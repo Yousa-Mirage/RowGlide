@@ -501,6 +501,7 @@ mod tests {
             format: rowglide_core::SourceFormat::Parquet,
             rows: Some(1),
             parquet: None,
+            dataset: None,
         })
     }
 

@@ -240,7 +240,12 @@ fn produce(
     let session = database.connect()?;
     let conn = &session.conn;
     let _interrupt = Interrupt::new(conn, cancel.clone())?;
-    engine::register(conn, &file.path, file.info.format, file.columns.as_deref())?;
+    engine::register(
+        conn,
+        &file.target,
+        file.info.format,
+        file.columns.as_deref(),
+    )?;
     let (sql, params) = sql::build(&query, &file.info.schema)?;
     cancel.check()?;
     let mut statement = conn.prepare(&sql)?;

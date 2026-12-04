@@ -5,11 +5,13 @@
 //! DuckDB-specific connection, SQL and worker details remain internal.
 
 mod backend;
+mod dataset;
 mod duckdb;
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
 mod model;
 mod pagination;
+pub use dataset::{DatasetSummary, MAX_DATASET_PARTS};
 mod parquet;
 pub use parquet::{ParquetSummary, SchemaRow};
 mod temporary;
@@ -20,7 +22,9 @@ pub use backend::{Backend, BatchCursor, Cancellation};
 
 mod error;
 pub use duckdb::DuckDbBackend;
-pub use error::{BoxedError, FileProblem, LimitError, Operation, QueryError, RequestError};
+pub use error::{
+    BoxedError, DatasetError, FileProblem, LimitError, Operation, QueryError, RequestError,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
 pub use model::{BrowseQuery, Preview, Query, Sort, Source, SourceFormat, SqlQuery};

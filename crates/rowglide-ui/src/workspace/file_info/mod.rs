@@ -230,6 +230,7 @@ mod tests {
                 created_by: None,
                 format_version: 1,
             }),
+            dataset: None,
         };
         assert_eq!(
             source_counts(&source).as_deref(),

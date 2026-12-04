@@ -6,7 +6,8 @@ use arrow_schema::FieldRef;
 /// Column count describes top-level Arrow fields, not flattened Parquet leaf columns.
 #[derive(Clone, Debug)]
 pub struct ParquetSummary {
-    /// Physical source file size in bytes, independent of result cache storage.
+    /// Physical size in bytes of the file, or of all parts of a dataset, independent of
+    /// result cache storage.
     pub file_bytes: u64,
     /// Number of top-level fields exposed by the file reader.
     pub columns: usize,

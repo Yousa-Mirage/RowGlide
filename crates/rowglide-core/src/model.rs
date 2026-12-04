@@ -61,16 +61,19 @@ pub struct Source {
     pub schema: SchemaRef,
     /// Incremented on successful reload; zero identifies the initial registration.
     pub schema_revision: u64,
-    /// Human-readable file or fixture name displayed in Folder Tabs.
+    /// Human-readable file, folder or fixture name displayed in Folder Tabs.
     pub name: String,
-    /// Canonical local file for file-backed sources; `None` for in-memory fixtures.
+    /// Canonical local file or dataset folder; `None` for in-memory fixtures.
     pub path: Option<PathBuf>,
     /// Reader used for this source; fixtures declare the format they imitate.
     pub format: SourceFormat,
     /// Exact source row count when known without a count scan; otherwise unknown.
     pub rows: Option<usize>,
     /// Footer summary for real Parquet sources; absent for CSV and simulated files.
+    /// For datasets it aggregates every part.
     pub parquet: Option<crate::ParquetSummary>,
+    /// Part count and Hive keys when the source is a folder dataset; `None` for files.
+    pub dataset: Option<crate::DatasetSummary>,
 }
 
 /// A single-column ordering applied to the complete filtered Browse result.

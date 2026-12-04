@@ -4,7 +4,7 @@
 //! translate it. Engine, file-format and SQL-parser failures keep their original error
 //! as an opaque `source`, so this contract does not depend on a particular engine.
 
-use std::{error::Error, sync::Arc};
+use std::{error::Error, path::PathBuf, sync::Arc};
 
 /// Opaque, thread-safe underlying error retained as a failure's `source`.
 pub type BoxedError = Box<dyn Error + Send + Sync + 'static>;
@@ -108,6 +108,53 @@ pub enum LimitError {
     /// Too many cache reads are already waiting.
     #[error("Too many pending cache reads; retry later")]
     PendingReads,
+    /// A dataset folder holds more than `parts` Parquet files; nothing is truncated.
+    #[error("Folder contains more than {parts} Parquet files")]
+    DatasetParts {
+        /// Maximum accepted part files per dataset.
+        parts: usize,
+    },
+}
+
+/// Why a folder cannot be opened as one Parquet dataset.
+///
+/// Every path is relative to the dataset folder, so messages stay short and do not
+/// expose the user's directory layout above it.
+#[derive(Debug, thiserror::Error)]
+pub enum DatasetError {
+    /// The folder (after skipping hidden and `_`-prefixed entries) has no Parquet file.
+    #[error("Folder contains no Parquet files")]
+    NoParquetFiles,
+    /// The folder is a Delta Lake table; reading its part files directly would include
+    /// logically deleted data.
+    #[error("Delta Lake tables are not supported")]
+    DeltaTable,
+    /// The folder is an Apache Iceberg table; its data must be read through table metadata.
+    #[error("Iceberg tables are not supported")]
+    IcebergTable,
+    /// A subfolder (or symlinked folder) is not a `key=value` Hive partition.
+    #[error("Subfolder {0} is not a key=value partition")]
+    UnsupportedDirectory(PathBuf),
+    /// This part's partition keys differ from those of the first part.
+    #[error("{0} does not use the same partition folders as the other parts")]
+    InconsistentPartitions(PathBuf),
+    /// This part's top-level columns, order or logical types differ from `reference`.
+    #[error("{part} has a different schema than {reference}")]
+    SchemaMismatch {
+        /// First part, in sorted order, whose schema differs.
+        part: PathBuf,
+        /// First part of the dataset, whose schema all others must match.
+        reference: PathBuf,
+    },
+    /// Reading one part or partition folder failed.
+    #[error("{part}: {source}")]
+    Part {
+        /// Part file or folder that failed.
+        part: PathBuf,
+        /// Classified or raw failure for that part.
+        #[source]
+        source: Box<QueryError>,
+    },
 }
 
 /// Recognized reason a file could not be read as the format its extension names.
@@ -176,6 +223,9 @@ pub enum QueryError {
     /// File access, temporary-directory creation or worker-thread startup failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// A folder could not be opened as one Parquet dataset.
+    #[error(transparent)]
+    Dataset(#[from] DatasetError),
     /// Opening or reloading a file failed for a recognized reason.
     #[error("{problem}: {source}")]
     Unreadable {

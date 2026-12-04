@@ -1,9 +1,10 @@
 //! Local-file registry and resource-limited DuckDB connections.
 
-use super::{database::Database, freshness::FileStamp, parquet, sql, stream};
+use super::{database::Database, freshness::SourceStamp, parquet, sql, stream};
 use crate::{
-    Backend, BatchCursor, Cancellation, FileProblem, Query, QueryError, RequestError, Source,
-    SourceFormat,
+    Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Query, QueryError, RequestError,
+    Source, SourceFormat,
+    dataset::{self, Parts},
 };
 use duckdb::Connection;
 use std::{
@@ -16,20 +17,75 @@ use std::{
 
 use tokio::sync::{Semaphore, SemaphorePermit};
 
-/// Registered local file metadata, including the source schema captured during inspection.
+/// What a registered source reads on every scan.
+#[derive(Clone, Debug)]
+pub(super) enum Target {
+    /// One CSV or Parquet file at its canonical path.
+    File(PathBuf),
+    /// Parquet parts enumerated when the folder was opened or last reloaded. Scans read
+    /// exactly this snapshot; parts added later are only picked up by a reload.
+    Dataset(Arc<Parts>),
+}
+
+impl Target {
+    /// Resolve a canonical path into a target and its reader format.
+    ///
+    /// Folders are enumerated as Parquet datasets (blocking filesystem I/O, checking
+    /// `cancel` per folder); files need a supported extension. Missing or unreadable
+    /// paths become `Unreadable`; other kinds of entries are not regular files.
+    fn resolve(path: &Path, cancel: &Cancellation) -> Result<(Self, SourceFormat), QueryError> {
+        let metadata = std::fs::metadata(path).map_err(io_problem)?;
+        if metadata.is_dir() {
+            let parts = dataset::enumerate(path, cancel)?;
+            return Ok((Self::Dataset(Arc::new(parts)), SourceFormat::Parquet));
+        }
+        if !metadata.is_file() {
+            return Err(RequestError::NotAFile.into());
+        }
+        let format = SourceFormat::from_path(path).ok_or(RequestError::UnsupportedFormat)?;
+        Ok((Self::File(path.to_owned()), format))
+    }
+
+    /// Files every scan reads, in order: the file itself or the sorted parts.
+    pub(super) fn files(&self) -> &[PathBuf] {
+        match self {
+            Self::File(path) => std::slice::from_ref(path),
+            Self::Dataset(parts) => &parts.files,
+        }
+    }
+
+    /// Dataset parts, or `None` for a single file.
+    pub(super) fn parts(&self) -> Option<&Parts> {
+        match self {
+            Self::File(_) => None,
+            Self::Dataset(parts) => Some(parts),
+        }
+    }
+
+    /// Stat every read file and, for datasets, every walked folder.
+    fn stamp(&self) -> std::io::Result<SourceStamp> {
+        let directories = self.parts().map_or(&[][..], |parts| &parts.directories);
+        SourceStamp::read(self.files(), directories)
+    }
+}
+
+/// Registered local file or dataset metadata, including the schema captured during
+/// inspection.
 ///
 /// The canonical path identifies duplicate registrations. `info.schema` is a snapshot;
-/// queries reopen the file, so later external modifications are not isolated.
+/// queries reopen the files, so later external modifications are not isolated.
 #[derive(Clone)]
 pub(super) struct FileSource {
     /// Stable registry handle and display metadata returned to callers.
     pub(super) info: Source,
-    /// Canonical local path reused for each independent query scan.
+    /// Canonical file or dataset folder the user opened; reloads resolve it again.
     pub(super) path: PathBuf,
+    /// Files every scan reads, captured at inspection.
+    pub(super) target: Target,
     /// Selected top-level names for every subsequent scan; None exposes the full file.
     pub(super) columns: Option<Arc<[String]>>,
-    /// Metadata baseline captured before schema inspection.
-    stamp: FileStamp,
+    /// Metadata baseline of every read file (and dataset folder) before inspection.
+    stamp: SourceStamp,
     /// Shared with running workers; a detected change requires explicit reload.
     changed: Arc<AtomicBool>,
 }
@@ -37,7 +93,11 @@ pub(super) struct FileSource {
 impl FileSource {
     /// Compare filesystem metadata without the engine gate, latching any failure or change.
     pub(super) fn changed(&self) -> bool {
-        if FileStamp::read(&self.path).map_or(true, |stamp| stamp != self.stamp) {
+        if self
+            .target
+            .stamp()
+            .map_or(true, |stamp| stamp != self.stamp)
+        {
             self.changed.store(true, Ordering::Relaxed);
         }
         self.changed.load(Ordering::Relaxed)
@@ -132,8 +192,12 @@ impl Default for DuckDbBackend {
 }
 
 impl DuckDbBackend {
-    /// Inspect a stable file under the engine gate and atomically register or replace it.
-    /// Reload failures preserve the prior descriptor, including its latched change flag.
+    /// Inspect a stable file or dataset folder under the engine gate and atomically
+    /// register or replace it.
+    ///
+    /// Folders are enumerated and schema-checked before registration, and enumerated
+    /// again afterwards so parts added meanwhile report `SourceChanged`. Reload failures
+    /// preserve the prior descriptor, including its latched change flag.
     fn inspect(
         &self,
         path: &Path,
@@ -143,17 +207,12 @@ impl DuckDbBackend {
     ) -> Result<Source, QueryError> {
         cancel.check()?;
         let path = if replacing.is_some() {
-            // A reloaded file that disappeared is reported as missing, not as a non-file.
-            std::fs::metadata(path).map_err(io_problem)?;
             path.to_owned()
         } else {
             canonical(path)?
         };
-        if !path.is_file() {
-            return Err(QueryError::from(RequestError::NotAFile));
-        }
-        let format = SourceFormat::from_path(&path)
-            .ok_or_else(|| QueryError::from(RequestError::UnsupportedFormat))?;
+        // A reloaded source that disappeared is reported as missing by `resolve`.
+        let (target, format) = Target::resolve(&path, &cancel)?;
         if let Some(file) = self
             .registry()?
             .iter()
@@ -163,11 +222,11 @@ impl DuckDbBackend {
             return Ok(file.info.clone());
         }
         let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
-        let stamp = FileStamp::read(&path)?;
+        let stamp = target.stamp()?;
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &path, format)?;
+        let schema = read_schema(conn, &target, format)?;
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
                 let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
@@ -197,7 +256,13 @@ impl DuckDbBackend {
             schema
         };
         cancel.check()?;
-        if FileStamp::read(&path)? != stamp {
+        if target.stamp()? != stamp {
+            return Err(QueryError::SourceChanged);
+        }
+        // Parts added between enumeration and stamping leave no trace in the stamp.
+        if let Some(parts) = target.parts()
+            && dataset::enumerate(&path, &cancel)?.files != parts.files
+        {
             return Err(QueryError::SourceChanged);
         }
         let mut files = self.registry()?;
@@ -225,10 +290,12 @@ impl DuckDbBackend {
             format,
             rows,
             parquet,
+            dataset: target.parts().map(Parts::summary),
         };
         let file = Some(FileSource {
             info: info.clone(),
             path,
+            target,
             columns,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
@@ -253,23 +320,38 @@ impl DuckDbBackend {
     }
 }
 
-/// Expose a local file as the connection-local `current_file` view.
+/// Bind `files` as the connection-local `source_paths` VARCHAR list.
 ///
-/// Binds the UTF-8 path through a DuckDB variable rather than SQL interpolation.
-/// The format selects the reader: Parquet uses `read_parquet`; CSV uses bounded
-/// automatic inference over the first 20,480 rows. `columns` projects the view to the
-/// named top-level columns in the given order, each quoted as an identifier.
-/// Returns errors for non-UTF-8 paths or reader/view setup.
+/// The list travels as one parameter, never as SQL text: paths are joined with NUL,
+/// which no platform allows in a path, and split again by the built-in `string_split`.
+/// They are read as literal paths; unlike a glob, `[`, `*` and `?` have no meaning.
+fn bind_paths(conn: &Connection, files: &[PathBuf]) -> Result<(), QueryError> {
+    let paths = files
+        .iter()
+        .map(|file| file.to_str().ok_or(RequestError::NonUtf8Path))
+        .collect::<Result<Vec<_>, _>>()?;
+    conn.execute(
+        "SET VARIABLE source_paths = string_split(?, chr(0))",
+        [paths.join("\0")],
+    )?;
+    Ok(())
+}
+
+/// Expose a file or dataset as the connection-local `current_file` view.
+///
+/// Binds the UTF-8 paths through a DuckDB variable rather than SQL interpolation.
+/// The format selects the reader: Parquet uses `read_parquet`, with Hive partition
+/// columns only for partitioned datasets; CSV uses bounded automatic inference over the
+/// first 20,480 rows. `columns` projects the view to the named top-level columns in the
+/// given order, each quoted as an identifier. Returns errors for non-UTF-8 paths or
+/// reader/view setup.
 pub(super) fn register(
     conn: &Connection,
-    path: &Path,
+    target: &Target,
     format: SourceFormat,
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
-    let path = path
-        .to_str()
-        .ok_or_else(|| QueryError::from(RequestError::NonUtf8Path))?;
-    conn.execute("SET VARIABLE source_path = ?", [path])?;
+    bind_paths(conn, target.files())?;
     let projection = columns.map_or_else(
         || "*".to_owned(),
         |names| {
@@ -280,9 +362,14 @@ pub(super) fn register(
                 .join(", ")
         },
     );
+    let hive = target
+        .parts()
+        .is_some_and(|parts| !parts.partitions.is_empty());
     let reader = match format {
-        SourceFormat::Parquet => "read_parquet(getvariable('source_path'))",
-        SourceFormat::Csv => "read_csv(getvariable('source_path'), sample_size=20480)",
+        SourceFormat::Parquet => {
+            format!("read_parquet(getvariable('source_paths'), hive_partitioning = {hive})")
+        }
+        SourceFormat::Csv => "read_csv(getvariable('source_paths'), sample_size=20480)".into(),
     };
     Ok(conn.execute_batch(&format!(
         "CREATE TEMP VIEW current_file AS SELECT {projection} FROM {reader}"
@@ -307,28 +394,141 @@ fn io_problem(error: std::io::Error) -> QueryError {
     }
 }
 
-/// Register `path` as `current_file` and read its schema without fetching rows.
+/// Register `target` as `current_file` and read its schema without fetching rows.
 ///
-/// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
-/// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
-/// error kept as `source`; other failures, including cancellation, pass through unchanged.
+/// Datasets with several parts must first pass `check_schemas`. Recognized engine
+/// failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or undetectable CSV,
+/// permission denied) become `QueryError::Unreadable` with the engine error kept as
+/// `source`, wrapped with the failing part for datasets; other failures, including
+/// cancellation, pass through unchanged.
 fn read_schema(
     conn: &Connection,
-    path: &Path,
+    target: &Target,
     format: SourceFormat,
 ) -> Result<arrow_schema::SchemaRef, QueryError> {
     let read = || -> Result<arrow_schema::SchemaRef, QueryError> {
-        register(conn, path, format, None)?;
+        register(conn, target, format, None)?;
+        if let Some(parts) = target.parts().filter(|parts| parts.files.len() > 1) {
+            check_schemas(conn, parts)?;
+        }
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         Ok(statement.stream_arrow([])?.get_schema())
     };
-    read().map_err(|error| match error {
-        QueryError::Engine(source) => match file_problem(&source.to_string(), format) {
-            Some(problem) => QueryError::Unreadable { problem, source },
-            None => QueryError::Engine(source),
-        },
-        error => error,
-    })
+    read().map_err(|error| classify(error, target, format))
+}
+
+/// Name the cause of an engine failure and, for datasets, the part it occurred in.
+///
+/// Only `QueryError::Engine` is reclassified; the part is found by its absolute path in
+/// the engine message (the longest match wins) and reported relative to the folder.
+fn classify(error: QueryError, target: &Target, format: SourceFormat) -> QueryError {
+    let QueryError::Engine(source) = error else {
+        return error;
+    };
+    let message = source.to_string();
+    let error = match file_problem(&message, format) {
+        Some(problem) => QueryError::Unreadable { problem, source },
+        None => QueryError::Engine(source),
+    };
+    let Some(parts) = target.parts() else {
+        return error;
+    };
+    let part = parts
+        .files
+        .iter()
+        .filter(|file| file.to_str().is_some_and(|file| message.contains(file)))
+        .max_by_key(|file| file.as_os_str().len());
+    match part {
+        Some(part) => DatasetError::Part {
+            part: parts.relative(part),
+            source: Box::new(error),
+        }
+        .into(),
+        None => error,
+    }
+}
+
+/// Require every part to match the first part's schema, or report the first that differs.
+///
+/// Compares each part's top-level column names, order and DuckDB logical types from its
+/// footer (`parquet_schema` over the bound `source_paths`), so physical encodings that
+/// read identically, such as legacy list layouts, still match. Nullability is ignored.
+/// Rows stream file by file; memory holds one signature per distinct schema plus one
+/// index per part.
+fn check_schemas(conn: &Connection, parts: &Parts) -> Result<(), QueryError> {
+    /// Record `columns` as `file`'s signature, reusing an equal earlier signature.
+    fn record(
+        signatures: &mut Vec<Vec<(String, Option<String>)>>,
+        by_file: &mut std::collections::HashMap<String, usize>,
+        file: String,
+        columns: Vec<(String, Option<String>)>,
+    ) {
+        let index = signatures
+            .iter()
+            .position(|signature| *signature == columns)
+            .unwrap_or_else(|| {
+                signatures.push(columns);
+                signatures.len() - 1
+            });
+        by_file.insert(file, index);
+    }
+
+    let mut statement = conn.prepare(
+        "SELECT file_name, num_children, name, duckdb_type \
+         FROM parquet_schema(getvariable('source_paths')) ORDER BY file_name, column_id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut signatures = Vec::new();
+    let mut by_file = std::collections::HashMap::new();
+    let mut file = String::new();
+    let mut columns = Vec::new();
+    // Remaining children of each open group in the pre-order walk; the root is first.
+    let mut open: Vec<i64> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let children: Option<i64> = row.get(1)?;
+        if name != file {
+            if !file.is_empty() {
+                record(
+                    &mut signatures,
+                    &mut by_file,
+                    std::mem::take(&mut file),
+                    std::mem::take(&mut columns),
+                );
+            }
+            // Each file's first element is its schema root, whose name varies by writer.
+            file = name;
+            open = vec![children.unwrap_or(0)];
+            continue;
+        }
+        let top_level = open.len() == 1;
+        if let Some(remaining) = open.last_mut() {
+            *remaining -= 1;
+        }
+        if top_level {
+            columns.push((row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?));
+        }
+        if let Some(children) = children.filter(|children| *children > 0) {
+            open.push(children);
+        }
+        while open.len() > 1 && open.last() == Some(&0) {
+            open.pop();
+        }
+    }
+    if !file.is_empty() {
+        record(&mut signatures, &mut by_file, file, columns);
+    }
+    let signature = |file: &PathBuf| file.to_str().and_then(|file| by_file.get(file));
+    let reference = &parts.files[0];
+    let expected = signature(reference);
+    match parts.files.iter().find(|file| signature(file) != expected) {
+        Some(part) => Err(DatasetError::SchemaMismatch {
+            part: parts.relative(part),
+            reference: parts.relative(reference),
+        }
+        .into()),
+        None => Ok(()),
+    }
 }
 
 /// Recognize a DuckDB reader diagnostic for a file of `format`.
@@ -425,18 +625,20 @@ impl Backend for DuckDbBackend {
         )
     }
 
-    /// Canonicalize, validate and inspect a CSV/Parquet path before registering it.
+    /// Canonicalize, validate and inspect a CSV/Parquet file or a Parquet dataset folder
+    /// before registering it.
     ///
-    /// Duplicate canonical paths reuse their existing ID. New files are inspected under
+    /// Duplicate canonical paths reuse their existing ID. New sources are inspected under
     /// the engine gate using a zero-row query to obtain schema without counting rows.
     /// The registry is checked again before insertion to handle concurrent opens.
-    /// Errors include unsupported formats, missing files, cancellation and DuckDB
-    /// inspection failures. Parquet totals come from the footer; CSV totals remain unknown.
+    /// Errors include unsupported formats, missing files, invalid dataset layouts or
+    /// schemas, cancellation and DuckDB inspection failures. Parquet totals come from the
+    /// footers (summed over parts); CSV totals remain unknown.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
         self.inspect(path, cancel, None, None)
     }
 
-    /// Read top-level names under the engine gate without registering the file.
+    /// Read top-level names under the engine gate without registering the file or folder.
     ///
     /// Uses the same reader and view as `open`, so duplicate or unusual names match the
     /// columns `open_columns` will later resolve. Errors for unsupported formats,
@@ -444,12 +646,12 @@ impl Backend for DuckDbBackend {
     fn columns(&self, path: &Path, cancel: &Cancellation) -> Result<Vec<String>, QueryError> {
         cancel.check()?;
         let path = canonical(path)?;
-        let format = SourceFormat::from_path(&path).ok_or(RequestError::UnsupportedFormat)?;
+        let (target, format) = Target::resolve(&path, cancel)?;
         let _guard = lock_engine(&self.gate, Work::Short, cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &path, format)?;
+        let schema = read_schema(conn, &target, format)?;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -518,11 +720,30 @@ impl Backend for DuckDbBackend {
             )));
         }
         // The footer is read with the Parquet reader, not DuckDB, so no engine slot is taken.
+        // All parts of a dataset share one schema, so the first part's footer describes it.
         file.ensure_current()?;
-        let result = parquet::schema(&file.path, &cancel);
+        let first =
+            file.target.files().first().ok_or_else(|| {
+                QueryError::internal("Registered source has no files to describe")
+            })?;
+        let mut rows = parquet::schema(first, &cancel)?;
+        // Hive partition columns live in folder names, not in any footer.
+        for key in file
+            .target
+            .parts()
+            .map_or(&[][..], |parts| &parts.partitions)
+        {
+            if let Ok(field) = file.info.schema.field_with_name(key) {
+                rows.push(crate::SchemaRow {
+                    field: Arc::new(field.clone()),
+                    original_type: None,
+                    depth: 0,
+                });
+            }
+        }
         cancel.check()?;
         file.ensure_current()?;
-        result
+        Ok(rows)
     }
 
     /// Resolve a registered source and start its background Arrow stream.

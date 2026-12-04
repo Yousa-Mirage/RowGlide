@@ -133,6 +133,7 @@ pub(crate) fn query_error(error: &QueryError) -> String {
         QueryError::Limit(error) => limit_error(error),
         QueryError::Data(source) => tr_string!("errors.arrow", error = source),
         QueryError::Unreadable { problem, .. } => file_problem(*problem),
+        QueryError::Dataset(error) => dataset_error(error),
         QueryError::Io(source) => tr_string!("errors.io", error = source),
         QueryError::Format(source) => tr_string!("errors.format", error = source),
         QueryError::Engine(source) => tr_string!("errors.engine", error = source),
@@ -156,6 +157,35 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
         FileProblem::CorruptParquet => tr_string!("errors.file.corrupt_parquet"),
         FileProblem::NotUtf8 => tr_string!("errors.file.not_utf8"),
         FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
+    }
+}
+
+/// Explain why a folder cannot be opened as one Parquet dataset.
+///
+/// Relative part and folder paths are shown verbatim; a part failure keeps the
+/// translated cause of the underlying error.
+fn dataset_error(error: &rowglide_core::DatasetError) -> String {
+    use rowglide_core::DatasetError;
+    match error {
+        DatasetError::NoParquetFiles => tr_string!("errors.dataset.no_parquet"),
+        DatasetError::DeltaTable => tr_string!("errors.dataset.delta"),
+        DatasetError::IcebergTable => tr_string!("errors.dataset.iceberg"),
+        DatasetError::UnsupportedDirectory(path) => {
+            tr_string!("errors.dataset.directory", path = path.display())
+        }
+        DatasetError::InconsistentPartitions(path) => {
+            tr_string!("errors.dataset.partitions", path = path.display())
+        }
+        DatasetError::SchemaMismatch { part, reference } => tr_string!(
+            "errors.dataset.schema",
+            part = part.display(),
+            reference = reference.display()
+        ),
+        DatasetError::Part { part, source } => tr_string!(
+            "errors.dataset.part",
+            part = part.display(),
+            error = query_error(source)
+        ),
     }
 }
 
@@ -230,6 +260,9 @@ fn limit_error(error: &rowglide_core::LimitError) -> String {
         }
         LimitError::DiskCache => tr_string!("errors.limit.disk_cache"),
         LimitError::PendingReads => tr_string!("errors.limit.pending_reads"),
+        LimitError::DatasetParts { parts } => {
+            tr_string!("errors.limit.dataset_parts", parts = parts)
+        }
     }
 }
 
@@ -429,7 +462,9 @@ mod tests {
     /// Every structured request, budget and file failure resolves to catalog text, not a raw key.
     #[test]
     fn structured_errors_have_translations() {
-        use rowglide_core::{FileProblem, LimitError, Operation, QueryError, RequestError};
+        use rowglide_core::{
+            DatasetError, FileProblem, LimitError, Operation, QueryError, RequestError,
+        };
         let request = [
             RequestError::Unsupported(Operation::OpenFile),
             RequestError::Unsupported(Operation::ReloadFile),
@@ -486,6 +521,32 @@ mod tests {
                 "{text}"
             );
         }
+        for error in [
+            DatasetError::NoParquetFiles,
+            DatasetError::DeltaTable,
+            DatasetError::IcebergTable,
+            DatasetError::UnsupportedDirectory("sales".into()),
+            DatasetError::InconsistentPartitions("year=2024/part-0.parquet".into()),
+            DatasetError::SchemaMismatch {
+                part: "part-1.parquet".into(),
+                reference: "part-0.parquet".into(),
+            },
+            DatasetError::Part {
+                part: "part-2.parquet".into(),
+                source: Box::new(QueryError::Unreadable {
+                    problem: FileProblem::NotParquet,
+                    source: "raw diagnostic".into(),
+                }),
+            },
+        ] {
+            let text = super::query_error(&error.into());
+            assert!(
+                !text.starts_with("errors.") && !text.contains("raw"),
+                "{text}"
+            );
+        }
+        let limit = super::query_error(&LimitError::DatasetParts { parts: 10_000 }.into());
+        assert!(limit.contains("10000"), "{limit}");
         let column = super::query_error(&RequestError::InvalidColumn("price".into()).into());
         assert!(column.contains("price"));
         let page = super::query_error(&LimitError::Page { bytes: 16 << 20 }.into());
