@@ -20,7 +20,7 @@
     "subtitle": "Explore your data, one file at a time.",
     "start": "GET STARTED",
     "recent": "RECENT FILES",
-    "drop": "Or drop files anywhere in this window.",
+    "drop": "Or drop files or folders anywhere in this window.",
     "no_recent": "Files you open will appear here.",
     "open_recent": "Open %{path}"
   },
@@ -42,7 +42,7 @@
   },
   "files": {
     "choose_columns": "Choose columns to load",
-    "choose_columns_hint": "This Parquet file is larger than 1 GiB. Loading fewer columns reduces memory use.",
+    "choose_columns_hint": "This Parquet file or dataset is larger than 1 GiB. Loading fewer columns reduces memory use.",
     "select_all": "Select all",
     "clear_all": "Clear all",
     "remember_columns": "Remember this selection for this file",
@@ -55,7 +55,9 @@
     "drop": "Drop files to open",
     "changed": "File changed or is unavailable. Displayed data may be outdated; reload before querying.",
     "reload": "Reload file",
-    "reloading": "Reloading…"
+    "reloading": "Reloading…",
+    "open_folder": "Open folder…",
+    "folder_prompt": "Open a Parquet dataset folder"
   },
   "browse": {
     "limit": "Limit",
@@ -83,7 +85,13 @@
     "unknown": "Unknown",
     "no_entries": "No detail rows",
     "source_counts": "Source %{rows} rows · %{columns} columns",
-    "not_recorded": "Not recorded"
+    "not_recorded": "Not recorded",
+    "dataset_counts": "Dataset %{rows} rows · %{columns} columns · %{parts} files",
+    "dataset_format": "Parquet dataset",
+    "total_size": "Total size",
+    "parts": "Files",
+    "partitions": "Partition columns",
+    "no_partitions": "None"
   },
   "handbook": {
     "preview": {
@@ -224,7 +232,7 @@
   },
   "errors": {
     "open_one": "Cannot open %{name}",
-    "open_many": "%{count} files could not be opened",
+    "open_many": "%{count} items could not be opened",
     "open_more": "…and %{count} more",
     "reload_one": "Cannot reload %{name}",
     "dataset": {
@@ -319,7 +327,8 @@
     "original_type": "Original type",
     "nullable": "Nullable",
     "yes": "Yes",
-    "no": "No"
+    "no": "No",
+    "partition": "Hive partition (from folder names)"
   },
   "a11y": {
     "data_table": "Query results",

@@ -91,9 +91,47 @@ fn partitioned_folder_opens_as_one_source() -> Result<(), Box<dyn Error>> {
         .collect::<Vec<_>>();
     assert_eq!(detail_names, ["id", "note", "year"]);
     assert!(details[2].original_type.is_none());
+    assert!(details[2].partition && !details[0].partition);
+    assert!(rowglide_core::dataset_bytes(&root).is_some_and(|bytes| bytes > 0));
+    assert_eq!(
+        rowglide_core::dataset_bytes(&temp.path().join("missing")),
+        None
+    );
     assert_eq!(
         backend.columns(&root, &Cancellation::default())?,
         ["id", "note", "year"]
+    );
+    Ok(())
+}
+
+/// Schema details list partition columns in the registered column order, which need not
+/// match the folder nesting order kept by the dataset summary.
+#[test]
+fn partition_details_follow_column_order() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("nested");
+    write(
+        &root,
+        "COPY (SELECT range AS id, range % 2 + 2023 AS year, CASE WHEN range < 4 THEN 'north' ELSE 'south' END AS region FROM range(8))
+         TO '{dir}' (FORMAT parquet, PARTITION_BY (year, region));",
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&root, Cancellation::default())?;
+    let columns = source
+        .schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect::<Vec<_>>();
+    let details = backend.schema_details(source.id, Cancellation::default())?;
+    let detail_names = details
+        .iter()
+        .map(|row| row.field.name().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(detail_names, columns);
+    assert_eq!(
+        source.dataset.map(|dataset| dataset.partitions),
+        Some(vec!["year".into(), "region".into()])
     );
     Ok(())
 }

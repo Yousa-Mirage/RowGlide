@@ -196,15 +196,36 @@ impl Workspace {
             .flex_col()
             .gap_4();
         if let Some(summary) = &source.parquet {
+            let dataset = source.dataset.as_ref();
+            let format = match dataset {
+                Some(_) => tr!("info.dataset_format"),
+                None => SharedString::new_static(source.format.label()),
+            };
+            let size = match dataset {
+                Some(_) => tr!("info.total_size"),
+                None => tr!("info.size"),
+            };
+            // Datasets add their part count and Hive keys after the format.
+            let parts = dataset.map(|dataset| {
+                [
+                    (tr!("info.parts"), dataset.parts.to_string().into()),
+                    (
+                        tr!("info.partitions"),
+                        if dataset.partitions.is_empty() {
+                            tr!("info.no_partitions")
+                        } else {
+                            limited_text(&dataset.partitions.join(", "), Some(512)).into()
+                        },
+                    ),
+                ]
+            });
             for (label, value) in [
-                (
-                    tr!("info.format"),
-                    SharedString::new_static(source.format.label()),
-                ),
-                (
-                    tr!("info.size"),
-                    format_file_size(summary.file_bytes).into(),
-                ),
+                (tr!("info.format"), format),
+                (size, format_file_size(summary.file_bytes).into()),
+            ]
+            .into_iter()
+            .chain(parts.into_iter().flatten())
+            .chain([
                 (
                     tr!("info.rows"),
                     source
@@ -223,7 +244,7 @@ impl Workspace {
                         |creator| limited_text(creator, Some(512)).into(),
                     ),
                 ),
-            ] {
+            ]) {
                 content = content.child(
                     div()
                         .flex()

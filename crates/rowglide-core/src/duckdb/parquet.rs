@@ -81,6 +81,7 @@ pub(super) fn schema(
             field: field.clone(),
             original_type,
             depth: levels.len() - 1,
+            partition: false,
         });
         if let Some(children) = named_children(field.data_type()) {
             let nodes = node.map_or(&[][..], |n| original::named_fields(n));

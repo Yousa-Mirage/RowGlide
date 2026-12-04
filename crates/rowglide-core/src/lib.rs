@@ -11,7 +11,7 @@ mod duckdb;
 mod mock;
 mod model;
 mod pagination;
-pub use dataset::{DatasetSummary, MAX_DATASET_PARTS};
+pub use dataset::{DatasetSummary, MAX_DATASET_PARTS, dataset_bytes};
 mod parquet;
 pub use parquet::{ParquetSummary, SchemaRow};
 mod temporary;

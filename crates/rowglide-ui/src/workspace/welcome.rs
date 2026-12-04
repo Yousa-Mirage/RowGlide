@@ -109,6 +109,18 @@ impl Workspace {
                                     })),
                             )
                             .child(
+                                Button::new("open-folder")
+                                    .ghost()
+                                    .w_full()
+                                    .h(px(44.))
+                                    .justify_start()
+                                    .icon(IconName::Folder)
+                                    .label(tr!("files.open_folder"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_folders(window, cx)
+                                    })),
+                            )
+                            .child(
                                 div()
                                     .px_3()
                                     .text_xs()
@@ -134,6 +146,14 @@ impl Workspace {
                                         .map(|parent| parent.display().to_string())
                                         .unwrap_or_default();
                                     let full_path = path.display().to_string();
+                                    // Opened files always carry a supported extension, so an
+                                    // entry without one is a dataset folder; no I/O in render.
+                                    let icon =
+                                        if rowglide_core::SourceFormat::from_path(path).is_some() {
+                                            IconName::File
+                                        } else {
+                                            IconName::Folder
+                                        };
                                     let path = path.clone();
                                     Button::new(("recent-file", index))
                                         .ghost()
@@ -144,7 +164,7 @@ impl Workspace {
                                             "welcome.open_recent",
                                             path = full_path
                                         ))
-                                        .child(Icon::new(IconName::File))
+                                        .child(Icon::new(icon))
                                         .child(
                                             div()
                                                 .flex_1()

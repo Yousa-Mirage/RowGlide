@@ -2,7 +2,9 @@
 
 use super::{TabMode, Workspace};
 use crate::clipboard::CopyRequested;
-use crate::menu::{CloseTab, OpenFiles, OpenRecent, OpenSqlHelp, SetLanguage, SetTheme};
+use crate::menu::{
+    CloseTab, OpenFiles, OpenFolder, OpenRecent, OpenSqlHelp, SetLanguage, SetTheme,
+};
 use gpui_kit::base::actions::{SelectDown, SelectNextColumn, SelectPrevColumn, SelectUp};
 use gpui_kit::component::input::ShowCompletions;
 use gpui_kit::*;
@@ -163,6 +165,9 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenFiles, window, cx| this.open_files(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &OpenFolder, window, cx| this.open_folders(window, cx)),
+            )
             .on_action(cx.listener(|this, action: &OpenRecent, window, cx| {
                 this.open_paths(vec![action.0.clone()], window, cx);
             }))

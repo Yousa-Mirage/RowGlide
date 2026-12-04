@@ -20,17 +20,24 @@ pub(super) const LARGE_FILE_BYTES: u64 = 1 << 30;
 
 /// Decide whether opening `path` should first ask which columns to load.
 ///
-/// Only Parquet files larger than `threshold` bytes that are not already open qualify.
+/// Only Parquet files, or dataset folders whose parts total, larger than `threshold`
+/// bytes that are not already open qualify.
 /// Blocking filesystem metadata reads happen here, so call off the GUI thread.
 /// Unreadable paths skip the picker so that `Backend::open` reports the real error.
 pub(super) fn needs_choice(path: &Path, open: &[rowglide_core::Source], threshold: u64) -> bool {
     let Ok(canonical) = path.canonicalize() else {
         return false;
     };
-    rowglide_core::SourceFormat::from_path(&canonical) == Some(rowglide_core::SourceFormat::Parquet)
-        && canonical
-            .metadata()
-            .is_ok_and(|metadata| metadata.len() > threshold)
+    let bytes = if canonical.is_dir() {
+        rowglide_core::dataset_bytes(&canonical)
+    } else if rowglide_core::SourceFormat::from_path(&canonical)
+        == Some(rowglide_core::SourceFormat::Parquet)
+    {
+        canonical.metadata().ok().map(|metadata| metadata.len())
+    } else {
+        None
+    };
+    bytes.is_some_and(|bytes| bytes > threshold)
         && !open
             .iter()
             .any(|source| source.path.as_deref() == Some(canonical.as_path()))
@@ -322,6 +329,16 @@ mod tests {
             dataset: None,
         };
         assert!(!needs_choice(&large, &[open], 8));
+
+        // Folders count their Parquet parts only; other files do not add to the total.
+        let dataset = tempfile::tempdir()?;
+        fs::write(dataset.path().join("part-0.parquet"), [0_u8; 6])?;
+        fs::write(dataset.path().join("notes.csv"), [0_u8; 64])?;
+        assert!(!needs_choice(dataset.path(), &[], 8));
+        fs::write(dataset.path().join("part-1.parquet"), [0_u8; 6])?;
+        assert!(needs_choice(dataset.path(), &[], 8));
+        fs::create_dir(dataset.path().join("plain"))?;
+        assert!(!needs_choice(dataset.path(), &[], 8));
         Ok(())
     }
 }

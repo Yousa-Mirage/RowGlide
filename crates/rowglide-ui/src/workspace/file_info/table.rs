@@ -93,6 +93,7 @@ impl MetadataGrid {
         Some(match column {
             0 => field.name().clone(),
             1 => detailed_type(field.data_type()),
+            2 if row.partition => tr!("metadata.partition").to_string(),
             2 => row
                 .original_type
                 .clone()
@@ -295,8 +296,34 @@ pub(super) fn limited_text(text: &str, limit: Option<usize>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DataType, detailed_type, tr};
+    use super::{DataType, MetadataGrid, detailed_type, tr};
     use arrow_schema::Field;
+    use rowglide_core::SchemaRow;
+    use std::sync::Arc;
+
+    /// Partition columns name their folder origin instead of an unavailable footer type.
+    #[test]
+    fn partition_rows_explain_their_origin() {
+        let row = |partition: bool, original_type: Option<&str>| SchemaRow {
+            field: Arc::new(Field::new("year", DataType::Int64, true)),
+            original_type: original_type.map(str::to_owned),
+            depth: 0,
+            partition,
+        };
+        let grid = MetadataGrid {
+            rows: vec![row(false, Some("INT64")), row(true, None), row(false, None)],
+            loading: false,
+        };
+        assert_eq!(grid.value(0, 2).as_deref(), Some("INT64"));
+        assert_eq!(
+            grid.value(1, 2),
+            Some(tr!("metadata.partition").to_string())
+        );
+        assert_eq!(
+            grid.value(2, 2),
+            Some(tr!("common.unavailable").to_string())
+        );
+    }
 
     /// Render nullable elements and exact decimal parameters inside list types.
     #[test]

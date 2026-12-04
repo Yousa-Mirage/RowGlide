@@ -25,4 +25,7 @@ pub struct SchemaRow {
     pub original_type: Option<String>,
     /// Indentation level; top-level columns start at zero.
     pub depth: usize,
+    /// Hive partition column of a dataset, read from folder names rather than a footer;
+    /// such rows have no `original_type`.
+    pub partition: bool,
 }

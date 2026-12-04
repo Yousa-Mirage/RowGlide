@@ -727,20 +727,25 @@ impl Backend for DuckDbBackend {
                 QueryError::internal("Registered source has no files to describe")
             })?;
         let mut rows = parquet::schema(first, &cancel)?;
-        // Hive partition columns live in folder names, not in any footer.
-        for key in file
+        // Hive partition columns live in folder names, not in any footer. They follow the
+        // registered schema's column order, which can differ from folder nesting order.
+        let partitions = file
             .target
             .parts()
-            .map_or(&[][..], |parts| &parts.partitions)
-        {
-            if let Ok(field) = file.info.schema.field_with_name(key) {
-                rows.push(crate::SchemaRow {
-                    field: Arc::new(field.clone()),
+            .map_or(&[][..], |parts| &parts.partitions);
+        rows.extend(
+            file.info
+                .schema
+                .fields()
+                .iter()
+                .filter(|field| partitions.contains(field.name()))
+                .map(|field| crate::SchemaRow {
+                    field: Arc::clone(field),
                     original_type: None,
                     depth: 0,
-                });
-            }
-        }
+                    partition: true,
+                }),
+        );
         cancel.check()?;
         file.ensure_current()?;
         Ok(rows)

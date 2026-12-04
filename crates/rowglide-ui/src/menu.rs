@@ -11,6 +11,11 @@ use std::path::{Path, PathBuf};
 #[action(namespace = rowglide, no_json)]
 pub(crate) struct OpenFiles;
 
+/// Show the workspace's native folder picker to open Parquet dataset folders.
+#[derive(Clone, PartialEq, Debug, Default, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct OpenFolder;
+
 /// Reopen the exact path represented by a recent-file menu item.
 #[derive(Clone, PartialEq, Debug, Default, Action)]
 #[action(namespace = rowglide, no_json)]
@@ -64,7 +69,15 @@ pub(crate) fn init(cx: &mut App) {
     } else {
         "ctrl-o"
     };
-    cx.bind_keys([KeyBinding::new(open_key, OpenFiles, Some("Rowglide"))]);
+    let folder_key = if cfg!(target_os = "macos") {
+        "cmd-shift-o"
+    } else {
+        "ctrl-shift-o"
+    };
+    cx.bind_keys([
+        KeyBinding::new(open_key, OpenFiles, Some("Rowglide")),
+        KeyBinding::new(folder_key, OpenFolder, Some("Rowglide")),
+    ]);
     if cfg!(target_os = "macos") {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
     }
@@ -100,6 +113,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
     let menus = [
         Menu::new(tr!("menu.file")).items([
             MenuItem::action(tr!("files.open"), OpenFiles),
+            MenuItem::action(tr!("files.open_folder"), OpenFolder),
             MenuItem::submenu(recent),
             MenuItem::action(tr!("menu.close_tab"), CloseTab).disabled(!has_tabs),
             MenuItem::separator(),

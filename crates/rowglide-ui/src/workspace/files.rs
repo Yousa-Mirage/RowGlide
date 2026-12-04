@@ -139,20 +139,38 @@ impl Workspace {
             .on_click(cx.listener(|this, _, window, cx| this.open_files(window, cx)))
     }
 
-    /// Choose local files and pass accepted paths to the shared background opener.
-    /// Opening a picker cancels earlier inspection; cancelled or superseded pickers
-    /// do not change tabs. Picker failures are displayed only for the current request.
+    /// Choose local files; each accepted file opens in its own tab.
     pub(super) fn open_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_and_open(false, window, cx);
+    }
+
+    /// Choose folders; each accepted folder opens as one Parquet dataset tab.
+    pub(super) fn open_folders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_and_open(true, window, cx);
+    }
+
+    /// Show the native picker for files or, when `folders`, folders only, and pass the
+    /// accepted paths to the shared background opener.
+    ///
+    /// The two kinds are never mixed in one picker: what the user picks decides whether
+    /// a path is a single file or a dataset. Opening a picker cancels earlier inspection;
+    /// cancelled or superseded pickers do not change tabs. Picker failures are displayed
+    /// only for the current request.
+    fn prompt_and_open(&mut self, folders: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.column_picker = None;
         self.opening_cancel.cancel();
         cx.notify();
         self.opening_cancel = Cancellation::default();
         let cancel = self.opening_cancel.clone();
         let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !folders,
+            directories: folders,
             multiple: true,
-            prompt: Some(tr!("files.prompt")),
+            prompt: Some(if folders {
+                tr!("files.folder_prompt")
+            } else {
+                tr!("files.prompt")
+            }),
         });
         cx.spawn_in(window, async move |this, cx| {
             let selected = paths.await;

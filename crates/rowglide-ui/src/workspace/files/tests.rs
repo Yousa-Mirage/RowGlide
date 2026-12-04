@@ -371,11 +371,12 @@ async fn file_menu_reopens_and_closes_recent(cx: &mut TestAppContext) {
         cx.update_window(fixture.window, |_, window, cx| {
             window.render_frame(cx);
             let items = file_items(cx);
+            // Open files, Open folder, Recent, Close tab, …
             assert!(matches!(
-                items.get(2),
+                items.get(3),
                 Some(OwnedMenuItem::Action { disabled: true, .. })
             ));
-            let Some(OwnedMenuItem::Submenu(recent)) = items.get(1) else {
+            let Some(OwnedMenuItem::Submenu(recent)) = items.get(2) else {
                 return Err("Missing recent submenu");
             };
             let [OwnedMenuItem::Action { name, action, .. }] = recent.items.as_slice() else {
@@ -396,7 +397,7 @@ async fn file_menu_reopens_and_closes_recent(cx: &mut TestAppContext) {
                 action,
                 disabled: false,
                 ..
-            }) = items.get(2)
+            }) = items.get(3)
             else {
                 return Err("Close tab unavailable");
             };

@@ -55,6 +55,21 @@ impl Parts {
     }
 }
 
+/// Total bytes of the Parquet parts below `folder`, or `None` when it is not a valid
+/// dataset folder (the subsequent open then reports the actual error).
+///
+/// Enumerates with the same rules as opening, so ignored files do not count. Blocks on
+/// filesystem I/O; call it off the GUI thread.
+pub fn dataset_bytes(folder: &Path) -> Option<u64> {
+    let root = folder.canonicalize().ok()?;
+    let parts = enumerate(&root, &Cancellation::default()).ok()?;
+    parts
+        .files
+        .iter()
+        .map(|file| fs::metadata(file).map(|metadata| metadata.len()).ok())
+        .sum()
+}
+
 /// Whether a file or folder name is skipped: hidden (`.`) or marker/metadata (`_`)
 /// entries such as `_SUCCESS`, `_metadata`, `.crc` checksums and `_temporary/`.
 fn skipped(name: &str) -> bool {

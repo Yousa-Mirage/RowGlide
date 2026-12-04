@@ -184,18 +184,25 @@ impl Workspace {
 }
 
 /// Label source-file counts explicitly, keeping them distinct from filtered/query row counts.
+/// Dataset folders also show how many part files the totals cover.
 pub(super) fn source_counts(source: &Source) -> Option<SharedString> {
     let summary = source.parquet.as_ref()?;
-    Some(tr!(
-        "info.source_counts",
-        rows = source.rows.map_or("?".into(), |rows| rows.to_string()),
-        columns = summary.columns
-    ))
+    let rows = source.rows.map_or("?".into(), |rows| rows.to_string());
+    Some(match &source.dataset {
+        Some(dataset) => tr!(
+            "info.dataset_counts",
+            rows = rows,
+            columns = summary.columns,
+            parts = dataset.parts
+        ),
+        None => tr!("info.source_counts", rows = rows, columns = summary.columns),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{InfoRequestKey, source_counts};
+    use crate::i18n::tr;
     use rowglide_core::{ParquetSummary, Source};
 
     /// Only the currently visible source and request revision may publish a result.
@@ -236,6 +243,15 @@ mod tests {
             source_counts(&source).as_deref(),
             Some("Source 0 rows · 3 columns")
         );
+        source.dataset = Some(rowglide_core::DatasetSummary {
+            parts: 12,
+            partitions: vec!["year".into()],
+        });
+        assert_eq!(
+            source_counts(&source).as_deref(),
+            Some(tr!("info.dataset_counts", rows = 0, columns = 3, parts = 12).as_ref())
+        );
+        source.dataset = None;
         source.rows = None;
         assert_eq!(
             source_counts(&source).as_deref(),
