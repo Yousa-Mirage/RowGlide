@@ -44,6 +44,11 @@ struct ReloadBackend {
     padded: AtomicBool,
     /// Number of row paddings requested.
     paddings: AtomicUsize,
+    /// True makes every query fail as a row with more fields than the header, until
+    /// long rows are truncated.
+    long_rows: AtomicBool,
+    /// Number of row truncations requested.
+    truncations: AtomicUsize,
 }
 
 /// GBK, which the fixture's detection finds.
@@ -72,6 +77,7 @@ impl Backend for ReloadBackend {
                     lossy: false,
                 }),
                 null_padding: self.padded.load(Ordering::Relaxed),
+                truncated_rows: false,
                 ..source
             })
             .collect()
@@ -134,10 +140,22 @@ impl Backend for ReloadBackend {
         Ok(file)
     }
 
+    /// Count the request, stop `long_rows` failures and report the source as truncating
+    /// (and padding). Fails like `reload` when `fail` is set.
+    fn truncate_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.truncations.fetch_add(1, Ordering::Relaxed);
+        let mut file = self.reload(source, cancel)?;
+        self.long_rows.store(false, Ordering::Relaxed);
+        file.null_padding = true;
+        file.truncated_rows = true;
+        Ok(file)
+    }
+
     /// Count dispatches to verify changed tabs never start another query; while
     /// `misfit` is set, fail like a CSV scan meeting a value of the wrong type, and
     /// while `not_utf8` is set, like one meeting text that is not UTF-8, and while
-    /// `short_rows` is set, like one meeting a row with missing columns.
+    /// `short_rows` is set, like one meeting a row with missing columns, and while
+    /// `long_rows` is set, like one meeting a row with extra fields.
     fn query(
         &self,
         query: Query,
@@ -160,6 +178,12 @@ impl Backend for ReloadBackend {
             return Err(QueryError::Unreadable {
                 problem: FileProblem::CsvMissingColumns { line: 9 },
                 source: "short row fixture".into(),
+            });
+        }
+        if self.long_rows.load(Ordering::Relaxed) {
+            return Err(QueryError::Unreadable {
+                problem: FileProblem::CsvColumns { line: 11 },
+                source: "long row fixture".into(),
             });
         }
         MockBackend.query(query, cancel)
@@ -492,6 +516,36 @@ async fn browse_short_rows_are_padded(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// A Browse page meeting a row with extra fields rereads the source with long rows
+/// truncated, loads the page and warns about the dropped values in a dialog.
+#[gpui_kit::test]
+async fn browse_long_rows_are_truncated(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                long_rows: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            fixture.view.read(cx).current().source.truncated_rows
+        })
+        .await;
+        settle(cx, &fixture).await;
+        assert_eq!(fixture.backend.truncations.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert!(!view.error, "{}", view.status);
+            assert!(view.table.read(cx).delegate().has_result());
+            assert!(window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// A source that already pads short rows is not padded again: the scan failure is
 /// shown instead, without a dialog.
 #[gpui_kit::test]
@@ -579,11 +633,13 @@ fn repairs_match_their_scan_failures() {
         repair_for(&unreadable(FileProblem::CsvMissingColumns { line: 3 })),
         Some(Repair::Padding)
     );
-    for problem in [
-        FileProblem::CsvRow { line: 3 },
-        FileProblem::CsvColumns { line: 3 },
-    ] {
-        assert_eq!(repair_for(&unreadable(problem)), None);
-    }
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::CsvColumns { line: 3 })),
+        Some(Repair::Truncation)
+    );
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::CsvRow { line: 3 })),
+        None
+    );
     assert_eq!(repair_for(&QueryError::Cancelled), None);
 }

@@ -335,6 +335,7 @@ impl Workspace {
                 let had_tabs = !this.tabs.is_empty();
                 let mut opened = None;
                 let mut errors = Vec::new();
+                let mut truncated = Vec::new();
                 // A duplicate open may finish after its tab was explicitly closed.
                 let registered = this.backend.sources();
                 for (path, result) in results {
@@ -348,6 +349,9 @@ impl Workspace {
                             {
                                 index
                             } else {
+                                if source.truncated_rows {
+                                    truncated.push(source.name.clone());
+                                }
                                 this.tabs.push(TabState::new(source));
                                 this.tabs.len() - 1
                             };
@@ -370,6 +374,9 @@ impl Workspace {
                     }
                     this.tabs_scroll.scroll_to_item(index);
                     this.focus_content(window, cx);
+                }
+                if !truncated.is_empty() {
+                    super::freshness::show_truncated(&truncated, false, window, cx);
                 }
                 if history_changed || (!had_tabs && opened.is_some()) {
                     this.refresh_file_menu(cx);

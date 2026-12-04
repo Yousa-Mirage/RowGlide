@@ -26,6 +26,8 @@ pub enum Operation {
     DetectEncoding,
     /// Rereading a delimited-text file with short rows padded with NULL.
     PadRows,
+    /// Rereading a delimited-text file with rows longer than the header truncated.
+    TruncateRows,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -194,7 +196,7 @@ pub enum FileProblem {
     CsvLayout,
     /// CSV row `line` (1-based, counting the header) has more fields than the detected
     /// columns, or a column count the reader did not report; found after the inference
-    /// sample.
+    /// sample. Reinspecting with `Backend::truncate_rows` drops the extra fields.
     CsvColumns {
         /// File line reported by the reader.
         line: u64,

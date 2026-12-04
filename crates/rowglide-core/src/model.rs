@@ -113,6 +113,11 @@ pub struct Source {
     /// inspection when the sampled rows need it, or by `Backend::pad_rows`; `false` for
     /// Parquet, simulated sources and files whose sampled rows are all complete.
     pub null_padding: bool,
+    /// Delimited text only: rows with more fields than the header are read with the
+    /// extra fields dropped; implies `null_padding`. Set at inspection when the sniffed
+    /// rows include such rows, or by `Backend::truncate_rows`; `false` for Parquet,
+    /// simulated sources and files whose sniffed rows are no longer than the header.
+    pub truncated_rows: bool,
 }
 
 /// A character encoding delimited text can be decoded from.

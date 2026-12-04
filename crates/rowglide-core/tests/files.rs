@@ -713,6 +713,112 @@ fn late_short_rows_are_padded_on_request() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Rows with more fields than the header are cut to the header's columns. In the
+/// sniffed rows they would otherwise collapse the file into one column; here they sit
+/// next to a quoted field spanning lines and a short row, which is padded.
+#[test]
+fn long_rows_are_truncated_to_the_header() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let long = temp.path().join("long.csv");
+    fs::write(
+        &long,
+        "id,name,score\n1,x,2.5\n2,\"y\nq\",3.5,extra,more\n3,z,4.5\n4,w\n",
+    )?;
+    let source = backend.open(&long, Cancellation::default())?;
+    assert!(source.truncated_rows);
+    assert!(source.null_padding);
+    let names = source
+        .schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["id", "name", "score"]);
+    assert_eq!(
+        column_type(&source, "score")?,
+        arrow_schema::DataType::Float64
+    );
+    assert_eq!(
+        browse_lines(&backend, &source, "")?,
+        ["1|x|2.5", "2|y\nq|3.5", "3|z|4.5", "4|w|"]
+    );
+    assert_eq!(
+        sql_row(
+            &backend,
+            &source,
+            "SELECT count(*), sum(score) FROM current_file"
+        )?,
+        ["4", "10.5"]
+    );
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert!(reloaded.truncated_rows);
+    assert_eq!(reloaded.schema.fields().len(), 3);
+    let text = backend.text_fallback(source.id, Cancellation::default())?;
+    assert!(text.truncated_rows);
+    Ok(())
+}
+
+/// A long row after the inference sample fails scans as `CsvColumns`; `truncate_rows`
+/// rereads the file with the extra fields dropped, keeping its ID, and reloads keep
+/// truncating. Parquet cannot be truncated.
+#[test]
+fn late_long_rows_are_truncated_on_request() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let rows = (0..30_000)
+        .map(|i| format!("{i},x{i}\n"))
+        .collect::<String>();
+    let path = temp.path().join("late.csv");
+    fs::write(&path, format!("id,name\n{rows}30000,y,extra\n30001,z\n"))?;
+    let source = backend.open(&path, Cancellation::default())?;
+    assert!(!source.truncated_rows);
+    assert!(!source.null_padding);
+    let error = scan_error(&backend, &path, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable {
+                problem: FileProblem::CsvColumns { line: 30_002 },
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let truncated = backend.truncate_rows(source.id, Cancellation::default())?;
+    assert_eq!(truncated.id, source.id);
+    assert_eq!(truncated.schema_revision, source.schema_revision + 1);
+    assert!(truncated.truncated_rows);
+    assert_eq!(truncated.schema.fields().len(), 2);
+    assert_eq!(
+        sql_row(
+            &backend,
+            &truncated,
+            "SELECT count(*), max(id), string_agg(name, '' ORDER BY id) FILTER (WHERE id >= 29999) FROM current_file"
+        )?,
+        ["30002", "30001", "x29999yz"]
+    );
+    assert!(
+        backend
+            .reload(source.id, Cancellation::default())?
+            .truncated_rows
+    );
+
+    let parquet = temp.path().join("plain.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
+        [parquet.to_string_lossy().as_ref()],
+    )?;
+    let parquet = backend.open(&parquet, Cancellation::default())?;
+    assert!(matches!(
+        backend.truncate_rows(parquet.id, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::TruncateRows)
+        ))
+    ));
+    Ok(())
+}
+
 /// Write `id,name` rows past the 16 MiB full-sniff limit, then `tail`, to `dir/name`.
 /// Returns the path and the 1-based line number of `tail`'s first line.
 fn large_csv(

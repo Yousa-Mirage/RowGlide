@@ -152,13 +152,14 @@ impl Workspace {
     /// `Repair::Text` rereads columns whose values do not fit their inferred types as
     /// text; `Repair::Encoding` detects the encoding again from every byte after text
     /// past the opening sample turned out not to be UTF-8; `Repair::Padding` reads rows
-    /// with fewer fields than the header with NULL in the missing columns. Each runs
+    /// with fewer fields than the header with NULL in the missing columns;
+    /// `Repair::Truncation` drops fields past the header from longer rows. Each runs
     /// through the
     /// reload lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft),
     /// a fresh Browse page loads and a warning dialog explains the change. When nothing
     /// changes, or the active tab is not an unchanged delimited source that is free to
-    /// reinspect (for encodings: one read as UTF-8; for padding: one not padded yet),
-    /// the scan failure from
+    /// reinspect (for encodings: one read as UTF-8; for padding or truncation: one not
+    /// padding or truncating yet), the scan failure from
     /// `trigger` is reported as before.
     pub(super) fn repair(
         &mut self,
@@ -178,6 +179,7 @@ impl Workspace {
                             .encoding
                             .is_some_and(|encoding| encoding.encoding.is_utf8()),
                         Repair::Padding => !tab.source.null_padding,
+                        Repair::Truncation => !tab.source.truncated_rows,
                     }
             });
         if eligible {
@@ -212,12 +214,15 @@ impl Workspace {
             Redetect,
             /// `Backend::pad_rows`.
             Pad,
+            /// `Backend::truncate_rows`.
+            Truncate,
         }
         let (call, status) = match &cause {
             Reinspect::Reload => (Call::Reload, None),
             Reinspect::Repair(Repair::Text, _) => (Call::Text, Some("files.retyping")),
             Reinspect::Repair(Repair::Encoding, _) => (Call::Redetect, Some("files.redetecting")),
             Reinspect::Repair(Repair::Padding, _) => (Call::Pad, Some("files.padding")),
+            Reinspect::Repair(Repair::Truncation, _) => (Call::Truncate, Some("files.truncating")),
         };
         self.reload.source = Some(source);
         self.reload.revision += 1;
@@ -234,6 +239,7 @@ impl Workspace {
                         Call::Text => backend.text_fallback(source, worker_cancel),
                         Call::Redetect => backend.redetect_encoding(source, worker_cancel),
                         Call::Pad => backend.pad_rows(source, worker_cancel),
+                        Call::Truncate => backend.truncate_rows(source, worker_cancel),
                     }
                 })
                 .await;
@@ -248,7 +254,13 @@ impl Workspace {
                 };
                 match (result, cause) {
                     (Ok(source), Reinspect::Reload) => {
+                        let newly =
+                            source.truncated_rows && !this.tabs[index].source.truncated_rows;
+                        let name = source.name.clone();
                         this.replace_source(index, source, false, window, cx);
+                        if newly {
+                            show_truncated(&[name], true, window, cx);
+                        }
                     }
                     (Ok(source), Reinspect::Repair(Repair::Text, trigger)) => {
                         let before = &this.tabs[index].source.text_columns;
@@ -279,6 +291,15 @@ impl Workspace {
                         if source.null_padding && !this.tabs[index].source.null_padding {
                             this.replace_source(index, source, true, window, cx);
                             show_padding(window, cx);
+                        } else {
+                            this.report_repair_failure(index, trigger, None, cx);
+                        }
+                    }
+                    (Ok(source), Reinspect::Repair(Repair::Truncation, trigger)) => {
+                        if source.truncated_rows && !this.tabs[index].source.truncated_rows {
+                            let name = source.name.clone();
+                            this.replace_source(index, source, true, window, cx);
+                            show_truncated(&[name], true, window, cx);
                         } else {
                             this.report_repair_failure(index, trigger, None, cx);
                         }
@@ -401,6 +422,8 @@ pub(super) enum Repair {
     Encoding,
     /// A row had fewer fields than the header: pad short rows with NULL.
     Padding,
+    /// A row had more fields than the header: drop the fields past the header.
+    Truncation,
 }
 
 /// The scan whose failure started a repair.
@@ -418,7 +441,7 @@ impl EventEmitter<RepairRequested> for Workspace {}
 
 /// The repair that can fix a scan failing with `error`, if any: a CSV/TSV value that
 /// does not fit its inferred column type, text that is not valid UTF-8, or a row with
-/// fewer fields than the header.
+/// fewer or more fields than the header.
 pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
     match error {
         QueryError::Unreadable {
@@ -433,6 +456,10 @@ pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
             problem: FileProblem::CsvMissingColumns { .. },
             ..
         } => Some(Repair::Padding),
+        QueryError::Unreadable {
+            problem: FileProblem::CsvColumns { .. },
+            ..
+        } => Some(Repair::Truncation),
         _ => None,
     }
 }
@@ -458,7 +485,6 @@ fn show_encoding_found(found: SourceEncoding, window: &mut Window, cx: &mut App)
     });
 }
 
-/// Open a warning dialog naming the CSV/TSV columns that are now read as text.
 /// Open a warning dialog saying rows with missing columns are now read with NULL there,
 /// after `Repair::Padding` rebuilt the tab.
 fn show_padding(window: &mut Window, cx: &mut App) {
@@ -470,6 +496,27 @@ fn show_padding(window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Open a warning dialog saying rows of the sources named `names` had more fields than
+/// the header and the extra values were dropped. Shown once per opening, reload or
+/// repair that started truncating; `reset` adds that Browse filters and sorting
+/// started over, as they do after a reload or repair.
+pub(super) fn show_truncated(names: &[String], reset: bool, window: &mut Window, cx: &mut App) {
+    let separator = crate::i18n::tr_string!("files.column_separator");
+    let mut message = crate::i18n::tr_string!("files.truncated", names = names.join(&separator));
+    if reset {
+        message.push(' ');
+        message.push_str(&crate::i18n::tr_string!("files.view_reset"));
+    }
+    let message = SharedString::from(message);
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(tr!("files.truncated_title"))
+            .description(message.clone())
+            .ok_text(tr!("files.text_columns_ok"))
+    });
+}
+
+/// Open a warning dialog naming the CSV/TSV columns that are now read as text.
 fn show_text_columns(columns: &[String], window: &mut Window, cx: &mut App) {
     let separator = crate::i18n::tr_string!("files.column_separator");
     let message = SharedString::from(crate::i18n::tr_string!(

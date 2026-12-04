@@ -175,12 +175,25 @@ pub trait Backend: Send + Sync {
     /// missing trailing columns, keeping its ID like `reload`.
     ///
     /// The returned `Source::null_padding` is true. Types are inferred again; text
-    /// columns and the encoding detection scope are kept, and later reloads keep
-    /// padding. Padded scans read the file on one thread. Blocking: sniffs the file off
+    /// columns, the encoding detection scope and truncation of long rows are kept, and
+    /// later reloads keep padding. Padded scans read the file on one thread. Blocking: sniffs the file off
     /// the GUI thread. Backends without delimited text return `Operation::PadRows` as
     /// unsupported.
     fn pad_rows(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
         Err(crate::RequestError::Unsupported(Operation::PadRows).into())
+    }
+
+    /// After a scan reported `FileProblem::CsvColumns`, reinspect a CSV/TSV source with
+    /// fields past the header dropped from longer rows (and short rows padded with
+    /// NULL), keeping its ID like `reload`.
+    ///
+    /// The returned `Source::truncated_rows` and `Source::null_padding` are true. Types
+    /// are inferred again; text columns and the encoding detection scope are kept, and
+    /// later reloads keep truncating. Truncating scans read the file on one thread.
+    /// Blocking: sniffs the file off the GUI thread. Backends without delimited text
+    /// return `Operation::TruncateRows` as unsupported.
+    fn truncate_rows(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::TruncateRows).into())
     }
 
     /// Read the complete logical schema, with recorded physical types, on a background worker.

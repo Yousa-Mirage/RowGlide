@@ -185,8 +185,8 @@ impl FileSource {
         sql::BrowseSource {
             relation: format!(
                 "SELECT {} FROM {}",
-                projection(self.columns.as_deref()),
-                reader(&self.target, self.info.format, self.typing(), self.padded())
+                projection(visible(self.columns.as_deref(), self.csv.as_ref())),
+                reader(&self.target, self.info.format, self.typing(), self.ragged())
             ),
             tie_break: sql::TieBreak::FilePosition,
         }
@@ -202,18 +202,19 @@ impl FileSource {
         }
     }
 
-    /// Whether scans pad short rows with NULL (see `CsvLayout::padded`).
-    fn padded(&self) -> bool {
-        self.csv.as_ref().is_some_and(|csv| csv.padded)
+    /// How scans treat rows with a field count other than the header's
+    /// (see `CsvLayout::ragged`); `Strict` for Parquet.
+    fn ragged(&self) -> Ragged {
+        self.csv.as_ref().map_or(Ragged::Strict, |csv| csv.ragged)
     }
 
     /// How inspecting this source again reads it: with its current text columns,
-    /// encoding detection scope and row padding.
+    /// encoding detection scope and handling of short and long rows.
     fn rereading(&self) -> Reading {
         Reading {
             text: self.text_columns.clone(),
             detection: self.detection,
-            pad: self.padded(),
+            ragged: self.ragged(),
         }
     }
 
@@ -312,19 +313,20 @@ struct Reading {
     text: Arc<[String]>,
     /// How much of the file its encoding is detected from.
     detection: Detection,
-    /// Pad short rows with NULL even if the sample does not show any (see
-    /// `infer_types`, which may also decide to pad on its own).
-    pad: bool,
+    /// The least lenient handling of short and long rows to use, even if the sniffed
+    /// rows do not need it (see `infer_types`, which may choose a more lenient one).
+    ragged: Ragged,
 }
 
 impl Reading {
     /// How a newly opened file is read: no text columns, encoding detected from a
-    /// sample (or every byte of small files), padding only if the sample needs it.
+    /// sample (or every byte of small files), short and long rows handled only if the
+    /// sniffed rows need it.
     fn opening() -> Self {
         Self {
             text: Arc::from([]),
             detection: Detection::Sample,
-            pad: false,
+            ragged: Ragged::Strict,
         }
     }
 }
@@ -367,7 +369,7 @@ impl DuckDbBackend {
         let Reading {
             text,
             detection,
-            pad,
+            ragged,
         } = reading;
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -392,7 +394,7 @@ impl DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let Inspected { schema, csv, text } = read_schema(conn, &target, format, &text, pad)?;
+        let Inspected { schema, csv, text } = read_schema(conn, &target, format, &text, ragged)?;
         let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
@@ -460,7 +462,10 @@ impl DuckDbBackend {
             dataset: target.parts().map(Parts::summary),
             text_columns: text.to_vec(),
             encoding,
-            null_padding: csv.as_ref().is_some_and(|csv| csv.padded),
+            null_padding: csv.as_ref().is_some_and(|csv| csv.ragged != Ragged::Strict),
+            truncated_rows: csv
+                .as_ref()
+                .is_some_and(|csv| csv.ragged == Ragged::Truncate),
         };
         let file = Some(FileSource {
             info: info.clone(),
@@ -526,8 +531,9 @@ fn bind_types(conn: &Connection, types: &[String]) -> Result<(), QueryError> {
 ///
 /// Binds the UTF-8 paths (and, for delimited text, the fixed types of `csv`) through
 /// DuckDB variables rather than SQL interpolation, then defines the view over `reader`
-/// with the `projection` of `columns`. Without `csv`, delimited text infers types from
-/// a sample without padding. Returns errors for non-UTF-8 paths or reader/view setup.
+/// with the `projection` of `columns` (or, when `csv` truncates long rows, of its header
+/// columns; see `visible`). Without `csv`, delimited text infers types from a sample and
+/// rejects short and long rows. Returns errors for non-UTF-8 paths or reader/view setup.
 pub(super) fn register(
     conn: &Connection,
     target: &Target,
@@ -536,18 +542,25 @@ pub(super) fn register(
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     bind_paths(conn, target.files())?;
-    let (typing, padded) = match csv {
+    let (typing, ragged) = match csv {
         Some(csv) => {
             bind_types(conn, &csv.types)?;
-            (Typing::Fixed, csv.padded)
+            (Typing::Fixed, csv.ragged)
         }
-        None => (Typing::Sniff { whole: false }, false),
+        None => (Typing::Sniff { whole: false }, Ragged::Strict),
     };
     Ok(conn.execute_batch(&format!(
         "CREATE TEMP VIEW current_file AS SELECT {} FROM {}",
-        projection(columns),
-        reader(target, format, typing, padded)
+        projection(visible(columns, csv)),
+        reader(target, format, typing, ragged)
     ))?)
+}
+
+/// Top-level names a scan selects: the chosen `columns`, or else, when `csv` truncates
+/// long rows, its header columns, which leaves out the columns sniffed for fields past
+/// the header. `None` selects every column.
+fn visible<'a>(columns: Option<&'a [String]>, csv: Option<&'a CsvLayout>) -> Option<&'a [String]> {
+    columns.or_else(|| csv.and_then(|csv| csv.header.as_deref()))
 }
 
 /// Select list for the registered columns: `*`, or each chosen top-level name in the
@@ -601,11 +614,11 @@ pub(super) enum Typing {
 ///
 /// Parquet uses `read_parquet`, with Hive partition columns only for partitioned
 /// datasets. CSV detects its dialect and TSV forces a tab delimiter; both decompress
-/// `.gz` / `.zst` by file name and take their types as `typing` says. When `padded`,
-/// rows with fewer fields than the header get NULL for the missing trailing columns;
-/// such scans run on one thread, because DuckDB's parallel reader rejects padding as
-/// soon as it meets a quoted field containing a newline. Parquet ignores `padded`.
-fn reader(target: &Target, format: SourceFormat, typing: Typing, padded: bool) -> String {
+/// `.gz` / `.zst` by file name, take their types as `typing` says and treat rows of
+/// another width as `ragged` says. Padded scans run on one thread, because DuckDB's
+/// parallel reader rejects padding as soon as it meets a quoted field containing a
+/// newline. Parquet ignores `ragged`.
+fn reader(target: &Target, format: SourceFormat, typing: Typing, ragged: Ragged) -> String {
     let delimiter = match format {
         SourceFormat::Parquet => {
             let hive = target
@@ -629,12 +642,12 @@ fn reader(target: &Target, format: SourceFormat, typing: Typing, padded: bool) -
              store_rejects = true, rejects_limit = {REJECTS_PER_PASS}"
         ),
     };
-    let padding = if padded {
-        ", null_padding = true, parallel = false"
-    } else {
-        ""
+    let ragged = match ragged {
+        Ragged::Strict => "",
+        Ragged::Pad => ", null_padding = true, parallel = false",
+        Ragged::Truncate => ", null_padding = true, parallel = false, strict_mode = false",
     };
-    format!("read_csv(getvariable('source_paths'){delimiter}, {typing}{padding})")
+    format!("read_csv(getvariable('source_paths'){delimiter}, {typing}{ragged})")
 }
 
 /// Whether a delimited file is small enough to infer its types from every row.
@@ -648,20 +661,39 @@ fn sniffs_whole(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= limit)
 }
 
+/// How scans treat delimited-text rows whose field count differs from the header's.
+/// Ordered from strictest to most lenient.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Ragged {
+    /// Every row has the sniffed column count. Shorter rows fail scans with
+    /// `FileProblem::CsvMissingColumns`, longer ones with `FileProblem::CsvColumns`.
+    Strict,
+    /// Rows with fewer fields than the header get NULL in the missing trailing columns,
+    /// read on one thread (see `reader`). Longer rows still fail.
+    Pad,
+    /// Like `Pad`, and fields past the header are dropped: DuckDB's lenient mode cuts
+    /// rows longer than the sniffed columns, and the view selects only the header
+    /// columns (see `CsvLayout::header`) when the sniff added columns for them.
+    Truncate,
+}
+
 /// How every scan of a delimited file reads it, decided once by `infer_types`.
 #[derive(Clone, Debug)]
 pub(super) struct CsvLayout {
-    /// DuckDB type names of every file column in file order, bound as `source_types`.
+    /// DuckDB type names of every sniffed column in file order, bound as
+    /// `source_types`; with `Ragged::Truncate` this includes columns sniffed for fields
+    /// past the header.
     pub(super) types: Arc<[String]>,
-    /// Rows with fewer fields than the header are read with NULL in the missing
-    /// trailing columns, on one thread (see `reader`). Without it such rows fail scans
-    /// with `FileProblem::CsvMissingColumns`.
-    pub(super) padded: bool,
+    /// How rows of another width than the header are read.
+    pub(super) ragged: Ragged,
+    /// `Ragged::Truncate` only: the header's columns, which scans select. `None`
+    /// otherwise.
+    pub(super) header: Option<Arc<[String]>>,
 }
 
 /// Column layout fixed for a delimited file by `infer_types`.
 struct FixedTypes {
-    /// Types and padding every later scan uses.
+    /// Types and row handling every later scan uses.
     layout: CsvLayout,
     /// Requested text columns found in the file, in file order; their types are VARCHAR.
     text: Arc<[String]>,
@@ -673,15 +705,19 @@ struct FixedTypes {
 /// on a dialect, as when one late row has extra fields, the sample is sniffed instead,
 /// so the file still opens and only scans reaching that row report it.
 ///
-/// With `pad`, the file is sniffed with NULL padding for short rows. Otherwise it is
-/// sniffed both ways and padding is kept only when it reveals more columns, all named
-/// by the header (see `header_named`): a short row in the sample otherwise makes
-/// DuckDB fall back to a single column holding whole lines, while a genuine
-/// single-column file whose values contain commas must stay one column. Padding also
-/// applies when only the padded sniff succeeds. Short rows after the sample are left to
-/// the `pad_rows` repair.
+/// Rows whose field count differs from the header's make DuckDB fall back to a single
+/// column holding whole lines when they are in the sniffed rows. With `ragged` above
+/// `Strict`, the file is sniffed with NULL padding, which instead reads such rows with
+/// trailing columns padded, or added for extra fields. With `Strict`, the file is
+/// sniffed both ways and the padded result is kept when its header columns (see
+/// `header_width`) outnumber the columns of the plain sniff (or when only the padded
+/// sniff succeeds). A genuine single-column file whose values contain commas therefore
+/// stays one column. A padded sniff that added
+/// columns for extra fields switches to `Ragged::Truncate`, which keeps only the header
+/// columns; otherwise it pads. Irregular rows after the sniffed rows are left to the
+/// `pad_rows` and `truncate_rows` repairs.
 ///
-/// Returns DuckDB type names for every file column in order, with columns named in
+/// Returns DuckDB type names for every sniffed column in order, with columns named in
 /// `text` replaced by `VARCHAR`, plus those names in file order (names absent from the
 /// file are dropped).
 fn infer_types(
@@ -689,43 +725,58 @@ fn infer_types(
     target: &Target,
     format: SourceFormat,
     text: &[String],
-    pad: bool,
+    ragged: Ragged,
 ) -> Result<FixedTypes, QueryError> {
-    let describe = |whole: bool, padded: bool| -> Result<Vec<(String, String)>, duckdb::Error> {
+    let describe = |whole: bool, ragged: Ragged| -> Result<Vec<(String, String)>, duckdb::Error> {
         conn.prepare(&format!(
             "SELECT column_name, column_type FROM (DESCRIBE SELECT * FROM {})",
-            reader(target, format, Typing::Sniff { whole }, padded)
+            reader(target, format, Typing::Sniff { whole }, ragged)
         ))?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect()
     };
     let whole = target.files().iter().all(|file| sniffs_whole(file));
-    let sniff = |padded: bool| {
+    let sniff = |ragged: Ragged| {
         if whole {
-            match describe(true, padded) {
+            match describe(true, ragged) {
                 Err(error) if error.to_string().contains("Error when sniffing file") => {
-                    describe(false, padded)
+                    describe(false, ragged)
                 }
                 columns => columns,
             }
         } else {
-            describe(false, padded)
+            describe(false, ragged)
         }
     };
     bind_paths(conn, target.files())?;
-    let (columns, padded) = if pad {
-        (sniff(true)?, true)
+    let (columns, ragged) = if ragged > Ragged::Strict {
+        (sniff(Ragged::Pad)?, ragged)
     } else {
-        let plain = sniff(false);
-        let wider = |padded: &[(String, String)]| match &plain {
-            Ok(plain) => padded.len() > plain.len(),
-            Err(_) => true,
+        let plain = sniff(Ragged::Strict);
+        let better = |padded: &[(String, String)]| {
+            let header = header_width(padded);
+            plain
+                .as_ref()
+                .map_or(header > 0, |plain| header > plain.len())
         };
-        match sniff(true) {
-            Ok(padded) if wider(&padded) && header_named(&padded) => (padded, true),
-            _ => (plain?, false),
+        match sniff(Ragged::Pad) {
+            Ok(padded) if better(&padded) => (padded, Ragged::Pad),
+            _ => (plain?, Ragged::Strict),
         }
     };
+    let width = header_width(&columns);
+    let ragged = if width < columns.len() && width > 0 {
+        Ragged::Truncate
+    } else {
+        ragged
+    };
+    let header = (ragged == Ragged::Truncate).then(|| {
+        let width = if width == 0 { columns.len() } else { width };
+        columns[..width]
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect::<Arc<[String]>>()
+    });
     let mut types = Vec::with_capacity(columns.len());
     let mut applied = Vec::new();
     for (name, inferred) in columns {
@@ -739,22 +790,26 @@ fn infer_types(
     Ok(FixedTypes {
         layout: CsvLayout {
             types: types.into(),
-            padded,
+            ragged,
+            header,
         },
         text: applied.into(),
     })
 }
 
-/// Whether every sniffed column takes its name from the header. DuckDB names columns
-/// the header lacks `column` plus their zero-padded index (`column1`, `column02`), so a
-/// padded sniff that only works by inventing such columns has rows longer than the
-/// header rather than shorter ones.
-fn header_named(columns: &[(String, String)]) -> bool {
-    let width = columns.len().saturating_sub(1).to_string().len();
-    columns
+/// Number of sniffed columns named by the header: all but the trailing ones DuckDB
+/// named itself. DuckDB names columns the header lacks `column` plus their zero-padded
+/// index (`column1`, `column02`); a padded sniff adds such columns at the end for rows
+/// longer than the header. Zero when every name is generated (no header).
+fn header_width(columns: &[(String, String)]) -> usize {
+    let digits = columns.len().saturating_sub(1).to_string().len();
+    let generated = columns
         .iter()
         .enumerate()
-        .all(|(index, (name, _))| *name != format!("column{index:0width$}"))
+        .rev()
+        .take_while(|(index, (name, _))| *name == format!("column{index:0digits$}"))
+        .count();
+    columns.len() - generated
 }
 
 /// Whether Browse can order equal sort keys by the Parquet reader's virtual
@@ -803,7 +858,8 @@ struct Inspected {
 /// Register `target` as `current_file` and read its schema without fetching rows.
 ///
 /// Delimited text first fixes its column types with `infer_types`, reading `text`
-/// columns as VARCHAR and padding short rows when `pad` asks or the sample needs it. Datasets with several parts must first pass `check_schemas`.
+/// columns as VARCHAR and handling short and long rows at least as leniently as
+/// `ragged`. Datasets with several parts must first pass `check_schemas`.
 /// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
 /// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
 /// error kept as `source`, wrapped with the failing part for datasets; other failures,
@@ -813,11 +869,11 @@ fn read_schema(
     target: &Target,
     format: SourceFormat,
     text: &[String],
-    pad: bool,
+    ragged: Ragged,
 ) -> Result<Inspected, QueryError> {
     let read = || -> Result<Inspected, QueryError> {
         let (csv, text) = if format.is_delimited() {
-            let FixedTypes { layout, text } = infer_types(conn, target, format, text, pad)?;
+            let FixedTypes { layout, text } = infer_types(conn, target, format, text, ragged)?;
             (Some(layout), text)
         } else {
             (None, Arc::from([]))
@@ -860,7 +916,7 @@ fn failing_columns(
         let names = {
             let mut statement = conn.prepare(&format!(
                 "SELECT column_name FROM (DESCRIBE SELECT * FROM {})",
-                reader(&file.target, format, Typing::Fixed, csv.padded)
+                reader(&file.target, format, Typing::Fixed, csv.ragged)
             ))?;
             statement
                 .query_map([], |row| row.get::<_, String>(0))?
@@ -868,8 +924,8 @@ fn failing_columns(
         };
         let pass = format!(
             "SELECT count(COLUMNS(*)) FROM (SELECT {} FROM {})",
-            projection(file.columns.as_deref()),
-            reader(&file.target, format, Typing::Rejects, csv.padded)
+            projection(visible(file.columns.as_deref(), Some(csv))),
+            reader(&file.target, format, Typing::Rejects, csv.ragged)
         );
         let mut found = Vec::new();
         loop {
@@ -1212,7 +1268,7 @@ impl Backend for DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema = read_schema(conn, &target, format, &[], false)?.schema;
+        let schema = read_schema(conn, &target, format, &[], Ragged::Strict)?.schema;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -1301,6 +1357,21 @@ impl Backend for DuckDbBackend {
         self.inspect(&file.path, cancel, Some(source), file.columns, reading)
     }
 
+    /// Reinspect a CSV/TSV source with rows longer than the header cut to the header's
+    /// columns (and short rows padded with NULL), committing like `reload` (same ID,
+    /// schema revision bumped, text columns and encoding detection kept). Types are
+    /// inferred again from a padded sniff; later reinspections keep truncating, and
+    /// scans run on one thread (see `reader`). Parquet sources report
+    /// `Operation::TruncateRows` as unsupported.
+    fn truncate_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        let file = self.delimited(source, Operation::TruncateRows)?;
+        let reading = Reading {
+            ragged: Ragged::Truncate,
+            ..file.rereading()
+        };
+        self.inspect(&file.path, cancel, Some(source), file.columns, reading)
+    }
+
     /// Reinspect a CSV/TSV source with short rows padded with NULL, committing like
     /// `reload` (same ID, schema revision bumped, text columns and encoding detection
     /// kept). Types are inferred again from a padded sniff; later reinspections keep
@@ -1308,9 +1379,10 @@ impl Backend for DuckDbBackend {
     /// `Operation::PadRows` as unsupported.
     fn pad_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
         let file = self.delimited(source, Operation::PadRows)?;
+        let current = file.rereading();
         let reading = Reading {
-            pad: true,
-            ..file.rereading()
+            ragged: current.ragged.max(Ragged::Pad),
+            ..current
         };
         self.inspect(&file.path, cancel, Some(source), file.columns, reading)
     }
@@ -1508,7 +1580,7 @@ mod admission_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stage, csv_line, file_problem};
+    use super::{Stage, csv_line, file_problem, header_width};
     use crate::{FileProblem, SourceFormat};
 
     /// Scan-time diagnostics captured from DuckDB map to stable problems; a bare
@@ -1576,6 +1648,30 @@ mod tests {
             csv("Conversion Error: Could not convert string 'a' to INT32"),
             None
         );
+    }
+
+    /// Only trailing names DuckDB generated (`column` plus the zero-padded index) are
+    /// outside the header; a generated name between header names is an empty header
+    /// field.
+    #[test]
+    fn header_width_ignores_trailing_generated_columns() {
+        let columns = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| ((*name).to_owned(), "VARCHAR".to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(header_width(&columns(&["a", "b", "c"])), 3);
+        assert_eq!(header_width(&columns(&["a", "b", "c", "column3"])), 3);
+        assert_eq!(header_width(&columns(&["text", "column1"])), 1);
+        assert_eq!(header_width(&columns(&["a", "column1", "c"])), 3);
+        assert_eq!(header_width(&columns(&["column0", "column1"])), 0);
+        let mut wide = vec!["h0".to_owned(), "h1".to_owned()];
+        wide.extend((2..12).map(|index| format!("column{index:02}")));
+        let wide = wide.iter().map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(header_width(&columns(&wide)), 2);
+        // `column3` at index 3 of four columns is not zero-padded.
+        assert_eq!(header_width(&columns(&["a", "b", "c", "column03"])), 4);
     }
 
     /// Line numbers are read from the leading digits after the marker only.

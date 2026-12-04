@@ -241,6 +241,7 @@ mod tests {
             text_columns: Vec::new(),
             encoding: None,
             null_padding: false,
+            truncated_rows: false,
         };
         assert_eq!(
             source_counts(&source).as_deref(),

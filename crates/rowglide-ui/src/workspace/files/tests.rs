@@ -53,6 +53,7 @@ impl Backend for OpeningBackend {
     }
 
     /// Register a named fixture, reuse duplicates and reject the designated invalid paths.
+    /// Files whose names start with `long` are reported as truncating long rows.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
         cancel.check()?;
         self.calls
@@ -83,6 +84,9 @@ impl Backend for OpeningBackend {
             text_columns: Vec::new(),
             encoding: None,
             null_padding: false,
+            truncated_rows: path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("long")),
         };
         files.push((path.to_owned(), source.clone()));
         Ok(source)
@@ -231,6 +235,37 @@ async fn files_open_and_duplicates_reuse_tabs(cx: &mut TestAppContext) {
                 .len(),
             4
         );
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Opening a file whose long rows are truncated warns in a dialog; files read without
+/// truncation open without one.
+#[gpui_kit::test]
+async fn truncated_open_warns_in_a_dialog(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        drop_paths(&fixture, &["plain.csv"], cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            let view = fixture.view.read(cx);
+            view.tabs.len() == 1 && !view.busy()
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert!(!window.has_active_dialog(cx));
+        })?;
+        drop_paths(&fixture, &["long.csv"], cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |_, cx| {
+            let view = fixture.view.read(cx);
+            view.tabs.len() == 2 && !view.busy()
+        })
+        .await;
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert!(window.has_active_dialog(cx));
+        })?;
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;

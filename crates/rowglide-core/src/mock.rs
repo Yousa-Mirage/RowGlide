@@ -52,6 +52,7 @@ impl Backend for MockBackend {
                 text_columns: Vec::new(),
                 encoding: None,
                 null_padding: false,
+                truncated_rows: false,
             },
             Source {
                 id: 1,
@@ -66,6 +67,7 @@ impl Backend for MockBackend {
                 text_columns: Vec::new(),
                 encoding: None,
                 null_padding: false,
+                truncated_rows: false,
             },
             Source {
                 id: 2,
@@ -80,6 +82,7 @@ impl Backend for MockBackend {
                 text_columns: Vec::new(),
                 encoding: None,
                 null_padding: false,
+                truncated_rows: false,
             },
         ]
     }
