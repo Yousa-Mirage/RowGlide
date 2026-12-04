@@ -12,9 +12,7 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, WindowExt, button::Button, notification::Notification,
 };
 use gpui_kit::*;
-use rowglide_core::{
-    Cancellation, EncodingOrigin, FileProblem, QueryError, Source, SourceEncoding, TextEncoding,
-};
+use rowglide_core::{Cancellation, FileProblem, QueryError, Source, SourceEncoding};
 use std::time::Duration;
 
 /// Explicit source reload lifecycle plus invalidation of background metadata samples.
@@ -157,7 +155,7 @@ impl Workspace {
     /// reload lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft),
     /// a fresh Browse page loads and a warning dialog explains the change. When nothing
     /// changes, or the active tab is not an unchanged delimited source that is free to
-    /// reinspect (for encodings: one read as detected UTF-8), the scan failure from
+    /// reinspect (for encodings: one read as UTF-8), the scan failure from
     /// `trigger` is reported as before.
     pub(super) fn repair(
         &mut self,
@@ -172,10 +170,10 @@ impl Workspace {
                     && tab.source.format.is_delimited()
                     && match repair {
                         Repair::Text => true,
-                        Repair::Encoding => tab.source.encoding.is_some_and(|encoding| {
-                            encoding.origin == EncodingOrigin::Detected
-                                && encoding.encoding.is_utf8()
-                        }),
+                        Repair::Encoding => tab
+                            .source
+                            .encoding
+                            .is_some_and(|encoding| encoding.encoding.is_utf8()),
                     }
             });
         if eligible {
@@ -185,37 +183,7 @@ impl Workspace {
         }
     }
 
-    /// Reread the active CSV/TSV source in `encoding`, or detect its encoding again
-    /// from every byte when `None`, as chosen from the encoding menu.
-    ///
-    /// Ignored while a reload runs, for changed or non-delimited sources, and when
-    /// `encoding` is already the chosen one. On success the tab is rebuilt like after a
-    /// repair (mode and SQL draft kept); failure keeps the old source and shows a
-    /// short notification.
-    pub(super) fn change_encoding(
-        &mut self,
-        encoding: Option<TextEncoding>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let unchanged = tab.source.encoding.is_some_and(|current| {
-            current.origin == EncodingOrigin::Chosen && Some(current.encoding) == encoding
-        });
-        if self.reload.source.is_some()
-            || tab.changed
-            || !tab.source.format.is_delimited()
-            || unchanged
-        {
-            return;
-        }
-        self.reinspect(Reinspect::Reencode(encoding), window, cx);
-    }
-
-    /// Shared reload, repair and re-encoding lifecycle for the active source; see the
-    /// callers.
+    /// Shared reload and repair lifecycle for the active source; see the callers.
     ///
     /// Saves and stops the active tab's work, runs the backend call off the GUI thread
     /// and keeps the old results visible meanwhile. A late completion for a closed tab or
@@ -236,16 +204,13 @@ impl Workspace {
             Reload,
             /// `Backend::text_fallback`.
             Text,
-            /// `Backend::reencode` with this choice (`None` detects again).
-            Reencode(Option<TextEncoding>),
+            /// `Backend::redetect_encoding`.
+            Redetect,
         }
         let (call, status) = match &cause {
             Reinspect::Reload => (Call::Reload, None),
             Reinspect::Repair(Repair::Text, _) => (Call::Text, Some("files.retyping")),
-            Reinspect::Repair(Repair::Encoding, _) => {
-                (Call::Reencode(None), Some("files.redetecting"))
-            }
-            Reinspect::Reencode(encoding) => (Call::Reencode(*encoding), Some("files.reencoding")),
+            Reinspect::Repair(Repair::Encoding, _) => (Call::Redetect, Some("files.redetecting")),
         };
         self.reload.source = Some(source);
         self.reload.revision += 1;
@@ -260,9 +225,7 @@ impl Workspace {
                     match call {
                         Call::Reload => backend.reload(source, worker_cancel),
                         Call::Text => backend.text_fallback(source, worker_cancel),
-                        Call::Reencode(encoding) => {
-                            backend.reencode(source, encoding, worker_cancel)
-                        }
+                        Call::Redetect => backend.redetect_encoding(source, worker_cancel),
                     }
                 })
                 .await;
@@ -304,9 +267,6 @@ impl Workspace {
                             _ => this.report_repair_failure(index, trigger, None, cx),
                         }
                     }
-                    (Ok(source), Reinspect::Reencode(_)) => {
-                        this.replace_source(index, source, true, window, cx);
-                    }
                     (Err(error), Reinspect::Reload) => {
                         this.tabs[index].changed = true;
                         // Fades out after 5 s; the changed-file banner keeps offering reload.
@@ -314,12 +274,6 @@ impl Workspace {
                     }
                     (Err(error), Reinspect::Repair(_, trigger)) => {
                         this.report_repair_failure(index, trigger, Some(error), cx);
-                    }
-                    (Err(error), Reinspect::Reencode(_)) => {
-                        this.notify_failure("errors.reencode_one", index, &error, window, cx);
-                        if index == this.active_tab {
-                            this.status = Status::Message("files.reencode_failed");
-                        }
                     }
                 }
                 cx.notify();
@@ -420,9 +374,6 @@ pub(super) enum Reinspect {
     Reload,
     /// A scan failure that rereading the CSV/TSV source can fix, and what failed.
     Repair(Repair, Trigger),
-    /// The user picked an encoding from the encoding menu, or automatic detection
-    /// (`None`).
-    Reencode(Option<TextEncoding>),
 }
 
 /// How a failed CSV/TSV scan is repaired by reading the source again.
@@ -469,7 +420,7 @@ fn show_encoding_found(found: SourceEncoding, window: &mut Window, cx: &mut App)
     let mut message = crate::i18n::tr_string!("files.encoding_found", encoding = found.encoding);
     if found.lossy {
         message.push(' ');
-        message.push_str(&crate::i18n::tr_string!("encoding.lossy_hint"));
+        message.push_str(&crate::i18n::tr_string!("files.encoding_lossy"));
     }
     let message = SharedString::from(message);
     let title = SharedString::from(crate::i18n::tr_string!(

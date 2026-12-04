@@ -1,6 +1,6 @@
 //! Encoding detection, UTF-8 validation and conversion of plain and compressed files.
 
-use super::{Detected, Detection, SAMPLE_BYTES, Utf8Validator, convert, detect, valid_utf8};
+use super::{Detected, Detection, SAMPLE_BYTES, Utf8Validator, convert, detect};
 use crate::{Cancellation, FileProblem, QueryError, TextEncoding};
 use std::{io::Write, path::PathBuf};
 
@@ -147,11 +147,6 @@ fn sample_detection_reads_only_the_prefix() -> Result<(), QueryError> {
     bytes.extend_from_slice(&encode(CHINESE, "gbk")?);
     assert_eq!(detected(&bytes, Detection::Sample)?, expect("utf-8", true)?);
     assert_eq!(detected(&bytes, Detection::Whole)?, expect("gbk", false)?);
-
-    let (_directory, path) = file("data.csv", &bytes)?;
-    let cancel = Cancellation::default();
-    assert!(valid_utf8(&path, Detection::Sample, &cancel)?);
-    assert!(!valid_utf8(&path, Detection::Whole, &cancel)?);
     Ok(())
 }
 

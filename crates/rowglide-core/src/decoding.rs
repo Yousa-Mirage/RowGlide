@@ -206,22 +206,6 @@ pub(crate) fn detect(
     })
 }
 
-/// Whether the bytes `detection` covers are all valid UTF-8, so a file the user says
-/// is UTF-8 can be read in place instead of converted. Blocking; checks `cancel`
-/// between chunks and stops at the first invalid sequence.
-pub(crate) fn valid_utf8(
-    path: &Path,
-    detection: Detection,
-    cancel: &crate::Cancellation,
-) -> Result<bool, QueryError> {
-    let mut validator = Utf8Validator::default();
-    let complete = read_prefix(path, detection, cancel, |chunk| {
-        validator.feed(chunk);
-        validator.invalid == 0
-    })?;
-    Ok(validator.valid(complete))
-}
-
 /// Incremental UTF-8 validation over a byte stream split at arbitrary points, counting
 /// valid multi-byte and invalid sequences.
 #[derive(Default)]

@@ -118,35 +118,6 @@ pub struct Source {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct TextEncoding(&'static encoding_rs::Encoding);
 
-/// Encodings offered for manual selection, roughly grouped by script: Unicode first,
-/// then East Asian, then single-byte encodings.
-static CHOICES: [TextEncoding; 24] = [
-    TextEncoding(&encoding_rs::UTF_8_INIT),
-    TextEncoding(&encoding_rs::UTF_16LE_INIT),
-    TextEncoding(&encoding_rs::UTF_16BE_INIT),
-    TextEncoding(&encoding_rs::GBK_INIT),
-    TextEncoding(&encoding_rs::GB18030_INIT),
-    TextEncoding(&encoding_rs::BIG5_INIT),
-    TextEncoding(&encoding_rs::SHIFT_JIS_INIT),
-    TextEncoding(&encoding_rs::EUC_JP_INIT),
-    TextEncoding(&encoding_rs::ISO_2022_JP_INIT),
-    TextEncoding(&encoding_rs::EUC_KR_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1252_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1250_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1251_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1253_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1254_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1255_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1256_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1257_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_1258_INIT),
-    TextEncoding(&encoding_rs::WINDOWS_874_INIT),
-    TextEncoding(&encoding_rs::KOI8_R_INIT),
-    TextEncoding(&encoding_rs::KOI8_U_INIT),
-    TextEncoding(&encoding_rs::ISO_8859_2_INIT),
-    TextEncoding(&encoding_rs::ISO_8859_15_INIT),
-];
-
 impl TextEncoding {
     /// UTF-8, the encoding DuckDB reads natively.
     pub const UTF_8: Self = Self(&encoding_rs::UTF_8_INIT);
@@ -166,12 +137,6 @@ impl TextEncoding {
     /// (for example ISO-2022-KR) resolve to `None`, since they cannot be decoded.
     pub fn for_label(label: &str) -> Option<Self> {
         encoding_rs::Encoding::for_label_no_replacement(label.as_bytes()).map(Self)
-    }
-
-    /// Encodings offered for manual selection, starting with UTF-8. Detection may also
-    /// pick encodings outside this list.
-    pub fn choices() -> &'static [Self] {
-        &CHOICES
     }
 
     /// Whether this is UTF-8, which is read without conversion.
@@ -199,25 +164,14 @@ impl fmt::Display for TextEncoding {
     }
 }
 
-/// How a delimited source's encoding was decided.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EncodingOrigin {
-    /// Detected from a byte-order mark or the file's bytes; detection runs again on
-    /// every reload.
-    Detected,
-    /// Chosen by the user; reloads keep it until another encoding is chosen.
-    Chosen,
-}
-
 /// The encoding a delimited source is read in, and how faithful the decoding was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceEncoding {
-    /// Encoding the file's bytes are decoded from.
+    /// Encoding detected for the file's bytes, which they are decoded from.
     pub encoding: TextEncoding,
-    /// Whether the encoding was detected or chosen.
-    pub origin: EncodingOrigin,
-    /// Some byte sequences were invalid in `encoding` and are shown as U+FFFD. Always
-    /// `false` for UTF-8, which is read without conversion and rejects such bytes.
+    /// Some byte sequences were invalid in `encoding` and are shown as U+FFFD. Valid
+    /// UTF-8 is read in place and never lossy; UTF-8 with a few invalid bytes is
+    /// converted like any other encoding and is.
     pub lossy: bool,
 }
 

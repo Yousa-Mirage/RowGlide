@@ -63,9 +63,8 @@
     "reloading": "Reloading…",
     "open_folder": "Open folder…",
     "folder_prompt": "Open a Parquet dataset folder",
+    "encoding_lossy": "Some bytes could not be decoded in this encoding and are shown as �.",
     "redetecting": "Detecting the file encoding from every byte…",
-    "reencoding": "Rereading the file in the selected encoding…",
-    "reencode_failed": "The file could not be reread in the selected encoding; the previous result is kept",
     "encoding_found_title": "File read as %{encoding}",
     "encoding_found": "Part of the file past its beginning is not UTF-8. It was detected as %{encoding} and read again. Browse filters and sorting were reset; rerun your SQL if you were using it."
   },
@@ -261,7 +260,7 @@
       "encrypted": "Encrypted Parquet files are not supported",
       "corrupt_parquet": "The Parquet metadata is corrupt and cannot be read",
       "corrupt_data": "Parquet data is damaged and cannot be read",
-      "not_utf8": "The file contains bytes that are not valid UTF-8; choose its encoding from the encoding menu in the toolbar",
+      "not_utf8": "The file contains bytes that are not valid UTF-8, and no other encoding could be detected for it",
       "csv_layout": "Cannot detect the CSV delimiter or structure; the file may not be a text CSV",
       "csv_columns": "CSV line %{line} has a different number of columns than the other rows",
       "csv_value": "A value on CSV line %{line} does not match the column type inferred from earlier rows",
@@ -296,7 +295,7 @@
       "no_cache_dir": "Cannot locate the user cache directory",
       "budget": "Cache budgets must be positive",
       "row_unavailable": "This result row is unavailable",
-      "reencode_unsupported": "The encoding of this file cannot be changed"
+      "detect_encoding_unsupported": "The encoding of this file cannot be detected"
     },
     "limit": {
       "dataset_parts": "The folder contains more than %{parts} Parquet files",
@@ -312,8 +311,7 @@
     "engine": "Query engine error: %{error}",
     "format": "File format error: %{error}",
     "internal": "Internal error: %{error}",
-    "text_copy": "Cannot write the UTF-8 copy of the file (the disk may be full): %{error}",
-    "reencode_one": "Cannot reread %{name} in the selected encoding"
+    "text_copy": "Cannot write the UTF-8 copy of the file (the disk may be full): %{error}"
   },
   "memory": {
     "gib": "Memory %{value} GiB",
@@ -412,34 +410,6 @@
       "fraction": "no more fractional seconds than the column stores",
       "zoned_fraction": "a zoned time with at most microsecond precision",
       "timestamp_range": "a time within the column range"
-    }
-  },
-  "encoding": {
-    "label": "File encoding",
-    "auto": "Detect automatically",
-    "detected": "detected",
-    "chosen": "chosen",
-    "tooltip": "Encoding: %{encoding} (%{origin})",
-    "lossy_hint": "Some bytes could not be decoded in this encoding and are shown as �. If text looks wrong, pick another encoding from the encoding menu.",
-    "script": {
-      "unicode": "Unicode",
-      "simplified_chinese": "Simplified Chinese",
-      "simplified_chinese_full": "Simplified Chinese (full)",
-      "traditional_chinese": "Traditional Chinese",
-      "japanese": "Japanese",
-      "korean": "Korean",
-      "western": "Western European",
-      "central_european": "Central European",
-      "cyrillic": "Cyrillic",
-      "russian": "Russian",
-      "ukrainian": "Ukrainian",
-      "greek": "Greek",
-      "turkish": "Turkish",
-      "hebrew": "Hebrew",
-      "arabic": "Arabic",
-      "baltic": "Baltic",
-      "vietnamese": "Vietnamese",
-      "thai": "Thai"
     }
   }
 }

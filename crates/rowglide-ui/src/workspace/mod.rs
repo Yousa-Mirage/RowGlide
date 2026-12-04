@@ -4,7 +4,6 @@ mod actions;
 mod clipboard;
 mod columns;
 mod controls;
-mod encoding;
 mod file_info;
 mod files;
 mod filters;

@@ -153,23 +153,21 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::TextFallback).into())
     }
 
-    /// Reinspect a CSV/TSV source in another encoding, keeping its ID like `reload`.
+    /// Detect a CSV/TSV source's encoding again from every byte of the file and
+    /// reinspect it, keeping its ID like `reload`.
     ///
-    /// `Some(encoding)` reads the file in that encoding and keeps the choice across
-    /// reloads. `None` detects the encoding again from every byte of the file, which
-    /// repairs a scan that reported `FileProblem::NotUtf8` after the sample read when
-    /// opening was valid UTF-8. Blocking: reads, and for encodings other than UTF-8
-    /// converts, the whole file off the GUI thread. Types are inferred again; earlier
-    /// text columns stay text while their names still exist. Backends without delimited
-    /// text return
-    /// `Operation::Reencode` as unsupported.
-    fn reencode(
+    /// Repairs a scan that reported `FileProblem::NotUtf8` because opening a large file
+    /// only checked a sample that was valid UTF-8. Later reloads keep detecting from the
+    /// whole file. Blocking: reads, and for encodings other than UTF-8 converts, the
+    /// whole file off the GUI thread. Types are inferred again; earlier text columns
+    /// stay text while their names still exist. Backends without delimited text return
+    /// `Operation::DetectEncoding` as unsupported.
+    fn redetect_encoding(
         &self,
         _source: usize,
-        _encoding: Option<crate::TextEncoding>,
         _cancel: Cancellation,
     ) -> Result<Source, QueryError> {
-        Err(crate::RequestError::Unsupported(Operation::Reencode).into())
+        Err(crate::RequestError::Unsupported(Operation::DetectEncoding).into())
     }
 
     /// Read the complete logical schema, with recorded physical types, on a background worker.

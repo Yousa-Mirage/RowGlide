@@ -2,8 +2,8 @@
 
 use super::{database::Database, freshness::SourceStamp, parquet, sql, stream};
 use crate::{
-    Backend, BatchCursor, Cancellation, DatasetError, EncodingOrigin, FileProblem, Operation,
-    Query, QueryError, RequestError, Source, SourceEncoding, SourceFormat, TextEncoding,
+    Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Operation, Query, QueryError,
+    RequestError, Source, SourceEncoding, SourceFormat,
     dataset::{self, Parts},
     decoding::{self, Detection},
 };
@@ -83,58 +83,39 @@ impl Target {
         SourceStamp::read(self.files(), directories)
     }
 
-    /// Decide how scans read a delimited file's text, converting it to UTF-8 if needed.
+    /// Detect how scans read a delimited file's text, converting it to UTF-8 if needed.
     ///
-    /// Parquet files and datasets pass through with no encoding. For CSV/TSV,
-    /// `decoding` picks the encoding: detected (see `decoding::detect`) from the whole
-    /// file when asked or when it is small enough to sniff whole, else from a sample;
-    /// or chosen, in which case a chosen UTF-8 is still validated like a detection.
-    /// Valid UTF-8 is read in place; anything else is converted into a UTF-8 copy.
-    /// Blocking file I/O that may read the whole file; checks `cancel` between chunks.
+    /// Parquet files and datasets pass through with no encoding. For CSV/TSV the
+    /// encoding is detected (see `decoding::detect`) from the bytes `detection` covers;
+    /// files small enough to sniff whole are always detected from every byte. Valid
+    /// UTF-8 is read in place; anything else is converted into a UTF-8 copy. Blocking
+    /// file I/O that may read the whole file; checks `cancel` between chunks.
     fn decode(
         self,
         format: SourceFormat,
-        decoding: Decoding,
+        detection: Detection,
         cancel: &Cancellation,
     ) -> Result<(Self, Option<SourceEncoding>), QueryError> {
         let path = match self {
             Self::File(path) if format.is_delimited() => path,
             target => return Ok((target, None)),
         };
-        let detection = |whole: bool| {
-            if whole || sniffs_whole(&path) {
-                Detection::Whole
-            } else {
-                Detection::Sample
-            }
+        let detection = if sniffs_whole(&path) {
+            Detection::Whole
+        } else {
+            detection
         };
-        let (encoding, origin, in_place) = match decoding {
-            Decoding::Detect { whole } => {
-                let detected = decoding::detect(&path, detection(whole), cancel)?;
-                (
-                    detected.encoding,
-                    EncodingOrigin::Detected,
-                    detected.in_place,
-                )
-            }
-            Decoding::Use(encoding) => (
-                encoding,
-                EncodingOrigin::Chosen,
-                encoding.is_utf8() && decoding::valid_utf8(&path, detection(false), cancel)?,
-            ),
-        };
-        if in_place {
+        let detected = decoding::detect(&path, detection, cancel)?;
+        if detected.in_place {
             let encoding = SourceEncoding {
-                encoding,
-                origin,
+                encoding: detected.encoding,
                 lossy: false,
             };
             return Ok((Self::File(path), Some(encoding)));
         }
-        let copy = decoding::convert(&path, encoding, cancel)?;
+        let copy = decoding::convert(&path, detected.encoding, cancel)?;
         let encoding = SourceEncoding {
-            encoding,
-            origin,
+            encoding: detected.encoding,
             lossy: copy.lossy(),
         };
         let target = Self::Converted {
@@ -142,34 +123,6 @@ impl Target {
             copy: Arc::new(copy),
         };
         Ok((target, Some(encoding)))
-    }
-}
-
-/// Which encoding inspection reads a CSV/TSV file in; Parquet ignores it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Decoding {
-    /// Detect the encoding: from every byte when `whole`, otherwise as when opening
-    /// (every byte of small files, a sample of larger ones).
-    Detect {
-        /// Read the whole file even if it is large.
-        whole: bool,
-    },
-    /// Read in this encoding, chosen by the user.
-    Use(TextEncoding),
-}
-
-impl Decoding {
-    /// How a reload reads `file` again: in the encoding the user chose, or detected
-    /// afresh as when opening.
-    fn reloading(file: &FileSource) -> Self {
-        match file.info.encoding {
-            Some(SourceEncoding {
-                encoding,
-                origin: EncodingOrigin::Chosen,
-                ..
-            }) => Self::Use(encoding),
-            _ => Self::Detect { whole: false },
-        }
     }
 }
 
@@ -195,6 +148,11 @@ pub(super) struct FileSource {
     /// Delimited-text columns forced to VARCHAR after a value did not fit the inferred
     /// type; kept across reloads while the names still exist.
     text_columns: Arc<[String]>,
+    /// How much of a delimited file encoding detection reads when this source is
+    /// inspected again: `Sample` as when opening, or `Whole` once a whole-file
+    /// redetection was needed, so reloads and text fallbacks do not fall back to a
+    /// sample that misses the file's real encoding. Ignored for Parquet.
+    detection: Detection,
     /// Whether Browse reads the Parquet reader directly and breaks sort ties by file
     /// position; decided at inspection from the full schema.
     file_position: bool,
@@ -342,9 +300,10 @@ impl DuckDbBackend {
     /// preserve the prior descriptor, including its latched change flag.
     ///
     /// `text` names delimited-text columns to read as VARCHAR instead of their inferred
-    /// type; names missing from the file are dropped. `decoding` picks the encoding of
-    /// delimited text, which is detected and, unless UTF-8, converted to a UTF-8 copy
-    /// before the engine gate is taken (see `Target::decode`). Parquet ignores both.
+    /// type; names missing from the file are dropped. `detection` sets how much of a
+    /// delimited file its encoding is detected from; text that is not UTF-8 is converted
+    /// to a UTF-8 copy before the engine gate is taken (see `Target::decode`). Parquet
+    /// ignores both.
     fn inspect(
         &self,
         path: &Path,
@@ -352,7 +311,7 @@ impl DuckDbBackend {
         replacing: Option<usize>,
         columns: Option<Arc<[String]>>,
         text: Arc<[String]>,
-        decoding: Decoding,
+        detection: Detection,
     ) -> Result<Source, QueryError> {
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -372,7 +331,7 @@ impl DuckDbBackend {
         }
         // Stamped before decoding, so a change made while converting is detected below.
         let stamp = target.stamp()?;
-        let (target, encoding) = target.decode(format, decoding, &cancel)?;
+        let (target, encoding) = target.decode(format, detection, &cancel)?;
         let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
@@ -457,6 +416,7 @@ impl DuckDbBackend {
             columns,
             types,
             text_columns: text,
+            detection,
             file_position,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
@@ -1099,14 +1059,7 @@ impl Backend for DuckDbBackend {
     /// schemas, cancellation and DuckDB inspection failures. Parquet totals come from the
     /// footers (summed over parts); CSV totals remain unknown.
     fn open(&self, path: &Path, cancel: Cancellation) -> Result<Source, QueryError> {
-        self.inspect(
-            path,
-            cancel,
-            None,
-            None,
-            Arc::from([]),
-            Decoding::Detect { whole: false },
-        )
+        self.inspect(path, cancel, None, None, Arc::from([]), Detection::Sample)
     }
 
     /// Read top-level names under the engine gate without registering the file or folder.
@@ -1118,7 +1071,7 @@ impl Backend for DuckDbBackend {
         cancel.check()?;
         let path = canonical(path)?;
         let (target, format) = Target::resolve(&path, cancel)?;
-        let (target, _) = target.decode(format, Decoding::Detect { whole: false }, cancel)?;
+        let (target, _) = target.decode(format, Detection::Sample, cancel)?;
         let _guard = lock_engine(&self.gate, Work::Short, cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
@@ -1142,16 +1095,10 @@ impl Backend for DuckDbBackend {
             .iter()
             .flatten()
             .find(|file| file.path == canonical)
-            .map(|file| {
-                (
-                    file.info.id,
-                    file.text_columns.clone(),
-                    Decoding::reloading(file),
-                )
-            });
-        let (text, decoding) = existing.as_ref().map_or_else(
-            || (Arc::from([]), Decoding::Detect { whole: false }),
-            |(_, text, decoding)| (text.clone(), *decoding),
+            .map(|file| (file.info.id, file.text_columns.clone(), file.detection));
+        let (text, detection) = existing.as_ref().map_or_else(
+            || (Arc::from([]), Detection::Sample),
+            |(_, text, detection)| (text.clone(), *detection),
         );
         self.inspect(
             &canonical,
@@ -1159,7 +1106,7 @@ impl Backend for DuckDbBackend {
             existing.map(|(id, ..)| id),
             Some(columns.into()),
             text,
-            decoding,
+            detection,
         )
     }
 
@@ -1176,14 +1123,13 @@ impl Backend for DuckDbBackend {
             .get(source)
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
-        let decoding = Decoding::reloading(&file);
         self.inspect(
             &file.path,
             cancel,
             Some(source),
             file.columns,
             file.text_columns,
-            decoding,
+            file.detection,
         )
     }
 
@@ -1224,44 +1170,37 @@ impl Backend for DuckDbBackend {
             .cloned()
             .chain(found)
             .collect::<Arc<[String]>>();
-        let decoding = Decoding::reloading(&file);
         self.inspect(
             &file.path,
             cancel,
             Some(source),
             file.columns,
             text,
-            decoding,
+            file.detection,
         )
     }
 
-    /// Reinspect a CSV/TSV source in `encoding`, or detect its encoding again from every
-    /// byte when `None`, committing like `reload` (same ID, schema revision bumped, text
-    /// columns kept while their names exist). Conversion to UTF-8, when needed, runs
-    /// before the engine gate is taken. Parquet sources report `Operation::Reencode` as
-    /// unsupported.
-    fn reencode(
-        &self,
-        source: usize,
-        encoding: Option<TextEncoding>,
-        cancel: Cancellation,
-    ) -> Result<Source, QueryError> {
+    /// Detect a CSV/TSV source's encoding again from every byte and reinspect it,
+    /// committing like `reload` (same ID, schema revision bumped, text columns kept
+    /// while their names exist). Later reinspections keep whole-file detection.
+    /// Conversion to UTF-8, when needed, runs before the engine gate is taken. Parquet
+    /// sources report `Operation::DetectEncoding` as unsupported.
+    fn redetect_encoding(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
         let file = self
             .registry()?
             .get(source)
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
         if !file.info.format.is_delimited() {
-            return Err(RequestError::Unsupported(Operation::Reencode).into());
+            return Err(RequestError::Unsupported(Operation::DetectEncoding).into());
         }
-        let decoding = encoding.map_or(Decoding::Detect { whole: true }, Decoding::Use);
         self.inspect(
             &file.path,
             cancel,
             Some(source),
             file.columns,
             file.text_columns,
-            decoding,
+            Detection::Whole,
         )
     }
 

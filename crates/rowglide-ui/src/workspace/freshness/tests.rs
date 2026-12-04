@@ -5,12 +5,12 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::test::TestAppContextExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, WindowOptions};
 use rowglide_core::{
-    Backend, BatchCursor, CacheLimits, Cancellation, EncodingOrigin, FileProblem, MockBackend,
-    Query, QueryError, ResultStore, Source, SourceEncoding, SourceFormat, TextEncoding,
+    Backend, BatchCursor, CacheLimits, Cancellation, FileProblem, MockBackend, Query, QueryError,
+    ResultStore, Source, SourceEncoding, SourceFormat, TextEncoding,
 };
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
@@ -31,12 +31,12 @@ struct ReloadBackend {
     retype: AtomicBool,
     /// Number of text fallbacks requested.
     fallbacks: AtomicUsize,
-    /// True makes every query fail as text that is not UTF-8, until a re-encoding.
+    /// True makes every query fail as text that is not UTF-8, until a redetection.
     not_utf8: AtomicBool,
-    /// True reports the fixtures' UTF-8 encoding as chosen by the user, not detected.
-    chosen: AtomicBool,
-    /// Every `reencode` request, in order (`None` asks for detection).
-    reencodes: Mutex<Vec<Option<TextEncoding>>>,
+    /// True presents the fixtures as already converted from GBK instead of read as UTF-8.
+    converted: AtomicBool,
+    /// Number of encoding redetections requested.
+    redetections: AtomicUsize,
 }
 
 /// GBK, which the fixture's detection finds.
@@ -47,10 +47,13 @@ fn gbk() -> Result<TextEncoding, QueryError> {
 impl Backend for ReloadBackend {
     /// Expose the standard mock sources, presented as UTF-8 CSV so repairs apply.
     fn sources(&self) -> Vec<Source> {
-        let origin = if self.chosen.load(Ordering::Relaxed) {
-            EncodingOrigin::Chosen
+        let encoding = if self.converted.load(Ordering::Relaxed) {
+            gbk()
         } else {
-            EncodingOrigin::Detected
+            Ok(TextEncoding::UTF_8)
+        };
+        let Ok(encoding) = encoding else {
+            return Vec::new();
         };
         MockBackend
             .sources()
@@ -58,8 +61,7 @@ impl Backend for ReloadBackend {
             .map(|source| Source {
                 format: SourceFormat::Csv,
                 encoding: Some(SourceEncoding {
-                    encoding: TextEncoding::UTF_8,
-                    origin,
+                    encoding,
                     lossy: false,
                 }),
                 ..source
@@ -101,31 +103,15 @@ impl Backend for ReloadBackend {
         Ok(file)
     }
 
-    /// Record the request and stop `not_utf8` failures; detection finds GBK, a choice
-    /// is kept as chosen. Fails like `reload` when `fail` is set.
-    fn reencode(
-        &self,
-        source: usize,
-        encoding: Option<TextEncoding>,
-        cancel: Cancellation,
-    ) -> Result<Source, QueryError> {
-        self.reencodes
-            .lock()
-            .map_err(|_| QueryError::internal("reencode log poisoned"))?
-            .push(encoding);
+    /// Count the request and stop `not_utf8` failures; detection finds GBK with some
+    /// bytes replaced. Fails like `reload` when `fail` is set.
+    fn redetect_encoding(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.redetections.fetch_add(1, Ordering::Relaxed);
         let mut file = self.reload(source, cancel)?;
         self.not_utf8.store(false, Ordering::Relaxed);
-        file.encoding = Some(match encoding {
-            Some(encoding) => SourceEncoding {
-                encoding,
-                origin: EncodingOrigin::Chosen,
-                lossy: false,
-            },
-            None => SourceEncoding {
-                encoding: gbk()?,
-                origin: EncodingOrigin::Detected,
-                lossy: true,
-            },
+        file.encoding = Some(SourceEncoding {
+            encoding: gbk()?,
+            lossy: true,
         });
         Ok(file)
     }
@@ -413,14 +399,9 @@ async fn sql_misfit_rereads_columns_as_text(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
-/// Copy the fixture's recorded `reencode` requests.
-fn reencodes(fixture: &Fixture) -> Result<Vec<Option<TextEncoding>>, Box<dyn std::error::Error>> {
-    Ok(fixture
-        .backend
-        .reencodes
-        .lock()
-        .map_err(|_| "reencode log poisoned")?
-        .clone())
+/// Number of encoding redetections the fixture's backend received.
+fn redetections(fixture: &Fixture) -> usize {
+    fixture.backend.redetections.load(Ordering::Relaxed)
 }
 
 /// A Browse page meeting text that is not UTF-8 in a file detected as UTF-8 detects the
@@ -443,7 +424,7 @@ async fn browse_non_utf8_detects_the_encoding(cx: &mut TestAppContext) {
         })
         .await;
         settle(cx, &fixture).await;
-        assert_eq!(reencodes(&fixture)?, [None]);
+        assert_eq!(redetections(&fixture), 1);
         cx.update_window(fixture.window, |_, window, cx| {
             let view = fixture.view.read(cx);
             assert!(!view.error, "{}", view.status);
@@ -456,16 +437,17 @@ async fn browse_non_utf8_detects_the_encoding(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
-/// An encoding the user chose is never replaced by detection: the scan failure is
-/// shown instead, without a dialog.
+/// A source already converted from another encoding is not detected again, since
+/// its UTF-8 copy cannot be the cause: the scan failure is shown instead, without a
+/// dialog.
 #[gpui_kit::test]
-async fn chosen_encoding_is_not_redetected(cx: &mut TestAppContext) {
+async fn converted_source_is_not_redetected(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture_with(
             cx,
             ReloadBackend {
                 not_utf8: AtomicBool::new(true),
-                chosen: AtomicBool::new(true),
+                converted: AtomicBool::new(true),
                 ..ReloadBackend::default()
             },
         )?;
@@ -475,74 +457,17 @@ async fn chosen_encoding_is_not_redetected(cx: &mut TestAppContext) {
         .await;
         settle(cx, &fixture).await;
         cx.run_until_parked();
-        assert!(reencodes(&fixture)?.is_empty());
+        assert_eq!(redetections(&fixture), 0);
+        let gbk = gbk()?;
         cx.update_window(fixture.window, |_, window, cx| {
             let view = fixture.view.read(cx);
             assert!(view.error);
             assert_eq!(
                 view.current().source.encoding.map(|found| found.encoding),
-                Some(TextEncoding::UTF_8)
+                Some(gbk)
             );
             assert!(!window.has_active_dialog(cx));
         })?;
-        Ok::<(), Box<dyn std::error::Error>>(())
-    }
-    .await;
-    assert!(outcome.is_ok(), "{outcome:?}");
-}
-
-/// Picking an encoding from the menu rereads the source in it, keeping the mode and SQL
-/// draft without a dialog; picking it again does nothing, and a failed reread keeps the
-/// previous encoding.
-#[gpui_kit::test]
-async fn menu_choice_rereads_in_the_chosen_encoding(cx: &mut TestAppContext) {
-    let outcome = async {
-        let fixture = fixture(cx)?;
-        settle(cx, &fixture).await;
-        let big5 = TextEncoding::for_label("big5").ok_or("Big5 is unknown")?;
-        cx.update_window(fixture.window, |_, window, cx| {
-            fixture.view.update(cx, |view, cx| {
-                view.switch_mode(window, cx);
-                view.sql
-                    .update(cx, |editor, cx| editor.set_value("SELECT 1", window, cx));
-                view.change_encoding(Some(big5), window, cx);
-            });
-        })?;
-        settle(cx, &fixture).await;
-        cx.update_window(fixture.window, |_, window, cx| {
-            let view = fixture.view.read(cx);
-            let current = view.current();
-            assert_eq!(
-                current
-                    .source
-                    .encoding
-                    .map(|found| (found.encoding, found.origin)),
-                Some((big5, EncodingOrigin::Chosen))
-            );
-            assert_eq!(current.mode, super::super::TabMode::Sql);
-            assert_eq!(current.sql, "SELECT 1");
-            assert!(!window.has_active_dialog(cx));
-        })?;
-        cx.update_window(fixture.window, |_, window, cx| {
-            fixture.view.update(cx, |view, cx| {
-                view.change_encoding(Some(big5), window, cx);
-                fixture.backend.fail.store(true, Ordering::Relaxed);
-                view.change_encoding(Some(TextEncoding::UTF_8), window, cx);
-            });
-        })?;
-        settle(cx, &fixture).await;
-        assert_eq!(
-            reencodes(&fixture)?,
-            [Some(big5), Some(TextEncoding::UTF_8)]
-        );
-        cx.update(|cx| {
-            let view = fixture.view.read(cx);
-            assert_eq!(
-                view.current().source.encoding.map(|found| found.encoding),
-                Some(big5)
-            );
-            assert!(!view.current().changed);
-        });
         Ok::<(), Box<dyn std::error::Error>>(())
     }
     .await;

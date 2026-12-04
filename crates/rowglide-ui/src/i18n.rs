@@ -269,8 +269,8 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         RequestError::Unsupported(Operation::TextFallback) => {
             tr_string!("errors.request.text_fallback_unsupported")
         }
-        RequestError::Unsupported(Operation::Reencode) => {
-            tr_string!("errors.request.reencode_unsupported")
+        RequestError::Unsupported(Operation::DetectEncoding) => {
+            tr_string!("errors.request.detect_encoding_unsupported")
         }
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
@@ -548,7 +548,7 @@ mod tests {
             RequestError::Unsupported(Operation::SelectColumns),
             RequestError::Unsupported(Operation::Metadata),
             RequestError::Unsupported(Operation::TextFallback),
-            RequestError::Unsupported(Operation::Reencode),
+            RequestError::Unsupported(Operation::DetectEncoding),
             RequestError::NotAFile,
             RequestError::UnsupportedFormat,
             RequestError::NonUtf8Path,

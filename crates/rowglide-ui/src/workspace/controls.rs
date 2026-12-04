@@ -259,7 +259,6 @@ impl Workspace {
             )
             .children(self.hidden_columns_button(cx))
             .child(div().flex_1())
-            .children(self.render_encoding(tab, cx))
             .when(tab.source.parquet.is_some(), |toolbar| {
                 toolbar.child(
                     Button::new("file-info-toggle")

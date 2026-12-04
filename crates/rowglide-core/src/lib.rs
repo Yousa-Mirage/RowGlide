@@ -29,8 +29,7 @@ pub use error::{
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
 pub use model::{
-    BrowseQuery, EncodingOrigin, Preview, Query, Sort, Source, SourceEncoding, SourceFormat,
-    SqlQuery, TextEncoding,
+    BrowseQuery, Preview, Query, Sort, Source, SourceEncoding, SourceFormat, SqlQuery, TextEncoding,
 };
 pub use pagination::{BrowsePage, PageResult};
 

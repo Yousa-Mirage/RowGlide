@@ -2,8 +2,8 @@ use arrow_array::{Array, Int64Array};
 use duckdb::Connection;
 use rowglide_core::BrowseQuery;
 use rowglide_core::{
-    Backend, Cancellation, DuckDbBackend, EncodingOrigin, FileProblem, Preview, Query, QueryError,
-    Sort, SourceFormat, TextEncoding,
+    Backend, Cancellation, DuckDbBackend, FileProblem, Preview, Query, QueryError, Sort,
+    SourceFormat, TextEncoding,
 };
 use std::{
     error::Error,
@@ -773,8 +773,8 @@ fn encoding(label: &str) -> Result<TextEncoding, Box<dyn Error>> {
 }
 
 /// GBK files are detected and read through a UTF-8 copy, even pipe-delimited ones whose
-/// characters contain the delimiter byte, and even gzip-compressed ones. A chosen
-/// encoding survives reloads; detecting again restores the detected one.
+/// characters contain the delimiter byte, and even gzip-compressed ones. UTF-8 with a
+/// stray invalid byte stays UTF-8, with the byte replaced.
 #[test]
 fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
@@ -798,7 +798,6 @@ fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
     let source = backend.open(&path, Cancellation::default())?;
     let detected = source.encoding.ok_or("CSV has no encoding")?;
     assert_eq!(detected.encoding, encoding("gbk")?);
-    assert_eq!(detected.origin, EncodingOrigin::Detected);
     assert!(!detected.lossy);
     let names = source
         .schema
@@ -832,24 +831,9 @@ fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
         "广州"
     );
 
-    // A wrong choice still opens, with undecodable bytes replaced, and is kept on reload.
-    let big5 = backend.reencode(source.id, Some(encoding("big5")?), Cancellation::default())?;
-    assert_eq!(big5.id, source.id);
-    assert_eq!(big5.schema_revision, source.schema_revision + 1);
-    let chosen = big5.encoding.ok_or("no encoding")?;
-    assert_eq!(
-        (chosen.encoding, chosen.origin),
-        (encoding("big5")?, EncodingOrigin::Chosen)
-    );
-    let reloaded = backend.reload(source.id, Cancellation::default())?;
-    assert_eq!(reloaded.encoding, big5.encoding);
-    let utf8 = backend.reencode(
-        source.id,
-        Some(TextEncoding::UTF_8),
-        Cancellation::default(),
-    )?;
-    assert!(utf8.encoding.is_some_and(|encoding| encoding.lossy));
-    let redetected = backend.reencode(source.id, None, Cancellation::default())?;
+    let redetected = backend.redetect_encoding(source.id, Cancellation::default())?;
+    assert_eq!(redetected.id, source.id);
+    assert_eq!(redetected.schema_revision, source.schema_revision + 1);
     assert_eq!(redetected.encoding, source.encoding);
     assert_eq!(redetected.schema.fields().len(), 3);
 
@@ -873,6 +857,17 @@ fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
     assert_eq!(plain_encoding.encoding, TextEncoding::UTF_8);
     assert!(!plain_encoding.lossy);
 
+    let stray = temp.path().join("stray.csv");
+    fs::write(
+        &stray,
+        [text.replace('|', ",").as_bytes(), b"\xff,x,y\n"].concat(),
+    )?;
+    let stray = backend.open(&stray, Cancellation::default())?;
+    let stray_encoding = stray.encoding.ok_or("no encoding")?;
+    assert_eq!(stray_encoding.encoding, TextEncoding::UTF_8);
+    assert!(stray_encoding.lossy);
+    assert_eq!(browse_lines(&backend, &stray, "广州")?.len(), 1);
+
     let parquet = temp.path().join("plain.parquet");
     Connection::open_in_memory()?.execute(
         "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
@@ -881,16 +876,17 @@ fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
     let parquet = backend.open(&parquet, Cancellation::default())?;
     assert!(parquet.encoding.is_none());
     assert!(matches!(
-        backend.reencode(parquet.id, None, Cancellation::default()),
+        backend.redetect_encoding(parquet.id, Cancellation::default()),
         Err(QueryError::Request(
-            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::Reencode)
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::DetectEncoding)
         ))
     ));
     Ok(())
 }
 
 /// A large file whose sampled start is ASCII opens as UTF-8; GBK text after the sample
-/// fails the scan as `NotUtf8`, and detecting again from every byte repairs it.
+/// fails the scan as `NotUtf8`, and detecting again from every byte repairs it. Later
+/// reinspections keep detecting from every byte instead of returning to UTF-8.
 #[test]
 fn late_non_utf8_text_is_found_by_whole_file_detection() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
@@ -921,14 +917,14 @@ fn late_non_utf8_text_is_found_by_whole_file_detection() -> Result<(), Box<dyn E
         ),
         "{error:?}"
     );
-    let repaired = backend.reencode(source.id, None, Cancellation::default())?;
-    assert_eq!(
-        repaired.encoding.map(|encoding| encoding.encoding),
-        Some(encoding("gbk")?)
-    );
+    let repaired = backend.redetect_encoding(source.id, Cancellation::default())?;
+    let gbk = Some(encoding("gbk")?);
+    assert_eq!(repaired.encoding.map(|encoding| encoding.encoding), gbk);
     assert_eq!(
         browse_lines(&backend, &repaired, "北京")?,
         ["1200001|北京欢迎你"]
     );
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert_eq!(reloaded.encoding.map(|encoding| encoding.encoding), gbk);
     Ok(())
 }

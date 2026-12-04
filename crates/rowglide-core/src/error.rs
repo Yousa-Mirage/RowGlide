@@ -22,8 +22,8 @@ pub enum Operation {
     Metadata,
     /// Rereading delimited-text columns as text after a value did not fit their type.
     TextFallback,
-    /// Rereading a delimited-text file in a chosen or freshly detected encoding.
-    Reencode,
+    /// Detecting a delimited-text file's encoding again from every byte.
+    DetectEncoding,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
