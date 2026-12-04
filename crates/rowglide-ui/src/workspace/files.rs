@@ -185,7 +185,8 @@ impl Workspace {
     /// collected for display without preventing other files from opening. Activation
     /// saves the current session and uses its normal query-cancellation lifecycle.
     /// Successful activation reveals the tab and focuses the grid. Failures remain in a
-    /// dismissible notification so a sibling file's query cannot overwrite their report.
+    /// notification that fades out after five seconds, so a sibling file's query cannot
+    /// overwrite their report while it is shown.
     pub(super) fn open_paths(
         &mut self,
         paths: Vec<PathBuf>,
@@ -362,11 +363,12 @@ impl Workspace {
                         this.error = true;
                     }
                     // Keep opening failures independent of an in-flight query's status.
+                    // The notification fades out after gpui-kit's 5 s autohide delay; the
+                    // status line keeps the failure afterwards when no query is running.
                     window.push_notification(
                         Notification::error(message)
                             .title(title)
-                            .id::<OpenFailure>()
-                            .autohide(false),
+                            .id::<OpenFailure>(),
                         cx,
                     );
                 }

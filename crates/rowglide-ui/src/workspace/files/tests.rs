@@ -312,6 +312,31 @@ async fn mixed_drop_keeps_failure_notification(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// An open-failure notification closes itself after five seconds; the status keeps the report.
+#[gpui_kit::test]
+async fn open_failure_notification_fades_out(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    let outcome = async {
+        let fixture = fixture(cx)?;
+        drop_paths(&fixture, &["bad.parquet"], cx)?;
+        cx.wait_for(fixture.window, Duration::from_secs(1), |window, cx| {
+            window.notifications(cx).len() == 1
+        })
+        .await;
+        cx.executor().advance_clock(Duration::from_secs(6));
+        cx.run_until_parked();
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert!(window.notifications(cx).is_empty());
+            let view = fixture.view.read(cx);
+            assert!(view.error);
+            assert!(view.status.to_string().starts_with("bad.parquet: "));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Dispatch the installed recent-file item and check close availability across the last tab.
 #[gpui_kit::test]
 async fn file_menu_reopens_and_closes_recent(cx: &mut TestAppContext) {

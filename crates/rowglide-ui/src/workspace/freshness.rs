@@ -136,7 +136,8 @@ impl Workspace {
     }
 
     /// Reinspect the active source in the background and replace its sessions only on success.
-    /// Failure preserves old results and the warning. Successful reload starts a fresh Browse
+    /// Failure preserves old results and the warning and shows a short notification that
+    /// fades out after five seconds. Successful reload starts a fresh Browse
     /// page and keeps the SQL draft, but never automatically reruns user SQL. Closed tabs and
     /// cancelled reloads cannot be recreated by a late completion.
     pub(super) fn reload_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -187,6 +188,7 @@ impl Workspace {
                     }
                     Err(error) => {
                         this.tabs[index].changed = true;
+                        // Fades out after 5 s; the changed-file banner keeps offering reload.
                         window.push_notification(
                             Notification::error(crate::i18n::brief(&crate::i18n::query_error(
                                 &error,
@@ -195,8 +197,7 @@ impl Workspace {
                                 "errors.reload_one",
                                 name = this.tabs[index].source.name.as_str()
                             ))
-                            .id::<ReloadFailure>()
-                            .autohide(false),
+                            .id::<ReloadFailure>(),
                             cx,
                         );
                     }
