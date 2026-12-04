@@ -437,9 +437,10 @@ impl Workspace {
                     }
                     Err(error) => {
                         this.load_applied_query();
-                        if super::freshness::needs_text_fallback(&error) {
-                            this.fall_back_to_text(
-                                super::freshness::Reinspect::Browse(error),
+                        if let Some(repair) = super::freshness::repair_for(&error) {
+                            this.repair(
+                                repair,
+                                super::freshness::Trigger::Browse(error),
                                 window,
                                 cx,
                             );

@@ -65,15 +65,15 @@ impl Workspace {
                     }
                     this.set_busy(snapshot.phase == ResultPhase::Running);
                     this.error = matches!(snapshot.phase, ResultPhase::Failed(_));
-                    // A CSV/TSV value that does not fit its inferred type: reread the
-                    // failing columns as text, once per executed statement.
+                    // A CSV/TSV value that does not fit its inferred type, or text that is
+                    // not UTF-8: reread the source, once per executed statement.
                     if let ResultPhase::Failed(error) = &snapshot.phase
-                        && super::freshness::needs_text_fallback(error)
+                        && let Some(repair) = super::freshness::repair_for(error)
                         && let Some(tab) = this.active_tab_mut()
                         && !tab.sql_fallback_tried
                     {
                         tab.sql_fallback_tried = true;
-                        cx.emit(super::freshness::RetypeRequested);
+                        cx.emit(super::freshness::RepairRequested(repair));
                     }
                     this.status = Status::Sql(snapshot.clone());
                     this.table.update(cx, |table, cx| {

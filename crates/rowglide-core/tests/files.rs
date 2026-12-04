@@ -2,8 +2,8 @@ use arrow_array::{Array, Int64Array};
 use duckdb::Connection;
 use rowglide_core::BrowseQuery;
 use rowglide_core::{
-    Backend, Cancellation, DuckDbBackend, FileProblem, Preview, Query, QueryError, Sort,
-    SourceFormat,
+    Backend, Cancellation, DuckDbBackend, EncodingOrigin, FileProblem, Preview, Query, QueryError,
+    Sort, SourceFormat, TextEncoding,
 };
 use std::{
     error::Error,
@@ -438,13 +438,12 @@ fn bad_files_report_classified_problems() -> Result<(), Box<dyn Error>> {
             FileProblem::NotParquet,
         ),
         ("corrupt.parquet", corrupt, FileProblem::CorruptParquet),
-        // "id,name\n1,中文\n" in GBK.
-        (
-            "gbk.csv",
-            b"id,name\n1,\xd6\xd0\xce\xc4\n".to_vec(),
-            FileProblem::NotUtf8,
-        ),
         ("binary.csv", bytes, FileProblem::CsvLayout),
+        (
+            "broken.csv.gz",
+            b"\x1f\x8b\x08\x00garbage".to_vec(),
+            FileProblem::CorruptCompression,
+        ),
     ];
     for (name, data, expected) in cases {
         let path = temp.path().join(name);
@@ -731,5 +730,205 @@ fn tsv_and_compressed_delimited_files_open() -> Result<(), Box<dyn Error>> {
         let names = arrow_cast::display::array_value_to_string(preview.batches[0].column(1), 0)?;
         assert!(names.contains(", "), "{names}");
     }
+    Ok(())
+}
+
+/// Collect every row of a Browse query (optionally searching `search`) as strings,
+/// one `|`-joined line per row.
+fn browse_lines(
+    backend: &DuckDbBackend,
+    source: &rowglide_core::Source,
+    search: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let cancel = Cancellation::default();
+    let preview = Preview::collect(
+        backend.query(
+            Query::Browse(BrowseQuery {
+                source: source.id,
+                schema_revision: source.schema_revision,
+                search: search.into(),
+                ..BrowseQuery::default()
+            }),
+            cancel.clone(),
+        )?,
+        &cancel,
+    )?;
+    let mut lines = Vec::new();
+    for batch in &preview.batches {
+        for row in 0..batch.num_rows() {
+            let cells = batch
+                .columns()
+                .iter()
+                .map(|column| arrow_cast::display::array_value_to_string(column, row))
+                .collect::<Result<Vec<_>, _>>()?;
+            lines.push(cells.join("|"));
+        }
+    }
+    Ok(lines)
+}
+
+/// Resolve an encoding label that the test relies on.
+fn encoding(label: &str) -> Result<TextEncoding, Box<dyn Error>> {
+    Ok(TextEncoding::for_label(label).ok_or(format!("unknown encoding {label}"))?)
+}
+
+/// GBK files are detected and read through a UTF-8 copy, even pipe-delimited ones whose
+/// characters contain the delimiter byte, and even gzip-compressed ones. A chosen
+/// encoding survives reloads; detecting again restores the detected one.
+#[test]
+fn non_utf8_delimited_files_are_converted() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    // A GBK character whose second byte is `|`, which a byte-level reader would split.
+    let tricky = ('\u{4e00}'..='\u{9fa5}')
+        .find(|c| {
+            let text = c.to_string();
+            let (bytes, _, _) = encoding_rs::GBK.encode(&text);
+            bytes.get(1) == Some(&b'|')
+        })
+        .ok_or("no GBK character ends in |")?;
+    let text = format!(
+        "名字|城市|备注\n张三|北京|今天天气很好{tricky}\n李四|上海|我们一起去公园散步\n\
+         王五|广州|这个价格比较合理\n"
+    );
+    let (gbk, _, unmappable) = encoding_rs::GBK.encode(&text);
+    assert!(!unmappable);
+    let path = temp.path().join("gbk.csv");
+    fs::write(&path, &gbk)?;
+    let source = backend.open(&path, Cancellation::default())?;
+    let detected = source.encoding.ok_or("CSV has no encoding")?;
+    assert_eq!(detected.encoding, encoding("gbk")?);
+    assert_eq!(detected.origin, EncodingOrigin::Detected);
+    assert!(!detected.lossy);
+    let names = source
+        .schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["名字", "城市", "备注"]);
+    assert_eq!(
+        browse_lines(&backend, &source, "")?,
+        [
+            format!("张三|北京|今天天气很好{tricky}"),
+            "李四|上海|我们一起去公园散步".to_owned(),
+            "王五|广州|这个价格比较合理".to_owned(),
+        ]
+    );
+    assert_eq!(browse_lines(&backend, &source, "上海")?.len(), 1);
+    let cancel = Cancellation::default();
+    let result = Preview::collect(
+        backend.query(
+            Query::sql(
+                source.id,
+                "SELECT 城市 FROM current_file WHERE 名字 = '王五'",
+            ),
+            cancel.clone(),
+        )?,
+        &cancel,
+    )?;
+    assert_eq!(
+        arrow_cast::display::array_value_to_string(result.batches[0].column(0), 0)?,
+        "广州"
+    );
+
+    // A wrong choice still opens, with undecodable bytes replaced, and is kept on reload.
+    let big5 = backend.reencode(source.id, Some(encoding("big5")?), Cancellation::default())?;
+    assert_eq!(big5.id, source.id);
+    assert_eq!(big5.schema_revision, source.schema_revision + 1);
+    let chosen = big5.encoding.ok_or("no encoding")?;
+    assert_eq!(
+        (chosen.encoding, chosen.origin),
+        (encoding("big5")?, EncodingOrigin::Chosen)
+    );
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert_eq!(reloaded.encoding, big5.encoding);
+    let utf8 = backend.reencode(
+        source.id,
+        Some(TextEncoding::UTF_8),
+        Cancellation::default(),
+    )?;
+    assert!(utf8.encoding.is_some_and(|encoding| encoding.lossy));
+    let redetected = backend.reencode(source.id, None, Cancellation::default())?;
+    assert_eq!(redetected.encoding, source.encoding);
+    assert_eq!(redetected.schema.fields().len(), 3);
+
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, &gbk)?;
+    let gz = temp.path().join("gbk.csv.gz");
+    fs::write(&gz, encoder.finish()?)?;
+    let compressed = backend.open(&gz, Cancellation::default())?;
+    assert_eq!(compressed.encoding, source.encoding);
+    assert_eq!(browse_lines(&backend, &compressed, "广州")?.len(), 1);
+
+    // Changes are detected on the original file, not on its UTF-8 copy.
+    assert!(!backend.source_changed(source.id)?);
+    fs::write(&path, [gbk.as_ref(), b"\n"].concat())?;
+    assert!(backend.source_changed(source.id)?);
+
+    let utf8 = temp.path().join("utf8.csv");
+    fs::write(&utf8, text.replace('|', ","))?;
+    let plain = backend.open(&utf8, Cancellation::default())?;
+    let plain_encoding = plain.encoding.ok_or("no encoding")?;
+    assert_eq!(plain_encoding.encoding, TextEncoding::UTF_8);
+    assert!(!plain_encoding.lossy);
+
+    let parquet = temp.path().join("plain.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
+        [parquet.to_string_lossy().as_ref()],
+    )?;
+    let parquet = backend.open(&parquet, Cancellation::default())?;
+    assert!(parquet.encoding.is_none());
+    assert!(matches!(
+        backend.reencode(parquet.id, None, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::Reencode)
+        ))
+    ));
+    Ok(())
+}
+
+/// A large file whose sampled start is ASCII opens as UTF-8; GBK text after the sample
+/// fails the scan as `NotUtf8`, and detecting again from every byte repairs it.
+#[test]
+fn late_non_utf8_text_is_found_by_whole_file_detection() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let mut text = String::with_capacity(20 * 1024 * 1024);
+    text.push_str("id,name\n");
+    for i in 0..1_200_000_u64 {
+        text.push_str(&format!("{i},name{i}\n"));
+    }
+    let mut bytes = text.into_bytes();
+    let (tail, _, _) = encoding_rs::GBK.encode("1200000,张三\n1200001,北京欢迎你\n");
+    bytes.extend_from_slice(&tail);
+    let path = temp.path().join("late.csv");
+    fs::write(&path, bytes)?;
+    let source = backend.open(&path, Cancellation::default())?;
+    assert_eq!(
+        source.encoding.map(|encoding| encoding.encoding),
+        Some(TextEncoding::UTF_8)
+    );
+    let error = scan_error(&backend, &path, None)?;
+    assert!(
+        matches!(
+            error,
+            QueryError::Unreadable {
+                problem: FileProblem::NotUtf8,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let repaired = backend.reencode(source.id, None, Cancellation::default())?;
+    assert_eq!(
+        repaired.encoding.map(|encoding| encoding.encoding),
+        Some(encoding("gbk")?)
+    );
+    assert_eq!(
+        browse_lines(&backend, &repaired, "北京")?,
+        ["1200001|北京欢迎你"]
+    );
     Ok(())
 }

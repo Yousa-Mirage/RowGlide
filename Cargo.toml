@@ -12,16 +12,20 @@ publish = false
 rowglide-core = { path = "crates/rowglide-core" }
 rowglide-ui = { path = "crates/rowglide-ui" }
 
+chardetng = "0.1.17"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 arrow-array = { version = "60", features = ["chrono-tz"] }
 arrow-cast = "60"
 arrow-ipc = "60"
+ruzstd = "0.8"
 parquet = { version = "60", default-features = false, features = ["arrow"] }
 arrow-schema = "60"
 anyhow = "1"
 async-channel = "2.5"
 argh = { version = "0.1", default-features = false, features = ["help"] }
 dirs = "7"
+encoding_rs = "0.8.35"
+flate2 = "1.1"
 duckdb = { version = "=1.20000.1", features = ["bundled", "parquet"] }
 futures-lite = "2.6"
 gpui-kit = { version = "=0.9.1", features = ["tree-sitter-sql"] }

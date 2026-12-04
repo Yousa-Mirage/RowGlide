@@ -105,6 +105,120 @@ pub struct Source {
     /// inferred when the file was opened, in schema order. Empty for every other source
     /// and for CSV/TSV files whose inferred types fit all rows.
     pub text_columns: Vec<String>,
+    /// Character encoding delimited text is decoded from; `None` for Parquet and
+    /// simulated sources.
+    pub encoding: Option<SourceEncoding>,
+}
+
+/// A character encoding delimited text can be decoded from.
+///
+/// Wraps an encoding of the WHATWG Encoding Standard. Names are that standard's
+/// canonical names, such as `UTF-8`, `GBK` or `Shift_JIS`; they are product names and
+/// are not translated.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TextEncoding(&'static encoding_rs::Encoding);
+
+/// Encodings offered for manual selection, roughly grouped by script: Unicode first,
+/// then East Asian, then single-byte encodings.
+static CHOICES: [TextEncoding; 24] = [
+    TextEncoding(&encoding_rs::UTF_8_INIT),
+    TextEncoding(&encoding_rs::UTF_16LE_INIT),
+    TextEncoding(&encoding_rs::UTF_16BE_INIT),
+    TextEncoding(&encoding_rs::GBK_INIT),
+    TextEncoding(&encoding_rs::GB18030_INIT),
+    TextEncoding(&encoding_rs::BIG5_INIT),
+    TextEncoding(&encoding_rs::SHIFT_JIS_INIT),
+    TextEncoding(&encoding_rs::EUC_JP_INIT),
+    TextEncoding(&encoding_rs::ISO_2022_JP_INIT),
+    TextEncoding(&encoding_rs::EUC_KR_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1252_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1250_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1251_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1253_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1254_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1255_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1256_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1257_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_1258_INIT),
+    TextEncoding(&encoding_rs::WINDOWS_874_INIT),
+    TextEncoding(&encoding_rs::KOI8_R_INIT),
+    TextEncoding(&encoding_rs::KOI8_U_INIT),
+    TextEncoding(&encoding_rs::ISO_8859_2_INIT),
+    TextEncoding(&encoding_rs::ISO_8859_15_INIT),
+];
+
+impl TextEncoding {
+    /// UTF-8, the encoding DuckDB reads natively.
+    pub const UTF_8: Self = Self(&encoding_rs::UTF_8_INIT);
+
+    /// Wrap an `encoding_rs` encoding for core-internal decoding.
+    pub(crate) fn new(encoding: &'static encoding_rs::Encoding) -> Self {
+        Self(encoding)
+    }
+
+    /// Canonical WHATWG name, e.g. `GBK` or `windows-1252`.
+    pub fn name(self) -> &'static str {
+        self.0.name()
+    }
+
+    /// Resolve a WHATWG label such as `gbk`, `latin1` or `utf-8`, ignoring case and
+    /// surrounding whitespace. Labels the standard maps to its `replacement` encoding
+    /// (for example ISO-2022-KR) resolve to `None`, since they cannot be decoded.
+    pub fn for_label(label: &str) -> Option<Self> {
+        encoding_rs::Encoding::for_label_no_replacement(label.as_bytes()).map(Self)
+    }
+
+    /// Encodings offered for manual selection, starting with UTF-8. Detection may also
+    /// pick encodings outside this list.
+    pub fn choices() -> &'static [Self] {
+        &CHOICES
+    }
+
+    /// Whether this is UTF-8, which is read without conversion.
+    pub fn is_utf8(self) -> bool {
+        self.0 == encoding_rs::UTF_8
+    }
+
+    /// The wrapped `encoding_rs` encoding.
+    pub(crate) fn encoding(self) -> &'static encoding_rs::Encoding {
+        self.0
+    }
+}
+
+impl fmt::Debug for TextEncoding {
+    /// Write the canonical name, like `Display`.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+impl fmt::Display for TextEncoding {
+    /// Write the canonical name returned by `TextEncoding::name`.
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// How a delimited source's encoding was decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EncodingOrigin {
+    /// Detected from a byte-order mark or the file's bytes; detection runs again on
+    /// every reload.
+    Detected,
+    /// Chosen by the user; reloads keep it until another encoding is chosen.
+    Chosen,
+}
+
+/// The encoding a delimited source is read in, and how faithful the decoding was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceEncoding {
+    /// Encoding the file's bytes are decoded from.
+    pub encoding: TextEncoding,
+    /// Whether the encoding was detected or chosen.
+    pub origin: EncodingOrigin,
+    /// Some byte sequences were invalid in `encoding` and are shown as U+FFFD. Always
+    /// `false` for UTF-8, which is read without conversion and rejects such bytes.
+    pub lossy: bool,
 }
 
 /// A single-column ordering applied to the complete filtered Browse result.

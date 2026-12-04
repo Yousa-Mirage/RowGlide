@@ -22,6 +22,8 @@ pub enum Operation {
     Metadata,
     /// Rereading delimited-text columns as text after a value did not fit their type.
     TextFallback,
+    /// Rereading a delimited-text file in a chosen or freshly detected encoding.
+    Reencode,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -181,8 +183,11 @@ pub enum FileProblem {
     /// A Parquet data page could not be decompressed or decoded while reading rows,
     /// although the footer is valid.
     CorruptData,
-    /// The CSV file is not UTF-8 encoded (for example GBK or UTF-16).
+    /// A CSV/TSV file read as UTF-8 contains bytes that are not valid UTF-8; it is in
+    /// another encoding (for example GBK) that detection did not find.
     NotUtf8,
+    /// A `.gz` / `.zst` CSV/TSV file's compressed data is damaged or truncated.
+    CorruptCompression,
     /// The CSV delimiter, quoting or row structure could not be detected.
     CsvLayout,
     /// CSV row `line` (1-based, counting the header) has a different number of fields
@@ -215,6 +220,7 @@ impl std::fmt::Display for FileProblem {
             Self::CorruptParquet => f.write_str("Parquet metadata is corrupt"),
             Self::CorruptData => f.write_str("Parquet data is damaged"),
             Self::NotUtf8 => f.write_str("CSV file is not UTF-8 encoded"),
+            Self::CorruptCompression => f.write_str("Compressed data is damaged or truncated"),
             Self::CsvLayout => f.write_str("Cannot detect the CSV structure"),
             Self::CsvColumns { line } => {
                 write!(f, "CSV line {line} has a different number of columns")
@@ -280,6 +286,10 @@ pub enum QueryError {
     /// Temporary result storage failed; retains the I/O error and cache context.
     #[error("Result cache: {0}")]
     CacheIo(#[source] std::io::Error),
+    /// Writing the temporary UTF-8 copy of a delimited file in another encoding failed,
+    /// for example because the disk is full; retains the I/O error.
+    #[error("Cannot write the UTF-8 copy of the file: {0}")]
+    TextCopy(#[source] std::io::Error),
     /// Shared cache-read failure delivered to multiple waiters without losing its source.
     #[error("Cache read failed: {0}")]
     CacheRead(#[source] Arc<QueryError>),

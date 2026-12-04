@@ -4,6 +4,7 @@ mod actions;
 mod clipboard;
 mod columns;
 mod controls;
+mod encoding;
 mod file_info;
 mod files;
 mod filters;
@@ -241,8 +242,8 @@ impl Workspace {
             cx.subscribe_in(
                 &cx.entity(),
                 window,
-                |this, _, _: &freshness::RetypeRequested, window, cx| {
-                    this.fall_back_to_text(freshness::Reinspect::Sql, window, cx);
+                |this, _, event: &freshness::RepairRequested, window, cx| {
+                    this.repair(event.0, freshness::Trigger::Sql, window, cx);
                 },
             ),
             cx.subscribe(&table, |this, table, event, cx| {

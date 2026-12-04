@@ -144,6 +144,7 @@ pub(crate) fn query_error(error: &QueryError) -> String {
         QueryError::Engine(source) => tr_string!("errors.engine", error = source),
         QueryError::Sql(source) => tr_string!("errors.sql", error = source),
         QueryError::CacheIo(source) => tr_string!("errors.cache", error = source),
+        QueryError::TextCopy(source) => tr_string!("errors.text_copy", error = source),
         QueryError::CacheRead(source) => {
             tr_string!("errors.cache_read", error = query_error(source))
         }
@@ -162,6 +163,7 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
         FileProblem::CorruptParquet => tr_string!("errors.file.corrupt_parquet"),
         FileProblem::CorruptData => tr_string!("errors.file.corrupt_data"),
         FileProblem::NotUtf8 => tr_string!("errors.file.not_utf8"),
+        FileProblem::CorruptCompression => tr_string!("errors.file.corrupt_compression"),
         FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
         FileProblem::CsvColumns { line } => tr_string!("errors.file.csv_columns", line = line),
         FileProblem::CsvValue { line } => tr_string!("errors.file.csv_value", line = line),
@@ -266,6 +268,9 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         }
         RequestError::Unsupported(Operation::TextFallback) => {
             tr_string!("errors.request.text_fallback_unsupported")
+        }
+        RequestError::Unsupported(Operation::Reencode) => {
+            tr_string!("errors.request.reencode_unsupported")
         }
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
@@ -543,6 +548,7 @@ mod tests {
             RequestError::Unsupported(Operation::SelectColumns),
             RequestError::Unsupported(Operation::Metadata),
             RequestError::Unsupported(Operation::TextFallback),
+            RequestError::Unsupported(Operation::Reencode),
             RequestError::NotAFile,
             RequestError::UnsupportedFormat,
             RequestError::NonUtf8Path,
@@ -584,6 +590,7 @@ mod tests {
             FileProblem::CorruptParquet,
             FileProblem::CorruptData,
             FileProblem::NotUtf8,
+            FileProblem::CorruptCompression,
             FileProblem::CsvLayout,
             FileProblem::CsvColumns { line: 30_002 },
             FileProblem::CsvValue { line: 30_002 },

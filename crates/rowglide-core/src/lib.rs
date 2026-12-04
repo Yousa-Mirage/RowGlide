@@ -6,6 +6,7 @@
 
 mod backend;
 mod dataset;
+mod decoding;
 mod duckdb;
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
@@ -27,7 +28,10 @@ pub use error::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use mock::{EMPTY_SQL, MockBackend, PREVIEW_SQL};
-pub use model::{BrowseQuery, Preview, Query, Sort, Source, SourceFormat, SqlQuery};
+pub use model::{
+    BrowseQuery, EncodingOrigin, Preview, Query, Sort, Source, SourceEncoding, SourceFormat,
+    SqlQuery, TextEncoding,
+};
 pub use pagination::{BrowsePage, PageResult};
 
 mod result;

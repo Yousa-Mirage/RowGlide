@@ -239,6 +239,7 @@ mod tests {
             }),
             dataset: None,
             text_columns: Vec::new(),
+            encoding: None,
         };
         assert_eq!(
             source_counts(&source).as_deref(),

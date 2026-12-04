@@ -12,7 +12,9 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, WindowExt, button::Button, notification::Notification,
 };
 use gpui_kit::*;
-use rowglide_core::{Cancellation, QueryError, Source};
+use rowglide_core::{
+    Cancellation, EncodingOrigin, FileProblem, QueryError, Source, SourceEncoding, TextEncoding,
+};
 use std::time::Duration;
 
 /// Explicit source reload lifecycle plus invalidation of background metadata samples.
@@ -147,31 +149,73 @@ impl Workspace {
         self.reinspect(Reinspect::Reload, window, cx);
     }
 
-    /// Repair a CSV/TSV scan that met a value not fitting its inferred column type.
+    /// Repair a CSV/TSV scan that failed in a way rereading the source can fix.
     ///
-    /// Runs the backend's text fallback for the active source through the reload
-    /// lifecycle. When columns are reread as text, the tab is rebuilt (keeping its mode
-    /// and SQL draft), a fresh Browse page loads and a warning dialog names the columns.
-    /// When nothing can be reread, or the active tab is not an unchanged delimited source
-    /// that is free to reinspect, the scan failure is reported as before.
-    pub(super) fn fall_back_to_text(
+    /// `Repair::Text` rereads columns whose values do not fit their inferred types as
+    /// text; `Repair::Encoding` detects the encoding again from every byte after text
+    /// past the opening sample turned out not to be UTF-8. Either runs through the
+    /// reload lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft),
+    /// a fresh Browse page loads and a warning dialog explains the change. When nothing
+    /// changes, or the active tab is not an unchanged delimited source that is free to
+    /// reinspect (for encodings: one read as detected UTF-8), the scan failure from
+    /// `trigger` is reported as before.
+    pub(super) fn repair(
         &mut self,
-        cause: Reinspect,
+        repair: Repair,
+        trigger: Trigger,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let eligible = self.reload.source.is_none()
-            && self
-                .active_tab()
-                .is_some_and(|tab| !tab.changed && tab.source.format.is_delimited());
+            && self.active_tab().is_some_and(|tab| {
+                !tab.changed
+                    && tab.source.format.is_delimited()
+                    && match repair {
+                        Repair::Text => true,
+                        Repair::Encoding => tab.source.encoding.is_some_and(|encoding| {
+                            encoding.origin == EncodingOrigin::Detected
+                                && encoding.encoding.is_utf8()
+                        }),
+                    }
+            });
         if eligible {
-            self.reinspect(cause, window, cx);
+            self.reinspect(Reinspect::Repair(repair, trigger), window, cx);
         } else {
-            self.report_retype_failure(self.active_tab, cause, None, cx);
+            self.report_repair_failure(self.active_tab, trigger, None, cx);
         }
     }
 
-    /// Shared reload and text-fallback lifecycle for the active source; see the callers.
+    /// Reread the active CSV/TSV source in `encoding`, or detect its encoding again
+    /// from every byte when `None`, as chosen from the encoding menu.
+    ///
+    /// Ignored while a reload runs, for changed or non-delimited sources, and when
+    /// `encoding` is already the chosen one. On success the tab is rebuilt like after a
+    /// repair (mode and SQL draft kept); failure keeps the old source and shows a
+    /// short notification.
+    pub(super) fn change_encoding(
+        &mut self,
+        encoding: Option<TextEncoding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let unchanged = tab.source.encoding.is_some_and(|current| {
+            current.origin == EncodingOrigin::Chosen && Some(current.encoding) == encoding
+        });
+        if self.reload.source.is_some()
+            || tab.changed
+            || !tab.source.format.is_delimited()
+            || unchanged
+        {
+            return;
+        }
+        self.reinspect(Reinspect::Reencode(encoding), window, cx);
+    }
+
+    /// Shared reload, repair and re-encoding lifecycle for the active source; see the
+    /// callers.
     ///
     /// Saves and stops the active tab's work, runs the backend call off the GUI thread
     /// and keeps the old results visible meanwhile. A late completion for a closed tab or
@@ -185,7 +229,24 @@ impl Workspace {
         let Some(source) = self.active_tab().map(|tab| tab.source.id) else {
             return;
         };
-        let retyping = !matches!(cause, Reinspect::Reload);
+        /// Backend call made for a cause, copied into the worker.
+        #[derive(Clone, Copy)]
+        enum Call {
+            /// `Backend::reload`.
+            Reload,
+            /// `Backend::text_fallback`.
+            Text,
+            /// `Backend::reencode` with this choice (`None` detects again).
+            Reencode(Option<TextEncoding>),
+        }
+        let (call, status) = match &cause {
+            Reinspect::Reload => (Call::Reload, None),
+            Reinspect::Repair(Repair::Text, _) => (Call::Text, Some("files.retyping")),
+            Reinspect::Repair(Repair::Encoding, _) => {
+                (Call::Reencode(None), Some("files.redetecting"))
+            }
+            Reinspect::Reencode(encoding) => (Call::Reencode(*encoding), Some("files.reencoding")),
+        };
         self.reload.source = Some(source);
         self.reload.revision += 1;
         self.reload.cancel = Cancellation::default();
@@ -196,10 +257,12 @@ impl Workspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if retyping {
-                        backend.text_fallback(source, worker_cancel)
-                    } else {
-                        backend.reload(source, worker_cancel)
+                    match call {
+                        Call::Reload => backend.reload(source, worker_cancel),
+                        Call::Text => backend.text_fallback(source, worker_cancel),
+                        Call::Reencode(encoding) => {
+                            backend.reencode(source, encoding, worker_cancel)
+                        }
                     }
                 })
                 .await;
@@ -216,7 +279,7 @@ impl Workspace {
                     (Ok(source), Reinspect::Reload) => {
                         this.replace_source(index, source, false, window, cx);
                     }
-                    (Ok(source), cause) => {
+                    (Ok(source), Reinspect::Repair(Repair::Text, trigger)) => {
                         let before = &this.tabs[index].source.text_columns;
                         let added = source
                             .text_columns
@@ -225,29 +288,38 @@ impl Workspace {
                             .cloned()
                             .collect::<Vec<_>>();
                         if added.is_empty() {
-                            this.report_retype_failure(index, cause, None, cx);
+                            this.report_repair_failure(index, trigger, None, cx);
                         } else {
                             this.replace_source(index, source, true, window, cx);
                             show_text_columns(&added, window, cx);
                         }
                     }
+                    (Ok(source), Reinspect::Repair(Repair::Encoding, trigger)) => {
+                        let before = this.tabs[index].source.encoding.map(|e| e.encoding);
+                        match source.encoding {
+                            Some(found) if Some(found.encoding) != before => {
+                                this.replace_source(index, source, true, window, cx);
+                                show_encoding_found(found, window, cx);
+                            }
+                            _ => this.report_repair_failure(index, trigger, None, cx),
+                        }
+                    }
+                    (Ok(source), Reinspect::Reencode(_)) => {
+                        this.replace_source(index, source, true, window, cx);
+                    }
                     (Err(error), Reinspect::Reload) => {
                         this.tabs[index].changed = true;
                         // Fades out after 5 s; the changed-file banner keeps offering reload.
-                        window.push_notification(
-                            Notification::error(crate::i18n::brief(&crate::i18n::query_error(
-                                &error,
-                            )))
-                            .title(crate::i18n::tr_string!(
-                                "errors.reload_one",
-                                name = this.tabs[index].source.name.as_str()
-                            ))
-                            .id::<ReloadFailure>(),
-                            cx,
-                        );
+                        this.notify_failure("errors.reload_one", index, &error, window, cx);
                     }
-                    (Err(error), cause) => {
-                        this.report_retype_failure(index, cause, Some(error), cx);
+                    (Err(error), Reinspect::Repair(_, trigger)) => {
+                        this.report_repair_failure(index, trigger, Some(error), cx);
+                    }
+                    (Err(error), Reinspect::Reencode(_)) => {
+                        this.notify_failure("errors.reencode_one", index, &error, window, cx);
+                        if index == this.active_tab {
+                            this.status = Status::Message("files.reencode_failed");
+                        }
                     }
                 }
                 cx.notify();
@@ -255,11 +327,32 @@ impl Workspace {
         }));
         // Move the saved snapshot back to the table while inspection runs.
         self.restore_session(window, cx);
-        if retyping {
+        if let Some(key) = status {
             self.error = false;
-            self.status = Status::Message("files.retyping");
+            self.status = Status::Message(key);
         }
         cx.notify();
+    }
+
+    /// Show a short failure notification titled with the translation `title`, which
+    /// names the source of the tab at `index`; it fades out after five seconds.
+    fn notify_failure(
+        &self,
+        title: &'static str,
+        index: usize,
+        error: &QueryError,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.push_notification(
+            Notification::error(crate::i18n::brief(&crate::i18n::query_error(error)))
+                .title(crate::i18n::tr_string!(
+                    title,
+                    name = self.tabs[index].source.name.as_str()
+                ))
+                .id::<ReloadFailure>(),
+            cx,
+        );
     }
 
     /// Replace the tab at `index` with a fresh session for the reinspected `source`.
@@ -292,26 +385,26 @@ impl Workspace {
         }
     }
 
-    /// Show why a text fallback changed nothing, on the tab at `index` if it is active.
+    /// Show why a repair changed nothing, on the tab at `index` if it is active.
     ///
-    /// A Browse cause reports `error` (the fallback's own failure) or else the original
-    /// scan failure, keeping the previous page. A SQL cause leaves the failed result,
-    /// which already shows its error, unless the fallback itself failed.
-    fn report_retype_failure(
+    /// A Browse trigger reports `error` (the repair's own failure) or else the original
+    /// scan failure, keeping the previous page. A SQL trigger leaves the failed result,
+    /// which already shows its error, unless the repair itself failed.
+    fn report_repair_failure(
         &mut self,
         index: usize,
-        cause: Reinspect,
+        trigger: Trigger,
         error: Option<QueryError>,
         cx: &mut Context<Self>,
     ) {
         if index != self.active_tab {
             return;
         }
-        match (cause, error) {
-            (Reinspect::Browse(original), error) if !self.sql_open => {
+        match (trigger, error) {
+            (Trigger::Browse(original), error) if !self.sql_open => {
                 self.finish_query_error(error.unwrap_or(original), cx);
             }
-            (Reinspect::Sql, Some(error)) if self.sql_open => {
+            (Trigger::Sql, Some(error)) if self.sql_open => {
                 self.error = true;
                 self.status = Status::Error(error.into());
                 cx.notify();
@@ -325,29 +418,70 @@ impl Workspace {
 pub(super) enum Reinspect {
     /// The user asked to reload a changed file.
     Reload,
-    /// A Browse page met a CSV/TSV value that does not fit its column's inferred type;
-    /// the error is reported if no column can be reread as text.
+    /// A scan failure that rereading the CSV/TSV source can fix, and what failed.
+    Repair(Repair, Trigger),
+    /// The user picked an encoding from the encoding menu, or automatic detection
+    /// (`None`).
+    Reencode(Option<TextEncoding>),
+}
+
+/// How a failed CSV/TSV scan is repaired by reading the source again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Repair {
+    /// A value did not fit its column's inferred type: reread such columns as text.
+    Text,
+    /// Text read as UTF-8 was not UTF-8: detect the encoding from every byte.
+    Encoding,
+}
+
+/// The scan whose failure started a repair.
+pub(super) enum Trigger {
+    /// A Browse page failed with this error, reported if the repair changes nothing.
     Browse(QueryError),
-    /// A SQL result failed on such a value; its failed result stays visible if no
-    /// column can be reread as text.
+    /// A SQL result failed; its failed result stays visible if nothing changes.
     Sql,
 }
 
-/// Request from the SQL result observer, which has no window, to run the text fallback.
-pub(super) struct RetypeRequested;
+/// Request from the SQL result observer, which has no window, to run a repair.
+pub(super) struct RepairRequested(pub(super) Repair);
 
-impl EventEmitter<RetypeRequested> for Workspace {}
+impl EventEmitter<RepairRequested> for Workspace {}
 
-/// Whether `error` is a CSV/TSV value that does not fit its inferred column type, the
-/// failure the text fallback can repair.
-pub(super) fn needs_text_fallback(error: &QueryError) -> bool {
-    matches!(
-        error,
+/// The repair that can fix a scan failing with `error`, if any: a CSV/TSV value that
+/// does not fit its inferred column type, or text that is not valid UTF-8.
+pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
+    match error {
         QueryError::Unreadable {
-            problem: rowglide_core::FileProblem::CsvValue { .. },
+            problem: FileProblem::CsvValue { .. },
             ..
-        }
-    )
+        } => Some(Repair::Text),
+        QueryError::Unreadable {
+            problem: FileProblem::NotUtf8,
+            ..
+        } => Some(Repair::Encoding),
+        _ => None,
+    }
+}
+
+/// Open a warning dialog saying the source was reread in the newly detected `found`
+/// encoding, mentioning replaced bytes when the conversion was lossy.
+fn show_encoding_found(found: SourceEncoding, window: &mut Window, cx: &mut App) {
+    let mut message = crate::i18n::tr_string!("files.encoding_found", encoding = found.encoding);
+    if found.lossy {
+        message.push(' ');
+        message.push_str(&crate::i18n::tr_string!("encoding.lossy_hint"));
+    }
+    let message = SharedString::from(message);
+    let title = SharedString::from(crate::i18n::tr_string!(
+        "files.encoding_found_title",
+        encoding = found.encoding
+    ));
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(title.clone())
+            .description(message.clone())
+            .ok_text(tr!("files.text_columns_ok"))
+    });
 }
 
 /// Open a warning dialog naming the CSV/TSV columns that are now read as text.

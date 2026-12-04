@@ -81,6 +81,7 @@ impl Backend for OpeningBackend {
             parquet: None,
             dataset: None,
             text_columns: Vec::new(),
+            encoding: None,
         };
         files.push((path.to_owned(), source.clone()));
         Ok(source)
