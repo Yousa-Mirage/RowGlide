@@ -420,3 +420,47 @@ fn temporal_periods_on_parquet() -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+
+/// Columns that DuckDB types as UUID but Arrow shows as text support search and text filters.
+#[test]
+fn non_varchar_text_columns_are_searchable() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("uuid.parquet");
+    let conn = duckdb::Connection::open_in_memory()?;
+    conn.execute(
+        "SET VARIABLE output = ?",
+        [path.to_str().ok_or("Invalid path")?],
+    )?;
+    conn.execute_batch(
+        "COPY (SELECT * FROM (VALUES
+          (1::UBIGINT, 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::UUID),
+          (2::UBIGINT, 'b1ffcd00-0000-4000-8000-000000000000'::UUID)
+        ) t(id, key)) TO (getvariable('output')) (FORMAT PARQUET)",
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let browse = |search: &str, filters: Vec<FilterCondition>| BrowseQuery {
+        source: source.id,
+        search: search.into(),
+        filters,
+        ..BrowseQuery::default()
+    };
+    assert_eq!(ids(&backend, browse("A0EEBC99", vec![]))?, vec![1]);
+    for (condition, expected) in [
+        (
+            compare(1, CompareOp::StartsWith, FilterValue::Text("B1FF".into())),
+            vec![2],
+        ),
+        (
+            compare(1, CompareOp::Like, FilterValue::Text("%0a11".into())),
+            vec![1],
+        ),
+        (
+            compare(1, CompareOp::Equals, FilterValue::Text("not a uuid".into())),
+            vec![],
+        ),
+    ] {
+        assert_eq!(ids(&backend, browse("", vec![condition.clone()]))?, expected, "{condition:?}");
+    }
+    Ok(())
+}

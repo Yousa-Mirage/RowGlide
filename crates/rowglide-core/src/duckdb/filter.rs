@@ -24,7 +24,7 @@ pub(super) fn predicates(
             .fields()
             .iter()
             .filter(|field| filter_kind(field.data_type()) == Some(FilterKind::Text))
-            .map(|field| format!("contains(lower({}), lower(?))", identifier(field.name())))
+            .map(|field| format!("contains(lower({}), lower(?))", text(field.name())))
             .collect::<Vec<_>>();
         if columns.is_empty() {
             return Err(FilterError::NoTextColumns.into());
@@ -34,7 +34,11 @@ pub(super) fn predicates(
     }
     for condition in filters {
         let field = &schema.fields()[condition.column()];
-        let name = identifier(field.name());
+        let name = if filter_kind(field.data_type()) == Some(FilterKind::Text) {
+            text(field.name())
+        } else {
+            identifier(field.name())
+        };
         match condition {
             FilterCondition::IsNull { negated, .. } => clauses.push(format!(
                 "{name} IS {}NULL",
@@ -67,6 +71,15 @@ pub(super) fn predicates(
         }
     }
     Ok((clauses, params))
+}
+
+/// Quoted reference to text column `name` cast to VARCHAR.
+///
+/// Arrow reports UUID, ENUM, BIT and other DuckDB types as strings, but string functions
+/// such as `lower` and comparisons with a text parameter only bind to VARCHAR. The cast
+/// matches the displayed text and is free for columns that already are VARCHAR.
+fn text(name: &str) -> String {
+    format!("CAST({} AS VARCHAR)", identifier(name))
 }
 
 /// SQL comparison symbol of an ordering operator; text operators are rejected.
