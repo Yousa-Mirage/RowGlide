@@ -227,7 +227,7 @@ pub struct BrowseQuery {
 pub struct SqlQuery {
     /// Registered source ID bound to the `current_file` view.
     pub source: usize,
-    /// One SELECT or WITH statement, validated by the backend before execution.
+    /// One read-only query statement (SELECT, WITH, FROM-first, PIVOT, SUMMARIZE, DESCRIBE, …), validated by the backend before execution.
     pub text: String,
 }
 

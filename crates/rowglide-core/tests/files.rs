@@ -92,6 +92,33 @@ fn csv_filters_sorting_sql_and_quoted_paths() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// DuckDB-only syntax runs as written: the validator only tokenizes, so nothing is
+/// rejected or rewritten before DuckDB, and trailing semicolons and comments are fine.
+#[test]
+fn duckdb_sql_syntax_runs_as_written() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("plain.csv");
+    fs::write(&path, "a,b\n1,x\n2,y\n")?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    for (sql, expected) in [
+        ("SELECT [x * 2 FOR x IN [1, 2]]::VARCHAR", "[2, 4]"),
+        ("SELECT 2 ** 3", "8.0"),
+        ("SELECT #1 FROM current_file ORDER BY ALL DESC", "2"),
+        ("SELECT count(*) FROM current_file USING SAMPLE 1", "1"),
+        ("SELECT column_name FROM (DESCRIBE current_file)", "a"),
+        ("DESCRIBE current_file", "a"),
+        ("SUMMARIZE current_file", "a"),
+        ("PIVOT current_file ON b USING sum(a) ORDER BY ALL", "1"),
+        ("SELECT x, a FROM range(1) t(x) POSITIONAL JOIN current_file", "0"),
+        ("FROM current_file SELECT b;  -- first row", "x"),
+        ("SELECT 'a;b';;", "a;b"),
+    ] {
+        assert_eq!(sql_row(&backend, &source, sql)?[0], expected, "{sql}");
+    }
+    Ok(())
+}
+
 /// Check typed nested Parquet data and global ordering through the legacy preview.
 ///
 /// Asserts the retained row ceiling and truncation flag; printed elapsed time is
@@ -229,7 +256,8 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
     let source = backend.open(&path, Cancellation::default())?;
     // Both parser failures and engine failures retain their causes across the worker channel.
     for (sql, parser_failure) in [
-        ("SELECT (", true),
+        ("SELECT 'unterminated", true),
+        ("SELECT (", false),
         ("SELECT missing_column FROM current_file", false),
     ] {
         let error = backend

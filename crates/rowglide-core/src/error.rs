@@ -56,8 +56,8 @@ pub enum RequestError {
     /// A column selection named this column more than once or named a missing column.
     #[error("Invalid column selection: {0}")]
     InvalidColumn(String),
-    /// SQL text was not exactly one SELECT or WITH statement.
-    #[error("Enter one SELECT or WITH query")]
+    /// SQL text was not exactly one read-only query statement (see the DuckDB validator).
+    #[error("Enter exactly one read-only query")]
     NotSingleQuery,
     /// The requested sort column is not part of the source schema.
     #[error("Sort column is no longer available")]
