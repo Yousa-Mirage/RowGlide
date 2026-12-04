@@ -20,7 +20,7 @@
     "subtitle": "Explore your data, one file at a time.",
     "start": "GET STARTED",
     "recent": "RECENT FILES",
-    "drop": "Or drop Parquet files anywhere in this window.",
+    "drop": "Or drop files anywhere in this window.",
     "no_recent": "Files you open will appear here.",
     "open_recent": "Open %{path}"
   },
@@ -49,7 +49,7 @@
     "changed_tab": "%{name} · Changed",
     "empty": "Open a Parquet file",
     "open": "Open files…",
-    "prompt": "Open Parquet files",
+    "prompt": "Open files",
     "inspecting": "Inspecting files…",
     "close": "Close %{name}",
     "drop": "Drop files to open",
