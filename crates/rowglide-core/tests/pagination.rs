@@ -113,3 +113,100 @@ fn real_files_have_complete_pages_and_stable_sorted_boundaries()
     }
     Ok(())
 }
+
+/// Collect sorted Browse pages of `query` with `page_rows` rows each until exhausted.
+fn sorted_ids(
+    backend: &DuckDbBackend,
+    query: &BrowseQuery,
+    page_rows: usize,
+) -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+    let mut combined = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = BrowsePage::new(page_rows, offset)?.load(
+            backend,
+            query.clone(),
+            &Cancellation::default(),
+        )?;
+        combined.extend(ids(&page.preview)?);
+        if !page.has_next {
+            return Ok(combined);
+        }
+        offset += page_rows;
+    }
+}
+
+/// Parquet sort ties keep file position across pages, row groups and dataset parts,
+/// with and without a column selection, and fall back to scan order when a real
+/// column shadows DuckDB's virtual `file_row_number`.
+#[test]
+fn parquet_sort_ties_follow_file_position() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let dataset = temp.path().join("dataset");
+    std::fs::create_dir(&dataset)?;
+    let clash = temp.path().join("clash.parquet");
+    let conn = Connection::open_in_memory()?;
+    // Two parts with several row groups each; ids rise with part and row position.
+    for (part, start) in [("part-a.parquet", 0), ("part-b.parquet", 3000)] {
+        conn.execute(
+            &format!(
+                "COPY (SELECT i AS id, i % 3 AS k, 'pad' AS pad FROM range({start}, {start} + 3000) t(i))
+                 TO ? (FORMAT parquet, ROW_GROUP_SIZE 1000)"
+            ),
+            [dataset.join(part).to_string_lossy().as_ref()],
+        )?;
+    }
+    // Decreasing values: using this real column as the tie-break would reverse ties.
+    conn.execute(
+        "COPY (SELECT i AS id, i % 3 AS k, 6000 - i AS File_Row_Number FROM range(6000) t(i))
+         TO ? (FORMAT parquet, ROW_GROUP_SIZE 1000)",
+        [clash.to_string_lossy().as_ref()],
+    )?;
+    let backend = DuckDbBackend::default();
+    let sources = [
+        backend.open(&dataset, Cancellation::default())?,
+        backend.open(&clash, Cancellation::default())?,
+    ];
+    for source in &sources {
+        for descending in [false, true] {
+            let query = BrowseQuery {
+                source: source.id,
+                sort: Some(Sort {
+                    column: 1,
+                    descending,
+                }),
+                ..BrowseQuery::default()
+            };
+            let mut expected = (0..6000).collect::<Vec<i64>>();
+            expected.sort_by_key(|id| if descending { -(id % 3) } else { id % 3 });
+            assert_eq!(
+                sorted_ids(&backend, &query, 700)?,
+                expected,
+                "{}",
+                source.name
+            );
+        }
+    }
+
+    // A column selection keeps the projection and the file-position tie-break.
+    let projected = backend.open_columns(
+        &dataset,
+        vec!["id".into(), "k".into()],
+        Cancellation::default(),
+    )?;
+    let query = BrowseQuery {
+        source: projected.id,
+        schema_revision: projected.schema_revision,
+        sort: Some(Sort {
+            column: 1,
+            descending: false,
+        }),
+        ..BrowseQuery::default()
+    };
+    let page = BrowsePage::new(10, 0)?.load(&backend, query.clone(), &Cancellation::default())?;
+    assert_eq!(page.preview.schema.fields().len(), 2);
+    let mut expected = (0..6000).collect::<Vec<i64>>();
+    expected.sort_by_key(|id| id % 3);
+    assert_eq!(sorted_ids(&backend, &query, 700)?, expected);
+    Ok(())
+}

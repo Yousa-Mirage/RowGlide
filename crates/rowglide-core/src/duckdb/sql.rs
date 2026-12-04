@@ -13,13 +13,51 @@ pub(super) fn identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// How equal sort keys keep source order across independently queried Browse pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TieBreak {
+    /// Order by the Parquet reader's virtual `file_index` and `file_row_number`
+    /// columns: the part's position in the bound file list and the row's position in
+    /// that part. Stable by construction and lets DuckDB sort in parallel and use
+    /// Top-N, but the columns exist only when reading Parquet directly (not through a
+    /// view) and only when no real column has either name.
+    FilePosition,
+    /// Number rows in scan order with `row_number() OVER ()`. Works for any relation
+    /// but numbers every row in one single-threaded window before sorting.
+    ScanOrder,
+}
+
+/// Relation that Browse reads, paired with the tie-break it supports.
+pub(super) struct BrowseSource {
+    /// `SELECT … FROM …` producing exactly the registered columns; filters, ordering and
+    /// paging are appended to it.
+    pub(super) relation: String,
+    /// Ordering among equal sort keys; must be valid for `relation`.
+    pub(super) tie_break: TieBreak,
+}
+
+impl BrowseSource {
+    /// Read the registered `current_file` view, which hides reader virtual columns.
+    pub(super) fn view() -> Self {
+        Self {
+            relation: "SELECT * FROM current_file".into(),
+            tie_break: TieBreak::ScanOrder,
+        }
+    }
+}
+
 /// Build SQL and ordered bind values for a Browse or explicit SQL request.
 ///
-/// Browse requests go through `browse`; SQL text is validated by `validate_sql` and
-/// executed without bind values. Returns the errors of whichever path applies.
-pub(super) fn build(query: &Query, schema: &Schema) -> Result<(String, Vec<Value>), QueryError> {
+/// Browse requests go through `browse` over `source`; SQL text is validated by
+/// `validate_sql` and executed without bind values against `current_file`. Returns
+/// the errors of whichever path applies.
+pub(super) fn build(
+    query: &Query,
+    schema: &Schema,
+    source: &BrowseSource,
+) -> Result<(String, Vec<Value>), QueryError> {
     match query {
-        Query::Browse(query) => browse(query, schema),
+        Query::Browse(query) => browse(query, schema, source),
         Query::Sql(query) => Ok((validate_sql(&query.text)?, vec![])),
     }
 }
@@ -37,16 +75,17 @@ fn validate_sql(sql: &str) -> Result<String, QueryError> {
     Ok(select.to_string())
 }
 
-/// Build a parameterized Browse statement over `current_file`.
+/// Build a parameterized Browse statement over `source`.
 ///
-/// Filters text columns, applies a source-schema sort with source-order tie breaking,
-/// then honors the requested Limit/Offset. Returns errors for invalid filters, missing
-/// sort columns or ranges outside signed 64-bit integers.
+/// Applies typed filters, a source-schema sort whose equal keys keep source order via
+/// `source.tie_break`, then the requested Limit/Offset. Returns errors for invalid
+/// filters, missing sort columns or ranges outside signed 64-bit integers.
 pub(super) fn browse(
     query: &BrowseQuery,
     schema: &Schema,
+    source: &BrowseSource,
 ) -> Result<(String, Vec<Value>), QueryError> {
-    let mut sql = "SELECT * FROM current_file".to_string();
+    let mut sql = source.relation.clone();
     let (conditions, mut params) = super::filter::predicates(query, schema)?;
     if !conditions.is_empty() {
         sql.push_str(" WHERE ");
@@ -57,12 +96,16 @@ pub(super) fn browse(
             .fields()
             .get(sort.column)
             .ok_or_else(|| QueryError::from(crate::RequestError::SortColumnMissing))?;
+        // Preserve source order among equal values across independent pages.
+        let tie_break = match source.tie_break {
+            TieBreak::FilePosition => "file_index, file_row_number",
+            TieBreak::ScanOrder => "row_number() OVER ()",
+        };
         sql.push_str(&format!(
-            " ORDER BY {} {} NULLS LAST, row_number() OVER ()",
+            " ORDER BY {} {} NULLS LAST, {tie_break}",
             identifier(field.name()),
             if sort.descending { "DESC" } else { "ASC" }
         ));
-        // Preserve source order among equal values across independent pages.
     }
     // Honor the requested range after filtering and global sorting.
     if let Some(limit) = query.limit {

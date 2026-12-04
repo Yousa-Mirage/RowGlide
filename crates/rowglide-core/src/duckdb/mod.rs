@@ -40,5 +40,5 @@ pub(crate) fn test_filter_sql(
     query: &crate::BrowseQuery,
     schema: &arrow_schema::Schema,
 ) -> Result<(String, Vec<duckdb::types::Value>), crate::QueryError> {
-    sql::browse(query, schema)
+    sql::browse(query, schema, &sql::BrowseSource::view())
 }

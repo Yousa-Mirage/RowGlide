@@ -84,6 +84,9 @@ pub(super) struct FileSource {
     pub(super) target: Target,
     /// Selected top-level names for every subsequent scan; None exposes the full file.
     pub(super) columns: Option<Arc<[String]>>,
+    /// Whether Browse reads the Parquet reader directly and breaks sort ties by file
+    /// position; decided at inspection from the full schema.
+    file_position: bool,
     /// Metadata baseline of every read file (and dataset folder) before inspection.
     stamp: SourceStamp,
     /// Shared with running workers; a detected change requires explicit reload.
@@ -101,6 +104,24 @@ impl FileSource {
             self.changed.store(true, Ordering::Relaxed);
         }
         self.changed.load(Ordering::Relaxed)
+    }
+
+    /// Relation and tie-break for Browse queries, valid after `register` bound the paths.
+    ///
+    /// Parquet sources without conflicting column names read `read_parquet` directly so
+    /// its virtual position columns are available; other sources read `current_file`.
+    pub(super) fn browse_source(&self) -> sql::BrowseSource {
+        if !self.file_position {
+            return sql::BrowseSource::view();
+        }
+        sql::BrowseSource {
+            relation: format!(
+                "SELECT {} FROM {}",
+                projection(self.columns.as_deref()),
+                reader(&self.target, self.info.format)
+            ),
+            tie_break: sql::TieBreak::FilePosition,
+        }
     }
 
     /// Reject reads of a changed source. This is a best-effort check, not a file lock.
@@ -227,6 +248,7 @@ impl DuckDbBackend {
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
         let schema = read_schema(conn, &target, format)?;
+        let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
                 let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
@@ -297,6 +319,7 @@ impl DuckDbBackend {
             path,
             target,
             columns,
+            file_position,
             stamp,
             changed: Arc::new(AtomicBool::new(false)),
         });
@@ -339,12 +362,9 @@ fn bind_paths(conn: &Connection, files: &[PathBuf]) -> Result<(), QueryError> {
 
 /// Expose a file or dataset as the connection-local `current_file` view.
 ///
-/// Binds the UTF-8 paths through a DuckDB variable rather than SQL interpolation.
-/// The format selects the reader: Parquet uses `read_parquet`, with Hive partition
-/// columns only for partitioned datasets; CSV uses bounded automatic inference over the
-/// first 20,480 rows. `columns` projects the view to the named top-level columns in the
-/// given order, each quoted as an identifier. Returns errors for non-UTF-8 paths or
-/// reader/view setup.
+/// Binds the UTF-8 paths through a DuckDB variable rather than SQL interpolation, then
+/// defines the view over `reader` with the `projection` of `columns`. Returns errors for
+/// non-UTF-8 paths or reader/view setup.
 pub(super) fn register(
     conn: &Connection,
     target: &Target,
@@ -352,7 +372,17 @@ pub(super) fn register(
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     bind_paths(conn, target.files())?;
-    let projection = columns.map_or_else(
+    Ok(conn.execute_batch(&format!(
+        "CREATE TEMP VIEW current_file AS SELECT {} FROM {}",
+        projection(columns),
+        reader(target, format)
+    ))?)
+}
+
+/// Select list for the registered columns: `*`, or each chosen top-level name in the
+/// given order, quoted as an identifier.
+fn projection(columns: Option<&[String]>) -> String {
+    columns.map_or_else(
         || "*".to_owned(),
         |names| {
             names
@@ -361,19 +391,38 @@ pub(super) fn register(
                 .collect::<Vec<_>>()
                 .join(", ")
         },
-    );
-    let hive = target
-        .parts()
-        .is_some_and(|parts| !parts.partitions.is_empty());
-    let reader = match format {
+    )
+}
+
+/// Table function reading the bound `source_paths` list.
+///
+/// Parquet uses `read_parquet`, with Hive partition columns only for partitioned
+/// datasets; CSV uses bounded automatic inference over the first 20,480 rows.
+fn reader(target: &Target, format: SourceFormat) -> String {
+    match format {
         SourceFormat::Parquet => {
+            let hive = target
+                .parts()
+                .is_some_and(|parts| !parts.partitions.is_empty());
             format!("read_parquet(getvariable('source_paths'), hive_partitioning = {hive})")
         }
         SourceFormat::Csv => "read_csv(getvariable('source_paths'), sample_size=20480)".into(),
-    };
-    Ok(conn.execute_batch(&format!(
-        "CREATE TEMP VIEW current_file AS SELECT {projection} FROM {reader}"
-    ))?)
+    }
+}
+
+/// Whether Browse can order equal sort keys by the Parquet reader's virtual
+/// `file_index` / `file_row_number` columns.
+///
+/// Requires Parquet and that no column of the full (unprojected) `schema` uses either
+/// name: DuckDB resolves names case-insensitively and a real column, even one left out
+/// of a column selection, shadows the virtual one.
+fn orders_by_file_position(format: SourceFormat, schema: &arrow_schema::Schema) -> bool {
+    format == SourceFormat::Parquet
+        && !schema.fields().iter().any(|field| {
+            ["file_index", "file_row_number"]
+                .iter()
+                .any(|name| field.name().eq_ignore_ascii_case(name))
+        })
 }
 
 /// Canonicalize a user-supplied path, classifying missing or unreadable paths.

@@ -246,7 +246,7 @@ fn produce(
         file.info.format,
         file.columns.as_deref(),
     )?;
-    let (sql, params) = sql::build(&query, &file.info.schema)?;
+    let (sql, params) = sql::build(&query, &file.info.schema, &file.browse_source())?;
     cancel.check()?;
     let mut statement = conn.prepare(&sql)?;
     let batches = statement.stream_arrow(params_from_iter(params.iter()))?;
