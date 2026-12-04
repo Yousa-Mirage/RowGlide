@@ -117,8 +117,7 @@ fn validate_sql(sql: &str) -> Result<String, QueryError> {
     let query = match statement.first() {
         Some(Token::LParen) => true,
         Some(first) => keyword(first).is_some_and(|word| {
-            QUERY_KEYWORDS.contains(&word.as_str())
-                && (word != "WITH" || !changes_data(&statement))
+            QUERY_KEYWORDS.contains(&word.as_str()) && (word != "WITH" || !changes_data(&statement))
         }),
         None => false,
     };

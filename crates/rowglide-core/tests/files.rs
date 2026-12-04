@@ -116,7 +116,10 @@ fn empty_text_files_are_rejected_at_open() -> Result<(), Box<dyn Error>> {
     ] {
         let path = temp.path().join(name);
         fs::write(&path, text)?;
-        assert!(empty(backend.open(&path, Cancellation::default())), "{name}");
+        assert!(
+            empty(backend.open(&path, Cancellation::default())),
+            "{name}"
+        );
     }
     let path = temp.path().join("header.csv");
     fs::write(&path, "a,b\n")?;
@@ -149,7 +152,10 @@ fn duckdb_sql_syntax_runs_as_written() -> Result<(), Box<dyn Error>> {
         ("DESCRIBE current_file", "a"),
         ("SUMMARIZE current_file", "a"),
         ("PIVOT current_file ON b USING sum(a) ORDER BY ALL", "1"),
-        ("SELECT x, a FROM range(1) t(x) POSITIONAL JOIN current_file", "0"),
+        (
+            "SELECT x, a FROM range(1) t(x) POSITIONAL JOIN current_file",
+            "0",
+        ),
         ("FROM current_file SELECT b;  -- first row", "x"),
         ("SELECT 'a;b';;", "a;b"),
     ] {
@@ -855,13 +861,7 @@ fn trailing_delimiters_are_not_truncated() -> Result<(), Box<dyn Error>> {
             true,
             &["1|2|x", "3|4|y", "5|6|w", "7|8|"][..],
         ),
-        (
-            "tabs.tsv",
-            "a\tb\t\n1\t2\t\n",
-            false,
-            false,
-            &["1|2|"][..],
-        ),
+        ("tabs.tsv", "a\tb\t\n1\t2\t\n", false, false, &["1|2|"][..]),
     ] {
         let path = temp.path().join(name);
         fs::write(&path, text)?;

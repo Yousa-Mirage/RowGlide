@@ -460,7 +460,11 @@ fn non_varchar_text_columns_are_searchable() -> Result<(), Box<dyn Error>> {
             vec![],
         ),
     ] {
-        assert_eq!(ids(&backend, browse("", vec![condition.clone()]))?, expected, "{condition:?}");
+        assert_eq!(
+            ids(&backend, browse("", vec![condition.clone()]))?,
+            expected,
+            "{condition:?}"
+        );
     }
     Ok(())
 }
