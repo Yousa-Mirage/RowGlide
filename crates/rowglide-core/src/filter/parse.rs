@@ -1,8 +1,7 @@
 //! Strict literal parsing; no locale, timezone guessing, rounding or float-based decimals.
 
-use super::{FilterError, FilterKind, FilterValue, filter_data_type, filter_kind};
-use arrow_schema::{DataType, TimeUnit};
-use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Timelike};
+use super::{FilterError, FilterKind, FilterValue, ValueProblem, filter_data_type, filter_kind};
+use arrow_schema::DataType;
 
 /// Parse an editor literal according to the decoded source type, validating its entire input.
 /// Text preserves whitespace. Other families accept surrounding whitespace but no trailing junk.
@@ -15,7 +14,7 @@ pub fn parse_filter_value(data_type: &DataType, input: &str) -> Result<FilterVal
         FilterKind::Integer => {
             let value = trimmed
                 .parse::<i64>()
-                .map_err(|_| FilterError::Value("a signed integer within the column range"))?;
+                .map_err(|_| FilterError::Value(ValueProblem::SignedInteger))?;
             let valid = match data_type {
                 DataType::Int8 => i8::try_from(value).is_ok(),
                 DataType::Int16 => i16::try_from(value).is_ok(),
@@ -23,16 +22,14 @@ pub fn parse_filter_value(data_type: &DataType, input: &str) -> Result<FilterVal
                 _ => true,
             };
             if !valid {
-                return Err(FilterError::Value(
-                    "a signed integer within the column range",
-                ));
+                return Err(FilterError::Value(ValueProblem::SignedInteger));
             }
             FilterValue::Integer(value)
         }
         FilterKind::Unsigned => {
             let value = trimmed
                 .parse::<u64>()
-                .map_err(|_| FilterError::Value("an unsigned integer within the column range"))?;
+                .map_err(|_| FilterError::Value(ValueProblem::UnsignedInteger))?;
             let valid = match data_type {
                 DataType::UInt8 => u8::try_from(value).is_ok(),
                 DataType::UInt16 => u16::try_from(value).is_ok(),
@@ -40,29 +37,25 @@ pub fn parse_filter_value(data_type: &DataType, input: &str) -> Result<FilterVal
                 _ => true,
             };
             if !valid {
-                return Err(FilterError::Value(
-                    "an unsigned integer within the column range",
-                ));
+                return Err(FilterError::Value(ValueProblem::UnsignedInteger));
             }
             FilterValue::Unsigned(value)
         }
         FilterKind::Float => {
             let value = trimmed
                 .parse::<f64>()
-                .map_err(|_| FilterError::Value("a finite number"))?;
+                .map_err(|_| FilterError::Value(ValueProblem::FiniteNumber))?;
             if !value.is_finite()
                 || matches!(data_type, DataType::Float32) && !(value as f32).is_finite()
             {
-                return Err(FilterError::Value(
-                    "a finite number within the column range",
-                ));
+                return Err(FilterError::Value(ValueProblem::FiniteNumber));
             }
             FilterValue::Float(value)
         }
         FilterKind::Boolean => FilterValue::Boolean(match trimmed {
             "true" => true,
             "false" => false,
-            _ => return Err(FilterError::Value("true or false")),
+            _ => return Err(FilterError::Value(ValueProblem::Boolean)),
         }),
         FilterKind::Decimal => {
             let (precision, scale) = match data_type {
@@ -74,33 +67,17 @@ pub fn parse_filter_value(data_type: &DataType, input: &str) -> Result<FilterVal
             };
             FilterValue::Decimal(decimal(trimmed, precision, scale)?)
         }
-        FilterKind::Date => {
-            if !date_shape(trimmed) {
-                return Err(FilterError::Value("an ISO date: YYYY-MM-DD"));
-            }
-            NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
-                .map_err(|_| FilterError::Value("a valid calendar date"))?;
-            FilterValue::Date(trimmed.into())
+        FilterKind::Date => FilterValue::Date(super::temporal::date(trimmed)?),
+        FilterKind::Timestamp => {
+            FilterValue::Timestamp(super::temporal::timestamp(trimmed, data_type)?)
         }
-        FilterKind::Timestamp => FilterValue::Timestamp(timestamp(trimmed, data_type)?),
+        FilterKind::Time => FilterValue::Time(super::temporal::time(trimmed, data_type)?),
     })
-}
-
-/// Validate fixed-width ASCII calendar syntax before asking chrono to check the date.
-fn date_shape(s: &str) -> bool {
-    s.len() == 10
-        && s.bytes().enumerate().all(|(i, b)| {
-            if i == 4 || i == 7 {
-                b == b'-'
-            } else {
-                b.is_ascii_digit()
-            }
-        })
 }
 
 /// Normalize decimal magnitude at the exact source scale, rejecting any nonzero excess digits.
 fn decimal(input: &str, precision: u8, scale: i8) -> Result<String, FilterError> {
-    let error = || FilterError::Value("an exact decimal within the column precision and scale");
+    let error = || FilterError::Value(ValueProblem::Decimal);
     let negative = input.starts_with('-');
     let unsigned = input.strip_prefix(['-', '+']).unwrap_or(input);
     let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
@@ -142,82 +119,10 @@ fn decimal(input: &str, precision: u8, scale: i8) -> Result<String, FilterError>
     })
 }
 
-/// Validate a full ISO timestamp and normalize aware values to UTC without precision loss.
-fn timestamp(input: &str, data_type: &DataType) -> Result<String, FilterError> {
-    let DataType::Timestamp(unit, zone) = data_type else {
-        return Err(FilterError::UnsupportedType);
-    };
-    let error =
-        || FilterError::Value("an exact ISO timestamp with the column's timezone and precision");
-    if input.len() < 19
-        || !input.is_ascii()
-        || !date_shape(&input[..10])
-        || &input[10..11] != "T"
-        || &input[13..14] != ":"
-        || &input[16..17] != ":"
-        || ![&input[11..13], &input[14..16], &input[17..19]]
-            .iter()
-            .all(|s| s.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return Err(error());
-    }
-    let rest = &input[19..];
-    let rest = if let Some(fraction) = rest.strip_prefix('.') {
-        let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 || digits > 9 {
-            return Err(error());
-        }
-        &fraction[digits..]
-    } else {
-        rest
-    };
-    if zone.is_none() && !rest.is_empty()
-        || zone.is_some()
-            && !(rest == "Z"
-                || rest.len() == 6
-                    && (rest.starts_with('+') || rest.starts_with('-'))
-                    && &rest[3..4] == ":")
-    {
-        return Err(error());
-    }
-    let utc = if zone.is_some() {
-        DateTime::parse_from_rfc3339(input)
-            .map_err(|_| error())?
-            .to_utc()
-    } else {
-        NaiveDateTime::parse_from_str(input, "%Y-%m-%dT%H:%M:%S%.f")
-            .map_err(|_| error())?
-            .and_utc()
-    };
-    let divisor = match unit {
-        TimeUnit::Second => 1_000_000_000,
-        TimeUnit::Millisecond => 1_000_000,
-        TimeUnit::Microsecond => 1000,
-        TimeUnit::Nanosecond => 1,
-    };
-    if utc.nanosecond() >= 1_000_000_000 || utc.nanosecond() % divisor != 0 {
-        return Err(error());
-    }
-    // The supported zoned engine representation is microseconds; reject lossy input
-    // in the shared validator so UI and backend enforce the same boundary.
-    if zone.is_some() && utc.nanosecond() % 1000 != 0 {
-        return Err(FilterError::Value(
-            "a zoned timestamp with at most microsecond precision",
-        ));
-    }
-    let ticks = i128::from(utc.timestamp()) * (1_000_000_000 / i128::from(divisor))
-        + i128::from(utc.nanosecond() / divisor);
-    i64::try_from(ticks).map_err(|_| error())?;
-    Ok(if zone.is_some() {
-        utc.to_rfc3339_opts(SecondsFormat::AutoSi, true)
-    } else {
-        utc.naive_utc().format("%Y-%m-%dT%H:%M:%S%.f").to_string()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arrow_schema::TimeUnit;
 
     /// All parser boundaries reject overflow, junk, nonfinite values and calendar mistakes.
     #[test]
@@ -239,8 +144,8 @@ mod tests {
                 "2026-01-01T00:00:00.1",
             ),
             (
-                DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
-                "2026-01-01T00:00:00",
+                DataType::Timestamp(TimeUnit::Microsecond, None),
+                "2026-01-01T00:00:00Z",
             ),
             (
                 DataType::Timestamp(TimeUnit::Nanosecond, None),

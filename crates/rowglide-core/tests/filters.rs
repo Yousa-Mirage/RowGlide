@@ -365,3 +365,58 @@ fn sparse_source_filtering_and_cancellation() -> Result<(), Box<dyn Error>> {
     assert!(matches!(cursor.next_batch(), Err(QueryError::Cancelled)));
     Ok(())
 }
+
+/// Temporal literals read from real Parquet name whole periods: dates, months and
+/// minutes on timestamps, UTC offsets on TIMESTAMPTZ, and times of day on TIME and on
+/// TIMETZ (stored as UTC in Parquet).
+#[test]
+fn temporal_periods_on_parquet() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("temporal.parquet");
+    let conn = duckdb::Connection::open_in_memory()?;
+    conn.execute(
+        "SET VARIABLE output = ?",
+        [path.to_str().ok_or("Invalid path")?],
+    )?;
+    conn.execute_batch("COPY (SELECT * FROM (VALUES
+      (1::UBIGINT, TIMESTAMP '2024-01-31 00:00:00', TIMESTAMPTZ '2024-01-31 16:00:00+00', TIME '09:30:00', TIMETZ '09:30:00+00'),
+      (2::UBIGINT, TIMESTAMP '2024-01-31 23:59:59.999999', TIMESTAMPTZ '2024-01-31 15:59:59+00', TIME '09:30:59.5', TIMETZ '09:31:00+00'),
+      (3::UBIGINT, TIMESTAMP '2024-02-01 00:00:00', TIMESTAMPTZ '2024-02-01 00:00:00+00', TIME '09:31:00', TIMETZ '17:30:00+00'),
+      (4::UBIGINT, NULL::TIMESTAMP, NULL::TIMESTAMPTZ, NULL::TIME, NULL::TIMETZ)
+    ) t(id, ts, tz, clock, clock_tz)) TO (getvariable('output')) (FORMAT PARQUET)")?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let value = |column: usize, text: &str| {
+        rowglide_core::parse_filter_value(source.schema.field(column).data_type(), text)
+    };
+    for (column, op, text, expected) in [
+        (1, CompareOp::Equals, "2024-01-31", vec![1, 2]),
+        (1, CompareOp::LessThanOrEqual, "2024-01-31", vec![1, 2]),
+        (1, CompareOp::GreaterThan, "2024-01-31", vec![3]),
+        (1, CompareOp::Equals, "2024-01", vec![1, 2]),
+        (1, CompareOp::NotEquals, "2024-02", vec![1, 2]),
+        (1, CompareOp::Equals, "2024-01-31 23:59", vec![2]),
+        (1, CompareOp::Equals, "2024-01-31T00:00:00", vec![1]),
+        // UTC by default, like the table; an explicit offset converts.
+        (2, CompareOp::Equals, "2024-01-31", vec![1, 2]),
+        (2, CompareOp::Equals, "2024-02-01 00:00+08:00", vec![1]),
+        (2, CompareOp::GreaterThanOrEqual, "2024-02-01", vec![3]),
+        (3, CompareOp::Equals, "09:30", vec![1, 2]),
+        (3, CompareOp::GreaterThan, "09:30", vec![3]),
+        (3, CompareOp::Equals, "09:30:59.5", vec![2]),
+        (4, CompareOp::LessThanOrEqual, "09:31", vec![1, 2]),
+        (4, CompareOp::Equals, "17:30", vec![3]),
+    ] {
+        let query = BrowseQuery {
+            source: source.id,
+            filters: vec![compare(column, op, value(column, text)?)],
+            ..BrowseQuery::default()
+        };
+        assert_eq!(
+            ids(&backend, query)?,
+            expected,
+            "column {column} {op:?} {text}"
+        );
+    }
+    Ok(())
+}

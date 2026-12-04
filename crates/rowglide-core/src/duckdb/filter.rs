@@ -1,6 +1,7 @@
 //! Parameterized Browse predicates; source types alone determine SQL casts.
 
 use super::sql::identifier;
+use crate::filter::{TemporalMatch, TemporalPoint, temporal_match};
 use crate::{
     BrowseQuery, CompareOp, FilterCondition, FilterError, FilterKind, FilterValue, QueryError,
     filter_data_type, filter_kind, validate_filters,
@@ -40,7 +41,17 @@ pub(super) fn predicates(
                 if negated { "NOT " } else { "" }
             )),
             FilterCondition::Compare { op, value, .. } => {
-                let (bound, expression) = parameter(value, filter_data_type(field.data_type()))?;
+                let data_type = filter_data_type(field.data_type());
+                if let FilterValue::Date(literal)
+                | FilterValue::Timestamp(literal)
+                | FilterValue::Time(literal) = &value
+                {
+                    let (sql, bound) = temporal(&name, op, literal, data_type)?;
+                    clauses.push(sql);
+                    params.extend(bound);
+                    continue;
+                }
+                let (bound, expression) = parameter(value, data_type)?;
                 let sql = match op {
                     CompareOp::Contains => format!("contains(lower({name}), lower({expression}))"),
                     CompareOp::StartsWith => {
@@ -48,18 +59,7 @@ pub(super) fn predicates(
                     }
                     CompareOp::Like => format!("{name} LIKE {expression}"),
                     CompareOp::EndsWith => format!("ends_with(lower({name}), lower({expression}))"),
-                    _ => format!(
-                        "{name} {} {expression}",
-                        match op {
-                            CompareOp::Equals => "=",
-                            CompareOp::NotEquals => "!=",
-                            CompareOp::GreaterThan => ">",
-                            CompareOp::GreaterThanOrEqual => ">=",
-                            CompareOp::LessThan => "<",
-                            CompareOp::LessThanOrEqual => "<=",
-                            _ => return Err(FilterError::Operator.into()),
-                        }
-                    ),
+                    _ => format!("{name} {} {expression}", symbol(op)?),
                 };
                 clauses.push(sql);
                 params.push(bound);
@@ -69,7 +69,20 @@ pub(super) fn predicates(
     Ok((clauses, params))
 }
 
-/// Bind a validated literal with exact decimal/temporal conversion determined by its source.
+/// SQL comparison symbol of an ordering operator; text operators are rejected.
+fn symbol(op: CompareOp) -> Result<&'static str, FilterError> {
+    Ok(match op {
+        CompareOp::Equals => "=",
+        CompareOp::NotEquals => "!=",
+        CompareOp::GreaterThan => ">",
+        CompareOp::GreaterThanOrEqual => ">=",
+        CompareOp::LessThan => "<",
+        CompareOp::LessThanOrEqual => "<=",
+        _ => return Err(FilterError::Operator),
+    })
+}
+
+/// Bind a validated non-temporal literal with exact decimal conversion from its source type.
 fn parameter(value: FilterValue, data_type: &DataType) -> Result<(Value, String), QueryError> {
     let mut expression = "?".to_owned();
     let value = match value {
@@ -89,27 +102,79 @@ fn parameter(value: FilterValue, data_type: &DataType) -> Result<(Value, String)
             expression = format!("CAST(? AS DECIMAL({p},{s}))");
             Value::Text(value)
         }
-        FilterValue::Date(value) => {
-            expression = "CAST(? AS DATE)".into();
-            Value::Text(value)
-        }
-        FilterValue::Timestamp(value) => {
-            let DataType::Timestamp(unit, zone) = data_type else {
-                return Err(FilterError::ValueType.into());
-            };
-            let target = if zone.is_some() {
-                "TIMESTAMPTZ"
-            } else {
-                match unit {
-                    TimeUnit::Second => "TIMESTAMP_S",
-                    TimeUnit::Millisecond => "TIMESTAMP_MS",
-                    TimeUnit::Microsecond => "TIMESTAMP",
-                    TimeUnit::Nanosecond => "TIMESTAMP_NS",
-                }
-            };
-            expression = format!("CAST(? AS {target})");
-            Value::Text(value)
+        FilterValue::Date(_) | FilterValue::Timestamp(_) | FilterValue::Time(_) => {
+            return Err(FilterError::ValueType.into());
         }
     };
     Ok((value, expression))
+}
+
+/// Compare temporal column `name` with a validated `literal` and return the clause with
+/// its bind values in order.
+///
+/// Exact literals compare directly; coarser literals compare against the bounds of their
+/// period (`[start, end)`), which keeps the column bare so Parquet statistics can prune
+/// row groups. Time-of-day columns compare through `CAST(... AS TIME)` (or `TIME_NS`),
+/// which is a no-op for TIME and yields the exported UTC time of day for TIMETZ, since
+/// both reach Arrow as the same type. Bounds are bound as text and cast in SQL.
+fn temporal(
+    name: &str,
+    op: CompareOp,
+    literal: &str,
+    data_type: &DataType,
+) -> Result<(String, Vec<Value>), QueryError> {
+    let (column, cast) = match data_type {
+        DataType::Date32 | DataType::Date64 => (name.to_owned(), "DATE"),
+        DataType::Timestamp(_, Some(_)) => (name.to_owned(), "TIMESTAMPTZ"),
+        DataType::Timestamp(unit, None) => (
+            name.to_owned(),
+            match unit {
+                TimeUnit::Second => "TIMESTAMP_S",
+                TimeUnit::Millisecond => "TIMESTAMP_MS",
+                TimeUnit::Microsecond => "TIMESTAMP",
+                TimeUnit::Nanosecond => "TIMESTAMP_NS",
+            },
+        ),
+        DataType::Time64(TimeUnit::Nanosecond) => (format!("CAST({name} AS TIME_NS)"), "TIME_NS"),
+        DataType::Time32(_) | DataType::Time64(_) => (format!("CAST({name} AS TIME)"), "TIME"),
+        _ => return Err(FilterError::ValueType.into()),
+    };
+    let zoned = matches!(data_type, DataType::Timestamp(_, Some(_)));
+    let bind = |point: TemporalPoint| {
+        Value::Text(match point {
+            TemporalPoint::Date(date) => date.format("%Y-%m-%d").to_string(),
+            TemporalPoint::DateTime(value) => format!(
+                "{}{}",
+                value.format("%Y-%m-%d %H:%M:%S%.f"),
+                if zoned { "+00" } else { "" }
+            ),
+            TemporalPoint::Time(value) => value.format("%H:%M:%S%.f").to_string(),
+        })
+    };
+    let compare = |symbol: &str| format!("{column} {symbol} CAST(? AS {cast})");
+    let (start, end) = match temporal_match(data_type, literal)? {
+        TemporalMatch::Exact(point) => return Ok((compare(symbol(op)?), vec![bind(point)])),
+        TemporalMatch::Period { start, end } => (bind(start), end.map(bind)),
+    };
+    Ok(match (op, end) {
+        (CompareOp::Equals, Some(end)) => (
+            format!("({} AND {})", compare(">="), compare("<")),
+            vec![start, end],
+        ),
+        (CompareOp::Equals, None) | (CompareOp::GreaterThanOrEqual, _) => {
+            (compare(">="), vec![start])
+        }
+        (CompareOp::NotEquals, Some(end)) => (
+            format!("({} OR {})", compare("<"), compare(">=")),
+            vec![start, end],
+        ),
+        (CompareOp::NotEquals, None) | (CompareOp::LessThan, _) => (compare("<"), vec![start]),
+        (CompareOp::GreaterThan, Some(end)) => (compare(">="), vec![end]),
+        // Nothing lies after a period that runs to the end of the domain.
+        (CompareOp::GreaterThan, None) => ("FALSE".into(), vec![]),
+        (CompareOp::LessThanOrEqual, Some(end)) => (compare("<"), vec![end]),
+        // Every non-null value lies before the end of such a period.
+        (CompareOp::LessThanOrEqual, None) => (format!("{column} IS NOT NULL"), vec![]),
+        _ => return Err(FilterError::Operator.into()),
+    })
 }

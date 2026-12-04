@@ -313,14 +313,15 @@ fn operator_label(op: Option<CompareOp>, negated: bool) -> SharedString {
     }
 }
 
-/// Give exact temporal/timezone guidance without using localized strings as type logic.
+/// Show the accepted literal forms for the column type; temporal hints also say that a
+/// coarser literal names a whole period. Localized text is never used as type logic.
 fn value_hint(data_type: &arrow_schema::DataType) -> SharedString {
+    use arrow_schema::DataType;
     match rowglide_core::filter_data_type(data_type) {
-        arrow_schema::DataType::Date32 | arrow_schema::DataType::Date64 => "YYYY-MM-DD".into(),
-        arrow_schema::DataType::Timestamp(_, Some(_)) => {
-            "YYYY-MM-DDTHH:mm:ss[.ffffff]Z / ±HH:MM".into()
-        }
-        arrow_schema::DataType::Timestamp(_, None) => "YYYY-MM-DDTHH:mm:ss[.fraction]".into(),
+        DataType::Date32 | DataType::Date64 => tr!("filters.hint_date"),
+        DataType::Timestamp(_, Some(_)) => tr!("filters.hint_timestamp_zoned"),
+        DataType::Timestamp(_, None) => tr!("filters.hint_timestamp"),
+        DataType::Time32(_) | DataType::Time64(_) => tr!("filters.hint_time"),
         _ => tr!("filters.value"),
     }
 }

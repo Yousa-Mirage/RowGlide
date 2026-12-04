@@ -3,9 +3,11 @@
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod evaluate;
 mod parse;
+mod temporal;
 pub use parse::parse_filter_value;
+pub(crate) use temporal::{TemporalMatch, TemporalPoint, temporal_match};
 
-use arrow_schema::{DataType, Schema};
+use arrow_schema::{DataType, Schema, TimeUnit};
 
 /// Scalar families supported by the first filter builder; dictionary values are unwrapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +28,8 @@ pub enum FilterKind {
     Date,
     /// Timestamp whose source type determines unit and timezone requirements.
     Timestamp,
+    /// Time of day; DuckDB exports TIME WITH TIME ZONE as its UTC time of day.
+    Time,
 }
 
 /// A comparison against a non-null, typed literal.
@@ -68,17 +72,24 @@ pub enum FilterValue {
     Boolean(bool),
     /// Exact canonical decimal text, without exponent syntax.
     Decimal(String),
-    /// ISO calendar date.
+    /// ISO calendar date, or a year (`YYYY`) or month (`YYYY-MM`) naming that period.
     Date(String),
-    /// ISO timestamp; zoned values normalize to an explicit UTC suffix.
+    /// ISO timestamp, possibly coarser than the column (a date, or no seconds) to name a
+    /// period; zoned values with a written offset normalize to an explicit UTC suffix.
     Timestamp(String),
+    /// Time of day `HH:MM[:SS[.fraction]]`; minutes or whole seconds name a period.
+    Time(String),
 }
 
 impl FilterValue {
     /// Recover editable literal text without adding display quotes or changing precision.
     pub fn input(&self) -> String {
         match self {
-            Self::Text(s) | Self::Decimal(s) | Self::Date(s) | Self::Timestamp(s) => s.clone(),
+            Self::Text(s)
+            | Self::Decimal(s)
+            | Self::Date(s)
+            | Self::Timestamp(s)
+            | Self::Time(s) => s.clone(),
             Self::Integer(v) => v.to_string(),
             Self::Unsigned(v) => v.to_string(),
             Self::Float(v) => v.to_string(),
@@ -134,7 +145,7 @@ pub enum FilterError {
     Operator,
     /// Literal syntax, range or precision is invalid for the source type.
     #[error("Expected {0}")]
-    Value(&'static str),
+    Value(ValueProblem),
     /// An externally constructed literal has the wrong value variant.
     #[error("Filter value type does not match the column")]
     ValueType,
@@ -150,6 +161,77 @@ pub enum FilterError {
         #[source]
         source: Box<FilterError>,
     },
+}
+
+/// What a rejected filter literal should have been, so presentation layers can translate
+/// the expectation instead of showing English text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueProblem {
+    /// A signed integer that fits the column width.
+    SignedInteger,
+    /// A non-negative integer that fits the column width.
+    UnsignedInteger,
+    /// A finite number that fits the column type.
+    FiniteNumber,
+    /// The literal `true` or `false`.
+    Boolean,
+    /// An exact decimal within the column precision and scale, without exponent syntax.
+    Decimal,
+    /// A date written as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
+    DateSyntax,
+    /// A day that exists in the proleptic Gregorian calendar, from year 1.
+    CalendarDate,
+    /// A date, or a date and `HH:MM[:SS[.fraction]]`; `zoned` columns also accept an
+    /// offset after the time.
+    TimestampSyntax {
+        /// Whether the column has a time zone.
+        zoned: bool,
+    },
+    /// A time of day written as `HH:MM[:SS[.fraction]]`.
+    TimeSyntax,
+    /// A time of day between 00:00 and 23:59:59.999999999.
+    TimeOfDay,
+    /// An offset written as `±HH:MM`.
+    Offset,
+    /// No offset, because the column has no time zone.
+    UnexpectedOffset,
+    /// An explicit `Z` or `±HH:MM` offset, because the column's zone is regional.
+    MissingOffset,
+    /// No more fractional digits than the column stores.
+    Fraction,
+    /// At most microsecond precision for zoned timestamps.
+    ZonedFraction,
+    /// A timestamp inside the column's representable range.
+    TimestampRange,
+}
+
+impl std::fmt::Display for ValueProblem {
+    /// Write a short, locale-neutral English expectation.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::SignedInteger => "a signed integer within the column range",
+            Self::UnsignedInteger => "an unsigned integer within the column range",
+            Self::FiniteNumber => "a finite number within the column range",
+            Self::Boolean => "true or false",
+            Self::Decimal => "an exact decimal within the column precision and scale",
+            Self::DateSyntax => "a date written as YYYY, YYYY-MM or YYYY-MM-DD",
+            Self::CalendarDate => "a valid calendar date",
+            Self::TimestampSyntax { zoned: false } => {
+                "YYYY[-MM[-DD]] or YYYY-MM-DD HH:MM[:SS[.fraction]]"
+            }
+            Self::TimestampSyntax { zoned: true } => {
+                "YYYY[-MM[-DD]] or YYYY-MM-DD HH:MM[:SS[.fraction]] with an optional Z or ±HH:MM"
+            }
+            Self::TimeSyntax => "a time written as HH:MM[:SS[.fraction]]",
+            Self::TimeOfDay => "a valid time of day",
+            Self::Offset => "an offset written as ±HH:MM",
+            Self::UnexpectedOffset => "a timestamp without a time zone offset for this column",
+            Self::MissingOffset => "a timestamp with an explicit Z or ±HH:MM offset",
+            Self::Fraction => "a fraction no finer than the column precision",
+            Self::ZonedFraction => "a zoned timestamp with at most microsecond precision",
+            Self::TimestampRange => "a timestamp within the column range",
+        })
+    }
 }
 
 /// Recursively unwrap dictionary encoding; dictionary is not a key/value Map.
@@ -176,6 +258,8 @@ pub fn filter_kind(data_type: &DataType) -> Option<FilterKind> {
         Boolean => FilterKind::Boolean,
         Date32 | Date64 => FilterKind::Date,
         Timestamp(_, _) => FilterKind::Timestamp,
+        Time32(TimeUnit::Second | TimeUnit::Millisecond)
+        | Time64(TimeUnit::Microsecond | TimeUnit::Nanosecond) => FilterKind::Time,
         _ => return None,
     })
 }

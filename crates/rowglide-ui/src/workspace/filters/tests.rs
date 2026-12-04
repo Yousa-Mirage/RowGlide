@@ -116,3 +116,60 @@ fn no_text_search_is_not_focused(cx: &mut TestAppContext) {
         })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Date, zoned timestamp and time-of-day columns are selectable; coarse literals parse
+/// to their typed values and each column shows its own format hint.
+#[gpui_kit::test]
+fn temporal_columns_accept_period_literals(cx: &mut TestAppContext) {
+    use arrow_schema::{DataType, Field, Schema, TimeUnit};
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.current_mut().source.schema = std::sync::Arc::new(Schema::new(vec![
+                    Field::new("day", DataType::Date32, true),
+                    Field::new(
+                        "created",
+                        DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
+                        true,
+                    ),
+                    Field::new("clock", DataType::Time64(TimeUnit::Microsecond), true),
+                ]));
+                this.current_mut().filters_open = true;
+                this.add_filter(window, cx);
+                let id = this.current().drafts.filters[0].id;
+                for (column, text, expected) in [
+                    (
+                        0,
+                        "2024-03",
+                        rowglide_core::FilterValue::Date("2024-03".into()),
+                    ),
+                    (
+                        1,
+                        "2024-01-31 23:59",
+                        rowglide_core::FilterValue::Timestamp("2024-01-31T23:59".into()),
+                    ),
+                    (2, "09:30", rowglide_core::FilterValue::Time("09:30".into())),
+                ] {
+                    this.edit_filter(0, id, Edit::Column(column), window, cx);
+                    let hint = super::value_hint(&this.current().drafts.filters[0].data_type);
+                    assert_ne!(hint, crate::i18n::tr!("filters.value"), "column {column}");
+                    let input = this.filter_editors[0].input.clone();
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                    let row = &mut this.current_mut().drafts.filters[0];
+                    row.value = text.into();
+                    assert_eq!(
+                        row.condition(),
+                        Ok(FilterCondition::Compare {
+                            column,
+                            op: CompareOp::Equals,
+                            value: expected,
+                        })
+                    );
+                }
+            });
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

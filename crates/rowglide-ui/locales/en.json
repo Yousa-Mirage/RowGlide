@@ -323,7 +323,8 @@
     "binary": "Binary",
     "struct": "Struct",
     "unsigned_integer": "UInt",
-    "float": "Float"
+    "float": "Float",
+    "time": "Time"
   },
   "metadata": {
     "name": "Column name",
@@ -370,8 +371,31 @@
     "bad_column": "Column %{column} is no longer available",
     "unsupported": "This column type is unsupported; use SQL",
     "bad_operator": "This operator is not supported by the column",
-    "bad_value": "Invalid value: %{detail}",
+    "bad_value": "Invalid value; expected %{detail}",
     "value_type": "The value type does not match the column",
-    "condition": "Filter %{index}: %{error}"
+    "condition": "Filter %{index}: %{error}",
+    "hint_date": "YYYY-MM-DD; YYYY-MM or YYYY means the whole month or year",
+    "hint_timestamp": "YYYY-MM-DD HH:mm[:ss]; a date alone means the whole day",
+    "hint_timestamp_zoned": "YYYY-MM-DD HH:mm[:ss] (UTC, optional ±HH:MM); a date alone means the whole day",
+    "hint_time": "HH:mm[:ss[.fraction]]; HH:mm means the whole minute",
+    "expect": {
+      "signed_integer": "a signed integer within the column range",
+      "unsigned_integer": "an unsigned integer within the column range",
+      "finite_number": "a finite number within the column range",
+      "boolean": "true or false",
+      "decimal": "an exact decimal within the column precision and scale",
+      "date_syntax": "a date written as YYYY, YYYY-MM or YYYY-MM-DD",
+      "calendar_date": "a date that exists in the calendar",
+      "timestamp_syntax": "YYYY[-MM[-DD]] or YYYY-MM-DD HH:mm[:ss[.fraction]]",
+      "timestamp_syntax_zoned": "YYYY[-MM[-DD]] or YYYY-MM-DD HH:mm[:ss[.fraction]], optionally followed by Z or ±HH:MM",
+      "time_syntax": "a time written as HH:mm[:ss[.fraction]]",
+      "time_of_day": "a time between 00:00 and 23:59:59",
+      "offset": "an offset written as ±HH:MM",
+      "unexpected_offset": "a time without an offset (this column has no time zone)",
+      "missing_offset": "a time with a Z or ±HH:MM offset (this column uses a regional time zone)",
+      "fraction": "no more fractional seconds than the column stores",
+      "zoned_fraction": "a zoned time with at most microsecond precision",
+      "timestamp_range": "a time within the column range"
+    }
   }
 }

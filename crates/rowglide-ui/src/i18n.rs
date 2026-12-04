@@ -169,6 +169,34 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
     }
 }
 
+/// Describe what a rejected filter literal should look like in the interface language.
+fn value_problem(problem: rowglide_core::ValueProblem) -> String {
+    use rowglide_core::ValueProblem;
+    match problem {
+        ValueProblem::SignedInteger => tr_string!("filters.expect.signed_integer"),
+        ValueProblem::UnsignedInteger => tr_string!("filters.expect.unsigned_integer"),
+        ValueProblem::FiniteNumber => tr_string!("filters.expect.finite_number"),
+        ValueProblem::Boolean => tr_string!("filters.expect.boolean"),
+        ValueProblem::Decimal => tr_string!("filters.expect.decimal"),
+        ValueProblem::DateSyntax => tr_string!("filters.expect.date_syntax"),
+        ValueProblem::CalendarDate => tr_string!("filters.expect.calendar_date"),
+        ValueProblem::TimestampSyntax { zoned: false } => {
+            tr_string!("filters.expect.timestamp_syntax")
+        }
+        ValueProblem::TimestampSyntax { zoned: true } => {
+            tr_string!("filters.expect.timestamp_syntax_zoned")
+        }
+        ValueProblem::TimeSyntax => tr_string!("filters.expect.time_syntax"),
+        ValueProblem::TimeOfDay => tr_string!("filters.expect.time_of_day"),
+        ValueProblem::Offset => tr_string!("filters.expect.offset"),
+        ValueProblem::UnexpectedOffset => tr_string!("filters.expect.unexpected_offset"),
+        ValueProblem::MissingOffset => tr_string!("filters.expect.missing_offset"),
+        ValueProblem::Fraction => tr_string!("filters.expect.fraction"),
+        ValueProblem::ZonedFraction => tr_string!("filters.expect.zoned_fraction"),
+        ValueProblem::TimestampRange => tr_string!("filters.expect.timestamp_range"),
+    }
+}
+
 /// Explain why a folder cannot be opened as one Parquet dataset.
 ///
 /// Relative part and folder paths are shown verbatim; a part failure keeps the
@@ -283,7 +311,9 @@ fn filter_error(error: &rowglide_core::FilterError) -> String {
         FilterError::Column(column) => tr_string!("filters.bad_column", column = column + 1),
         FilterError::UnsupportedType => tr_string!("filters.unsupported"),
         FilterError::Operator => tr_string!("filters.bad_operator"),
-        FilterError::Value(detail) => tr_string!("filters.bad_value", detail = detail),
+        FilterError::Value(problem) => {
+            tr_string!("filters.bad_value", detail = value_problem(*problem))
+        }
         FilterError::ValueType => tr_string!("filters.value_type"),
         FilterError::NoTextColumns => tr_string!("filters.no_text"),
         FilterError::Condition { index, source } => tr_string!(
@@ -466,6 +496,36 @@ mod tests {
         assert_eq!(short.chars().count(), super::BRIEF_CHARS);
         assert!(short.ends_with('…'));
         assert_eq!(super::brief(""), "");
+    }
+
+    /// Every filter literal expectation resolves to catalog text inside the value message.
+    #[test]
+    fn value_problems_have_translations() {
+        use rowglide_core::{FilterError, QueryError, ValueProblem};
+        for problem in [
+            ValueProblem::SignedInteger,
+            ValueProblem::UnsignedInteger,
+            ValueProblem::FiniteNumber,
+            ValueProblem::Boolean,
+            ValueProblem::Decimal,
+            ValueProblem::DateSyntax,
+            ValueProblem::CalendarDate,
+            ValueProblem::TimestampSyntax { zoned: false },
+            ValueProblem::TimestampSyntax { zoned: true },
+            ValueProblem::TimeSyntax,
+            ValueProblem::TimeOfDay,
+            ValueProblem::Offset,
+            ValueProblem::UnexpectedOffset,
+            ValueProblem::MissingOffset,
+            ValueProblem::Fraction,
+            ValueProblem::ZonedFraction,
+            ValueProblem::TimestampRange,
+        ] {
+            let detail = super::value_problem(problem);
+            assert!(!detail.starts_with("filters."), "{detail}");
+            let text = super::query_error(&QueryError::from(FilterError::Value(problem)));
+            assert!(text.contains(&detail) && !text.contains("%{"), "{text}");
+        }
     }
 
     /// Every structured request, budget and file failure resolves to catalog text, not a raw key.

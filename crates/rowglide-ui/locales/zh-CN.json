@@ -323,7 +323,8 @@
     "binary": "二进制",
     "struct": "结构体",
     "unsigned_integer": "非负整数",
-    "float": "浮点数"
+    "float": "浮点数",
+    "time": "时间"
   },
   "metadata": {
     "name": "列名",
@@ -370,8 +371,31 @@
     "bad_column": "第 %{column} 列已不可用",
     "unsupported": "不支持此字段类型，请使用 SQL",
     "bad_operator": "此字段不支持该操作符",
-    "bad_value": "无效的值：%{detail}",
+    "bad_value": "无效的值，应为%{detail}",
     "value_type": "值类型与字段不一致",
-    "condition": "第 %{index} 个条件：%{error}"
+    "condition": "第 %{index} 个条件：%{error}",
+    "hint_date": "YYYY-MM-DD；YYYY-MM、YYYY 表示整月、整年",
+    "hint_timestamp": "YYYY-MM-DD HH:mm[:ss]；只填日期表示整天",
+    "hint_timestamp_zoned": "YYYY-MM-DD HH:mm[:ss]（UTC，可加 ±HH:MM）；只填日期表示整天",
+    "hint_time": "HH:mm[:ss[.小数]]；HH:mm 表示整分钟",
+    "expect": {
+      "signed_integer": "列范围内的整数",
+      "unsigned_integer": "列范围内的非负整数",
+      "finite_number": "列范围内的有限数字",
+      "boolean": "true 或 false",
+      "decimal": "符合列精度和小数位数的精确小数",
+      "date_syntax": "YYYY、YYYY-MM 或 YYYY-MM-DD 格式的日期",
+      "calendar_date": "日历上存在的日期",
+      "timestamp_syntax": "YYYY[-MM[-DD]] 或 YYYY-MM-DD HH:mm[:ss[.小数]] 格式的时间",
+      "timestamp_syntax_zoned": "YYYY[-MM[-DD]] 或 YYYY-MM-DD HH:mm[:ss[.小数]] 格式的时间，时间后可加 Z 或 ±HH:MM",
+      "time_syntax": "HH:mm[:ss[.小数]] 格式的时刻",
+      "time_of_day": "00:00 到 23:59:59 之间的时刻",
+      "offset": "±HH:MM 格式的时区偏移",
+      "unexpected_offset": "不带时区偏移的时间（此列没有时区）",
+      "missing_offset": "带 Z 或 ±HH:MM 偏移的时间（此列使用地区时区）",
+      "fraction": "不超过列精度的小数秒",
+      "zoned_fraction": "最多精确到微秒的带时区时间",
+      "timestamp_range": "此列可表示范围内的时间"
+    }
   }
 }
