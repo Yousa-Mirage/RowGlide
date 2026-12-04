@@ -159,9 +159,9 @@ pub enum DatasetError {
 
 /// Recognized reason a file could not be read as the format its extension names.
 ///
-/// Classified while opening or reloading a file so presentation layers can explain the
-/// cause without showing engine diagnostics. Unrecognized failures keep their original
-/// `QueryError` variant instead.
+/// Classified while opening, reloading or querying a file so presentation layers can
+/// explain the cause without showing engine diagnostics. Unrecognized failures keep
+/// their original `QueryError` variant instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileProblem {
     /// The path does not exist (anymore).
@@ -174,24 +174,53 @@ pub enum FileProblem {
     Encrypted,
     /// The Parquet footer metadata could not be decoded.
     CorruptParquet,
+    /// A Parquet data page could not be decompressed or decoded while reading rows,
+    /// although the footer is valid.
+    CorruptData,
     /// The CSV file is not UTF-8 encoded (for example GBK or UTF-16).
     NotUtf8,
     /// The CSV delimiter, quoting or row structure could not be detected.
     CsvLayout,
+    /// CSV row `line` (1-based, counting the header) has a different number of fields
+    /// than the detected columns; found after the inference sample.
+    CsvColumns {
+        /// File line reported by the reader.
+        line: u64,
+    },
+    /// A value on CSV `line` cannot be converted to the column type inferred from the
+    /// sampled rows.
+    CsvValue {
+        /// File line reported by the reader.
+        line: u64,
+    },
+    /// CSV `line` cannot be parsed for another reason, such as broken quoting.
+    CsvRow {
+        /// File line reported by the reader.
+        line: u64,
+    },
 }
 
 impl std::fmt::Display for FileProblem {
     /// Write a short, locale-neutral English description of the problem.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NotFound => "File not found",
-            Self::PermissionDenied => "Permission denied",
-            Self::NotParquet => "Not a valid Parquet file, or the file is incomplete",
-            Self::Encrypted => "Encrypted Parquet files are not supported",
-            Self::CorruptParquet => "Parquet metadata is corrupt",
-            Self::NotUtf8 => "CSV file is not UTF-8 encoded",
-            Self::CsvLayout => "Cannot detect the CSV structure",
-        })
+        match self {
+            Self::NotFound => f.write_str("File not found"),
+            Self::PermissionDenied => f.write_str("Permission denied"),
+            Self::NotParquet => f.write_str("Not a valid Parquet file, or the file is incomplete"),
+            Self::Encrypted => f.write_str("Encrypted Parquet files are not supported"),
+            Self::CorruptParquet => f.write_str("Parquet metadata is corrupt"),
+            Self::CorruptData => f.write_str("Parquet data is damaged"),
+            Self::NotUtf8 => f.write_str("CSV file is not UTF-8 encoded"),
+            Self::CsvLayout => f.write_str("Cannot detect the CSV structure"),
+            Self::CsvColumns { line } => {
+                write!(f, "CSV line {line} has a different number of columns")
+            }
+            Self::CsvValue { line } => write!(
+                f,
+                "CSV line {line} has a value that does not match its column type"
+            ),
+            Self::CsvRow { line } => write!(f, "CSV line {line} cannot be parsed"),
+        }
     }
 }
 

@@ -174,7 +174,9 @@ impl Drop for Cursor {
 ///
 /// A capacity-one channel provides backpressure between production and consumption.
 /// Returns an owned cursor only after schema arrival; thread creation, cancellation
-/// and startup failures propagate after cleanup. The caller must run in background
+/// and startup failures propagate after cleanup. Engine failures at any point of the
+/// stream are classified as scan-time file problems (damaged Parquet pages, bad CSV
+/// rows) and attributed to their dataset part when recognized. The caller must run in background
 /// because waiting for schema and dropping a failed cursor can block.
 pub(super) fn start(
     file: FileSource,
@@ -185,6 +187,8 @@ pub(super) fn start(
 ) -> Result<Box<dyn BatchCursor>, QueryError> {
     let (sender, receiver) = async_channel::bounded(1);
     let token = cancel.clone();
+    // Kept to name damaged data and the failing part after `produce` consumed `file`.
+    let (target, format) = (file.target.clone(), file.info.format);
     let worker = thread::Builder::new()
         .name("duckdb-query".into())
         .spawn(move || {
@@ -192,7 +196,7 @@ pub(super) fn start(
                 let error = if token.check().is_err() {
                     QueryError::Cancelled
                 } else {
-                    error
+                    engine::classify(error, &target, format, engine::Stage::Scan)
                 };
                 let _ = futures_lite::future::block_on(sender.send(Message::Error(error)));
             }

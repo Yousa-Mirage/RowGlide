@@ -464,3 +464,108 @@ fn bad_files_report_classified_problems() -> Result<(), Box<dyn Error>> {
     assert!(source.to_string().contains("too small"));
     Ok(())
 }
+
+/// Read every row of `path` through Browse, or run `sql` against it, and return the
+/// classified scan failure. Opening must succeed: these files are only damaged in
+/// data that inspection does not read.
+fn scan_error(
+    backend: &DuckDbBackend,
+    path: &std::path::Path,
+    sql: Option<&str>,
+) -> Result<QueryError, Box<dyn Error>> {
+    let source = backend.open(path, Cancellation::default())?;
+    let query = match sql {
+        Some(text) => Query::sql(source.id, text),
+        None => Query::Browse(BrowseQuery {
+            source: source.id,
+            limit: None,
+            ..BrowseQuery::default()
+        }),
+    };
+    // Drain the cursor: a bounded preview could stop before the damaged rows.
+    let drain = || -> Result<(), QueryError> {
+        let mut cursor = backend.query(query, Cancellation::default())?;
+        while cursor.next_batch()?.is_some() {}
+        Ok(())
+    };
+    match drain() {
+        Ok(()) => Err(format!("{} read without error", path.display()).into()),
+        Err(error) => Ok(error),
+    }
+}
+
+/// Damage found only while reading rows is classified like open-time problems: broken
+/// Parquet pages, late CSV rows with extra fields or mistyped values, and the failing
+/// dataset part. User SQL mistakes keep their raw engine error.
+#[test]
+fn scan_failures_report_classified_problems() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let good = temp.path().join("good.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT range AS id, 'value ' || range AS s FROM range(200000)) TO ? (FORMAT parquet)",
+        [good.to_string_lossy().as_ref()],
+    )?;
+    // Overwrite data pages but keep the footer, so the file still opens.
+    let mut bytes = fs::read(&good)?;
+    let len = bytes.len();
+    bytes[len / 10..len / 2].fill(0);
+    let damaged = temp.path().join("damaged.parquet");
+    fs::write(&damaged, &bytes)?;
+    for sql in [None, Some("SELECT sum(length(s)) FROM current_file")] {
+        let error = scan_error(&backend, &damaged, sql)?;
+        assert!(
+            matches!(
+                error,
+                QueryError::Unreadable {
+                    problem: FileProblem::CorruptData,
+                    ..
+                }
+            ),
+            "{sql:?}: {error:?}"
+        );
+    }
+    let error = scan_error(&backend, &good, Some("SELECT missing FROM current_file"))?;
+    assert!(matches!(error, QueryError::Engine(_)), "{error:?}");
+
+    let dataset = temp.path().join("dataset");
+    fs::create_dir(&dataset)?;
+    fs::copy(&good, dataset.join("part-0.parquet"))?;
+    fs::copy(&damaged, dataset.join("part-1.parquet"))?;
+    let error = scan_error(&backend, &dataset, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Dataset(rowglide_core::DatasetError::Part { part, source })
+                if part == std::path::Path::new("part-1.parquet")
+                    && matches!(**source, QueryError::Unreadable { problem: FileProblem::CorruptData, .. })
+        ),
+        "{error:?}"
+    );
+
+    // Rows beyond the 20,480-row inference sample; the header is line 1.
+    let rows = (0..30_000)
+        .map(|i| format!("{i},x{i}\n"))
+        .collect::<String>();
+    for (name, bad, expected) in [
+        (
+            "columns.csv",
+            "1,2,3\n",
+            FileProblem::CsvColumns { line: 30_002 },
+        ),
+        (
+            "value.csv",
+            "oops,y\n",
+            FileProblem::CsvValue { line: 30_002 },
+        ),
+    ] {
+        let path = temp.path().join(name);
+        fs::write(&path, format!("id,name\n{rows}{bad}"))?;
+        let error = scan_error(&backend, &path, None)?;
+        assert!(
+            matches!(&error, QueryError::Unreadable { problem, .. } if *problem == expected),
+            "{name}: {error:?}"
+        );
+    }
+    Ok(())
+}

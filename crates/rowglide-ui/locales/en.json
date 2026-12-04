@@ -250,8 +250,12 @@
       "not_parquet": "Not a valid Parquet file, or the file is incomplete",
       "encrypted": "Encrypted Parquet files are not supported",
       "corrupt_parquet": "The Parquet metadata is corrupt and cannot be read",
+      "corrupt_data": "Parquet data is damaged and cannot be read",
       "not_utf8": "The CSV file is not UTF-8 encoded (e.g. GBK); convert it to UTF-8 first",
-      "csv_layout": "Cannot detect the CSV delimiter or structure; the file may not be a text CSV"
+      "csv_layout": "Cannot detect the CSV delimiter or structure; the file may not be a text CSV",
+      "csv_columns": "CSV line %{line} has a different number of columns than the other rows",
+      "csv_value": "A value on CSV line %{line} does not match the column type inferred from earlier rows",
+      "csv_row": "CSV line %{line} cannot be parsed; a quote may be unclosed"
     },
     "close_file": "Cannot close file: %{error}",
     "picker": "Cannot open file picker: %{error}",

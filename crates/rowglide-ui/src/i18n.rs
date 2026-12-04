@@ -155,8 +155,12 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
         FileProblem::NotParquet => tr_string!("errors.file.not_parquet"),
         FileProblem::Encrypted => tr_string!("errors.file.encrypted"),
         FileProblem::CorruptParquet => tr_string!("errors.file.corrupt_parquet"),
+        FileProblem::CorruptData => tr_string!("errors.file.corrupt_data"),
         FileProblem::NotUtf8 => tr_string!("errors.file.not_utf8"),
         FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
+        FileProblem::CsvColumns { line } => tr_string!("errors.file.csv_columns", line = line),
+        FileProblem::CsvValue { line } => tr_string!("errors.file.csv_value", line = line),
+        FileProblem::CsvRow { line } => tr_string!("errors.file.csv_row", line = line),
     }
 }
 
@@ -509,8 +513,12 @@ mod tests {
             FileProblem::NotParquet,
             FileProblem::Encrypted,
             FileProblem::CorruptParquet,
+            FileProblem::CorruptData,
             FileProblem::NotUtf8,
             FileProblem::CsvLayout,
+            FileProblem::CsvColumns { line: 30_002 },
+            FileProblem::CsvValue { line: 30_002 },
+            FileProblem::CsvRow { line: 30_002 },
         ] {
             let text = super::query_error(&QueryError::Unreadable {
                 problem,
@@ -520,6 +528,15 @@ mod tests {
                 !text.starts_with("errors.") && !text.contains("raw"),
                 "{text}"
             );
+            // Row-level CSV problems name the reported line.
+            if matches!(
+                problem,
+                FileProblem::CsvColumns { .. }
+                    | FileProblem::CsvValue { .. }
+                    | FileProblem::CsvRow { .. }
+            ) {
+                assert!(text.contains("30002"), "{text}");
+            }
         }
         for error in [
             DatasetError::NoParquetFiles,

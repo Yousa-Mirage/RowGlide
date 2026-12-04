@@ -463,19 +463,38 @@ fn read_schema(
         let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
         Ok(statement.stream_arrow([])?.get_schema())
     };
-    read().map_err(|error| classify(error, target, format))
+    read().map_err(|error| classify(error, target, format, Stage::Inspect))
+}
+
+/// What the engine was doing when it failed, which decides what an ambiguous
+/// diagnostic means.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stage {
+    /// Opening or reloading: only footers, schemas and the CSV sample have been read.
+    Inspect,
+    /// Running a Browse or SQL query: data pages and every CSV row are read. The
+    /// footer passed inspection and the source is unchanged, so a bare decoding
+    /// failure here concerns data pages.
+    Scan,
 }
 
 /// Name the cause of an engine failure and, for datasets, the part it occurred in.
 ///
-/// Only `QueryError::Engine` is reclassified; the part is found by its absolute path in
-/// the engine message (the longest match wins) and reported relative to the folder.
-fn classify(error: QueryError, target: &Target, format: SourceFormat) -> QueryError {
+/// Only `QueryError::Engine` is reclassified, using `stage` to interpret ambiguous
+/// messages; the part is found by its absolute path in the engine message (the longest
+/// match wins) and reported relative to the folder. Unrecognized messages keep the raw
+/// engine error, so SQL mistakes in user queries pass through unchanged.
+pub(super) fn classify(
+    error: QueryError,
+    target: &Target,
+    format: SourceFormat,
+    stage: Stage,
+) -> QueryError {
     let QueryError::Engine(source) = error else {
         return error;
     };
     let message = source.to_string();
-    let error = match file_problem(&message, format) {
+    let error = match file_problem(&message, format, stage) {
         Some(problem) => QueryError::Unreadable { problem, source },
         None => QueryError::Engine(source),
     };
@@ -580,14 +599,28 @@ fn check_schemas(conn: &Connection, parts: &Parts) -> Result<(), QueryError> {
     }
 }
 
-/// Recognize a DuckDB reader diagnostic for a file of `format`.
+/// Recognize a DuckDB reader diagnostic for a file of `format` raised during `stage`.
 ///
 /// Matches only the stable leading message DuckDB emits for each condition; any other
-/// text returns `None` so the caller keeps the raw engine error.
-fn file_problem(message: &str, format: SourceFormat) -> Option<FileProblem> {
+/// text returns `None` so the caller keeps the raw engine error. DuckDB reports a bare
+/// "Invalid Error" for damaged Thrift structures: footers while inspecting, page headers
+/// while scanning.
+fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<FileProblem> {
     let first = message.lines().next().unwrap_or_default();
     if first.contains("Permission denied") {
         return Some(FileProblem::PermissionDenied);
+    }
+    if format == SourceFormat::Csv
+        && !message.contains("not utf-8 encoded")
+        && let Some(line) = csv_line(first)
+    {
+        return Some(if message.contains("Expected Number of Columns") {
+            FileProblem::CsvColumns { line }
+        } else if first.starts_with("Conversion Error:") {
+            FileProblem::CsvValue { line }
+        } else {
+            FileProblem::CsvRow { line }
+        });
     }
     match format {
         SourceFormat::Parquet if first.contains("is encrypted") => Some(FileProblem::Encrypted),
@@ -597,16 +630,34 @@ fn file_problem(message: &str, format: SourceFormat) -> Option<FileProblem> {
         {
             Some(FileProblem::NotParquet)
         }
-        // Thrift decoding of a damaged footer reports a bare "Invalid Error".
-        SourceFormat::Parquet if first.starts_with("Invalid Error:") => {
-            Some(FileProblem::CorruptParquet)
+        // Compressed pages report "<codec> decompression failure" (case varies by codec);
+        // checksum and size checks report "Data Corruption Error".
+        SourceFormat::Parquet
+            if first.to_ascii_lowercase().contains("decompression failure")
+                || first.starts_with("Data Corruption Error:")
+                || first.contains("Invalid string encoding found in Parquet file") =>
+        {
+            Some(FileProblem::CorruptData)
         }
+        SourceFormat::Parquet if first.starts_with("Invalid Error:") => Some(match stage {
+            Stage::Inspect => FileProblem::CorruptParquet,
+            Stage::Scan => FileProblem::CorruptData,
+        }),
         SourceFormat::Csv if message.contains("not utf-8 encoded") => Some(FileProblem::NotUtf8),
         SourceFormat::Csv if first.contains("Error when sniffing file") => {
             Some(FileProblem::CsvLayout)
         }
         _ => None,
     }
+}
+
+/// Extract the 1-based line number from a DuckDB "CSV Error on Line: N" diagnostic.
+fn csv_line(first: &str) -> Option<u64> {
+    let (_, rest) = first.split_once("CSV Error on Line: ")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .map_or(rest, |end| &rest[..end]);
+    digits.parse().ok()
 }
 
 /// Await FIFO engine admission or cancellation without opening a connection while queued.
@@ -927,5 +978,84 @@ mod admission_tests {
         drop(futures_lite::future::block_on(second)?);
         assert_eq!(gate.available_permits(), 1);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stage, csv_line, file_problem};
+    use crate::{FileProblem, SourceFormat};
+
+    /// Scan-time diagnostics captured from DuckDB map to stable problems; a bare
+    /// "Invalid Error" means a damaged footer only while inspecting.
+    #[test]
+    fn diagnostics_map_to_problems_by_stage() {
+        let parquet = |message, stage| file_problem(message, SourceFormat::Parquet, stage);
+        for message in [
+            "Invalid Input Error: Failed to read file \"a.parquet\": Snappy decompression failure",
+            "Invalid Input Error: Failed to read file \"a.parquet\": ZSTD Decompression failure",
+            "Data Corruption Error: Failed to read file \"a.parquet\": GZIP uncompressed data size mismatch",
+            "Invalid Input Error: Invalid string encoding found in Parquet file \"a.parquet\": value is not valid UTF8!",
+        ] {
+            assert_eq!(
+                parquet(message, Stage::Scan),
+                Some(FileProblem::CorruptData),
+                "{message}"
+            );
+        }
+        let bare = "Invalid Error: Out of buffer";
+        assert_eq!(parquet(bare, Stage::Scan), Some(FileProblem::CorruptData));
+        assert_eq!(
+            parquet(bare, Stage::Inspect),
+            Some(FileProblem::CorruptParquet)
+        );
+
+        let csv = |message| file_problem(message, SourceFormat::Csv, Stage::Scan);
+        assert_eq!(
+            csv(
+                "Invalid Input Error: CSV Error on Line: 7\nOriginal Line: 1,2,3\nExpected Number of Columns: 2 Found: 3"
+            ),
+            Some(FileProblem::CsvColumns { line: 7 })
+        );
+        assert_eq!(
+            csv(
+                "Conversion Error: CSV Error on Line: 8\nOriginal Line: oops,y\nError when converting column \"a\"."
+            ),
+            Some(FileProblem::CsvValue { line: 8 })
+        );
+        assert_eq!(
+            csv("Invalid Input Error: CSV Error on Line: 9\nValue with unterminated quote found."),
+            Some(FileProblem::CsvRow { line: 9 })
+        );
+        assert_eq!(
+            csv(
+                "Invalid Input Error: CSV Error on Line: 10\nInvalid unicode (byte sequence mismatch) detected. This file is not utf-8 encoded."
+            ),
+            Some(FileProblem::NotUtf8)
+        );
+        // User SQL mistakes are not file problems.
+        assert_eq!(
+            parquet(
+                "Binder Error: Referenced column \"x\" not found in FROM clause!",
+                Stage::Scan
+            ),
+            None
+        );
+        assert_eq!(
+            csv("Conversion Error: Could not convert string 'a' to INT32"),
+            None
+        );
+    }
+
+    /// Line numbers are read from the leading digits after the marker only.
+    #[test]
+    fn csv_line_reads_reported_number() {
+        assert_eq!(
+            csv_line("Invalid Input Error: CSV Error on Line: 50002"),
+            Some(50002)
+        );
+        assert_eq!(csv_line("CSV Error on Line: 12 (approx)"), Some(12));
+        assert_eq!(csv_line("CSV Error on Line: unknown"), None);
+        assert_eq!(csv_line("Binder Error: x"), None);
     }
 }

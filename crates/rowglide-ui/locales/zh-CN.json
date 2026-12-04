@@ -250,8 +250,12 @@
       "not_parquet": "不是有效的 Parquet 文件，或文件不完整",
       "encrypted": "暂不支持加密的 Parquet 文件",
       "corrupt_parquet": "Parquet 元数据已损坏，无法读取",
+      "corrupt_data": "Parquet 数据已损坏，无法读取这部分数据",
       "not_utf8": "CSV 文件不是 UTF-8 编码（例如 GBK），请先转换为 UTF-8",
-      "csv_layout": "无法识别 CSV 的分隔符或结构，文件可能不是文本 CSV"
+      "csv_layout": "无法识别 CSV 的分隔符或结构，文件可能不是文本 CSV",
+      "csv_columns": "CSV 第 %{line} 行的列数与其他行不一致",
+      "csv_value": "CSV 第 %{line} 行的值与按前面各行推断的列类型不符",
+      "csv_row": "CSV 第 %{line} 行无法解析，可能有未闭合的引号"
     },
     "close_file": "无法关闭文件：%{error}",
     "picker": "无法打开文件选择器：%{error}",
