@@ -6512,6 +6512,7 @@ dependencies = [
  "arrow-array",
  "arrow-cast",
  "arrow-schema",
+ "chrono",
  "futures-lite",
  "gpui-kit",
  "lsp-types",

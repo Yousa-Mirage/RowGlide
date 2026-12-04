@@ -173,3 +173,129 @@ fn temporal_columns_accept_period_literals(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Leading dates are recognized only in full `YYYY-MM[-DD]` form; impossible days fall
+/// back to their month, and a picked day keeps a timestamp's typed time of day.
+#[test]
+fn day_picker_reads_and_replaces_leading_dates() {
+    use super::{Leading, leading_date, with_day};
+    use chrono::NaiveDate;
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let day = NaiveDate::from_ymd_opt(2024, 3, 15).ok_or("date")?;
+        assert_eq!(leading_date(" 2024-03-15 10:00"), Some(Leading::Day(day)));
+        assert_eq!(leading_date("2024-02-30"), Some(Leading::Month(2024, 2)));
+        assert_eq!(leading_date("2024-03"), Some(Leading::Month(2024, 3)));
+        for text in [
+            "",
+            "2024",
+            "2024-13",
+            "0000-01-01",
+            "24-03-15",
+            "2024/03/15",
+        ] {
+            assert_eq!(leading_date(text), None, "{text:?}");
+        }
+        assert_eq!(with_day("", day), "2024-03-15");
+        assert_eq!(with_day("2024", day), "2024-03-15");
+        assert_eq!(
+            with_day("2023-01-02 23:59:59Z", day),
+            "2024-03-15 23:59:59Z"
+        );
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Date and timestamp rows get a calendar; opening it follows the typed literal, and a
+/// chosen day fills the draft, closes the popover and leaves the query unapplied.
+#[gpui_kit::test]
+fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
+    use arrow_schema::{DataType, Field, Schema, TimeUnit};
+    use chrono::NaiveDate;
+    use gpui_kit::component::calendar::Date;
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        let id = cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.current_mut().source.schema = std::sync::Arc::new(Schema::new(vec![
+                    Field::new("day", DataType::Date32, true),
+                    Field::new("at", DataType::Timestamp(TimeUnit::Microsecond, None), true),
+                    Field::new("clock", DataType::Time64(TimeUnit::Microsecond), true),
+                ]));
+                this.current_mut().filters_open = true;
+                this.add_filter(window, cx);
+                let id = this.current().drafts.filters[0].id;
+                this.edit_filter(0, id, Edit::Column(2), window, cx);
+                assert!(this.filter_editors[0].picker.is_none());
+                this.edit_filter(0, id, Edit::Column(0), window, cx);
+                let input = this.filter_editors[0].input.clone();
+                input.update(cx, |input, cx| input.set_value("2024-03", window, cx));
+                id
+            })
+        })?;
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("filter-calendar-button", id), cx);
+        })?;
+        let calendar = cx.update_window(handle, |_, _, cx| {
+            let editor = &view.read(cx).filter_editors[0];
+            let picker = editor.picker.as_ref().ok_or("picker")?;
+            assert!(picker.open);
+            let calendar = picker.calendar.read(cx);
+            assert_eq!(
+                (calendar.current_year(), calendar.current_month()),
+                (2024, 3)
+            );
+            assert_eq!(calendar.date(), Date::Single(None));
+            Ok::<_, &str>(picker.calendar.clone())
+        })??;
+        let day = NaiveDate::from_ymd_opt(2024, 3, 15).ok_or("date")?;
+        cx.update_window(handle, |_, _, cx| {
+            calendar.update(cx, |calendar, cx| calendar.activate_date(day, cx));
+        })?;
+        cx.update_window(handle, |_, window, cx| {
+            let this = view.read(cx);
+            assert_eq!(this.filter_drafts(cx)[0].value, "2024-03-15");
+            assert!(
+                this.filter_editors[0]
+                    .picker
+                    .as_ref()
+                    .is_some_and(|p| !p.open)
+            );
+            assert!(
+                this.filter_editors[0]
+                    .input
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+            assert!(this.current().browse.filters.is_empty());
+        })?;
+        // A timestamp keeps its typed time; reopening selects the current day.
+        let calendar = cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.edit_filter(0, id, Edit::Column(1), window, cx);
+                let input = this.filter_editors[0].input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_value("2024-01-31 23:59", window, cx)
+                });
+                this.set_day_picker(id, true, cx);
+                let picker = this.filter_editors[0].picker.as_ref().ok_or("picker")?;
+                let selected = NaiveDate::from_ymd_opt(2024, 1, 31).ok_or("date")?;
+                assert_eq!(
+                    picker.calendar.read(cx).date(),
+                    Date::Single(Some(selected))
+                );
+                Ok::<_, &str>(picker.calendar.clone())
+            })
+        })??;
+        let next = NaiveDate::from_ymd_opt(2024, 2, 1).ok_or("date")?;
+        cx.update_window(handle, |_, _, cx| {
+            calendar.update(cx, |calendar, cx| calendar.activate_date(next, cx));
+        })?;
+        cx.update_window(handle, |_, _, cx| {
+            assert_eq!(view.read(cx).filter_drafts(cx)[0].value, "2024-02-01 23:59");
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

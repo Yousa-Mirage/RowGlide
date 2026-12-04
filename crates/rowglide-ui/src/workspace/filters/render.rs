@@ -1,6 +1,6 @@
 //! Compact filter panel layout using the existing GPUI Kit controls.
 
-use super::{Edit, operator_label};
+use super::{DayPicker, Edit, operator_label};
 use crate::{
     cells,
     i18n::{tr, tr_string},
@@ -9,8 +9,10 @@ use crate::{
 use gpui_kit::component::{
     ActiveTheme, Disableable, IconName, Sizable,
     button::{Button, ButtonVariants},
+    calendar::Calendar,
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
+    popover::Popover,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -287,12 +289,17 @@ impl Workspace {
                         }),
                 );
             } else if let Some(editor) = self.filter_editors.iter().find(|editor| editor.id == id) {
-                value = value.child(
-                    Input::new(&editor.input)
-                        .small()
-                        .aria_label(tr!("filters.value"))
-                        .disabled(blocked),
+                value = value.flex().items_center().gap_1().child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&editor.input)
+                            .small()
+                            .aria_label(tr!("filters.value"))
+                            .disabled(blocked),
+                    ),
                 );
+                if let Some(picker) = &editor.picker {
+                    value = value.child(self.render_day_picker(id, picker, blocked, cx));
+                }
             }
         }
         div()
@@ -323,5 +330,40 @@ impl Workspace {
                     })),
             )
             .into_any_element()
+    }
+
+    /// Calendar button for row `id`, opening gpui-kit's day calendar in a right-aligned
+    /// popover. Blocked rows keep it closed and disabled; open state lives in `picker`.
+    fn render_day_picker(
+        &self,
+        id: usize,
+        picker: &DayPicker,
+        blocked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let weak = cx.entity().downgrade();
+        let calendar = picker.calendar.clone();
+        Popover::new(("filter-calendar", id))
+            .anchor(Anchor::TopRight)
+            .open(picker.open && !blocked)
+            .on_open_change(move |open, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.set_day_picker(id, *open, cx));
+            })
+            .trigger(
+                Button::new(("filter-calendar-button", id))
+                    .small()
+                    .ghost()
+                    .icon(IconName::Calendar)
+                    .accessibility_label(tr!("filters.pick_day"))
+                    .tooltip(tr!("filters.pick_day"))
+                    .disabled(blocked),
+            )
+            .content(move |_, _, _| {
+                Calendar::new(&calendar)
+                    .border_0()
+                    .rounded_none()
+                    .p_0()
+                    .w(px(224.))
+            })
     }
 }

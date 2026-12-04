@@ -378,6 +378,7 @@
     "hint_timestamp": "YYYY-MM-DD HH:mm[:ss]; a date alone means the whole day",
     "hint_timestamp_zoned": "YYYY-MM-DD HH:mm[:ss] (UTC, optional ±HH:MM); a date alone means the whole day",
     "hint_time": "HH:mm[:ss[.fraction]]; HH:mm means the whole minute",
+    "pick_day": "Pick a day from the calendar",
     "expect": {
       "signed_integer": "a signed integer within the column range",
       "unsigned_integer": "an unsigned integer within the column range",

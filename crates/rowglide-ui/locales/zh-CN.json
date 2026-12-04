@@ -378,6 +378,7 @@
     "hint_timestamp": "YYYY-MM-DD HH:mm[:ss]；只填日期表示整天",
     "hint_timestamp_zoned": "YYYY-MM-DD HH:mm[:ss]（UTC，可加 ±HH:MM）；只填日期表示整天",
     "hint_time": "HH:mm[:ss[.小数]]；HH:mm 表示整分钟",
+    "pick_day": "从日历选择日期",
     "expect": {
       "signed_integer": "列范围内的整数",
       "unsigned_integer": "列范围内的非负整数",

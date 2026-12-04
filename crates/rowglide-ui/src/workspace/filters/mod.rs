@@ -9,6 +9,8 @@ use super::{
     state::{BrowseDraft, FilterDraft},
 };
 use crate::i18n::{tr, tr_string};
+use chrono::NaiveDate;
+use gpui_kit::component::calendar::{CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use rowglide_core::{CompareOp, FilterCondition, FilterKind, filter_kind, filter_operators};
@@ -19,8 +21,30 @@ pub(super) struct FilterEditor {
     id: usize,
     /// Raw literal input; numeric parsing happens only on Apply.
     input: Entity<InputState>,
+    /// Popup day picker for date and timestamp columns; `None` for every other kind.
+    picker: Option<DayPicker>,
     /// Writes input changes back into the owning tab's draft.
     _subscription: Subscription,
+}
+
+/// Popup calendar that writes one chosen day into a temporal value input.
+/// It only edits the raw draft text; whole years and months are still typed by hand.
+struct DayPicker {
+    /// gpui-kit calendar shown in the popover; synchronized from the input when opened.
+    calendar: Entity<CalendarState>,
+    /// Whether the popover is shown; controlled so that choosing a day closes it.
+    open: bool,
+    /// Writes the selected day into the input; dropped together with the editor.
+    _subscription: Subscription,
+}
+
+/// Leading calendar position recognized in a draft literal when the picker opens.
+#[derive(Debug, PartialEq, Eq)]
+enum Leading {
+    /// `YYYY-MM-DD`: a valid day that the calendar selects.
+    Day(NaiveDate),
+    /// `YYYY-MM` without a valid day: the month the calendar shows, nothing selected.
+    Month(i32, u8),
 }
 
 /// One bounded menu selection, applied only to its captured source and row identity.
@@ -108,12 +132,94 @@ impl Workspace {
                     cx.notify();
                 }
             });
+            let picker = matches!(
+                filter_kind(&row.data_type),
+                Some(FilterKind::Date | FilterKind::Timestamp)
+            )
+            .then(|| Self::day_picker(id, &input, window, cx));
             self.filter_editors.push(FilterEditor {
                 id,
                 input,
+                picker,
                 _subscription: subscription,
             });
         }
+    }
+
+    /// Create the calendar for row `id`. Choosing a day replaces the input's leading date
+    /// (keeping any typed time of day), closes the popover and returns focus to the input;
+    /// it edits the draft only and never applies the filter.
+    fn day_picker(
+        id: usize,
+        input: &Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DayPicker {
+        let calendar = cx.new(|cx| CalendarState::new(window, cx));
+        let input = input.clone();
+        let subscription = cx.subscribe_in(
+            &calendar,
+            window,
+            move |this, _, event: &CalendarEvent, window, cx| {
+                let CalendarEvent::Selected(Date::Single(Some(day))) = event else {
+                    return;
+                };
+                let text = with_day(&input.read(cx).value(), *day);
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+                input.focus_handle(cx).focus(window, cx);
+                if let Some(picker) = this
+                    .filter_editors
+                    .iter_mut()
+                    .find(|editor| editor.id == id)
+                    .and_then(|editor| editor.picker.as_mut())
+                {
+                    picker.open = false;
+                }
+                cx.notify();
+            },
+        );
+        DayPicker {
+            calendar,
+            open: false,
+            _subscription: subscription,
+        }
+    }
+
+    /// Show or hide row `id`'s calendar. Opening selects the day the input starts with,
+    /// or shows its `YYYY-MM` month; otherwise the calendar keeps its last month.
+    /// Rows without a picker and stale row IDs are ignored.
+    fn set_day_picker(&mut self, id: usize, open: bool, cx: &mut Context<Self>) {
+        let Some(editor) = self
+            .filter_editors
+            .iter_mut()
+            .find(|editor| editor.id == id)
+        else {
+            return;
+        };
+        let text = editor.input.read(cx).value().to_string();
+        let Some(picker) = editor.picker.as_mut() else {
+            return;
+        };
+        picker.open = open;
+        if open {
+            picker.calendar.update(cx, |calendar, cx| {
+                match leading_date(&text) {
+                    Some(Leading::Day(day)) => {
+                        calendar.apply_date(Date::Single(Some(day)));
+                    }
+                    Some(Leading::Month(year, month)) => {
+                        calendar.apply_date(Date::Single(None));
+                        calendar.select_year(year);
+                        calendar.select_month(month);
+                    }
+                    None => {
+                        calendar.apply_date(Date::Single(None));
+                    }
+                }
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     /// Add a condition using the first supported source column without a fixed count limit.
@@ -324,4 +430,45 @@ fn value_hint(data_type: &arrow_schema::DataType) -> SharedString {
         DataType::Time32(_) | DataType::Time64(_) => tr!("filters.hint_time"),
         _ => tr!("filters.value"),
     }
+}
+
+/// Recognize a leading `YYYY-MM-DD` or `YYYY-MM` in a draft literal, ignoring leading
+/// whitespace. Years start at 1 and months are 1-12; a day that does not exist in its
+/// month falls back to the month. Anything else, including a bare year, yields `None`.
+fn leading_date(text: &str) -> Option<Leading> {
+    let text = text.trim_start();
+    let number = |range: std::ops::Range<usize>| {
+        text.get(range)
+            .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|digits| digits.parse::<u32>().ok())
+    };
+    let dash = |index: usize| text.as_bytes().get(index) == Some(&b'-');
+    let year = number(0..4)
+        .and_then(|year| i32::try_from(year).ok())
+        .filter(|year| *year >= 1)?;
+    let month = dash(4)
+        .then(|| number(5..7))
+        .flatten()
+        .filter(|month| (1..=12).contains(month))?;
+    let day = dash(7)
+        .then(|| number(8..10))
+        .flatten()
+        .and_then(|day| NaiveDate::from_ymd_opt(year, month, day));
+    match day {
+        Some(day) => Some(Leading::Day(day)),
+        None => u8::try_from(month)
+            .ok()
+            .map(|month| Leading::Month(year, month)),
+    }
+}
+
+/// Replace the literal's leading `YYYY-MM-DD` with `day`, keeping whatever follows it
+/// (such as a timestamp's time of day). Without a leading day the result is `day` alone.
+fn with_day(text: &str, day: NaiveDate) -> String {
+    let trimmed = text.trim_start();
+    let rest = match leading_date(trimmed) {
+        Some(Leading::Day(_)) => trimmed.get(10..).unwrap_or_default(),
+        _ => "",
+    };
+    format!("{}{rest}", day.format("%Y-%m-%d"))
 }
