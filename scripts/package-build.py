@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import tomllib
@@ -19,11 +20,26 @@ TARGETS = (
 )
 
 
+def sign_bundle(app: Path) -> None:
+    """Ad-hoc sign a finished macOS bundle and verify the signature; requires macOS.
+
+    The linker signs only the executable, whose signature then does not match the
+    bundle, so downloaded copies are reported as damaged. Ad-hoc signing seals the
+    whole bundle without a developer identity; it is not notarization.
+    """
+    subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
+    subprocess.run(
+        ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)],
+        check=True,
+    )
+
+
 def package(root: Path, target: str) -> Path:
     """Archive a built executable and provenance; fail if required files are absent.
 
-    macOS gets an unsigned app bundle. Tar archives preserve executable permissions
-    on Unix; Windows gets a ZIP. Temporary staging is removed even after failures.
+    macOS gets an ad-hoc signed, unnotarized app bundle. Tar archives preserve
+    executable permissions on Unix; Windows gets a ZIP. Temporary staging is removed
+    even after failures.
     """
     windows = target.endswith("windows-msvc")
     macos = target.endswith("apple-darwin")
@@ -60,6 +76,8 @@ def package(root: Path, target: str) -> Path:
         shutil.copy2(binary, destination)
         if not windows:
             destination.chmod(0o755)
+        if macos:
+            sign_bundle(staging / "RowGlide.app")
         for document in ("LICENSE", "README.md"):
             shutil.copy2(root / document, staging / document)
         (staging / "build-info.json").write_text(

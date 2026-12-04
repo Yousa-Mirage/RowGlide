@@ -1,12 +1,15 @@
 #!/bin/sh
-# Build a local development bundle; no installation or signing is performed.
+# Build a local development bundle; no installation is performed. The bundle is
+# ad-hoc signed so its signature matches its contents; it is not notarized.
 set -eu
 cd "$(dirname "$0")/.."
 cargo build -p rowglide-app --bin rowglide
+# The first `version = "…"` line of the root manifest is the workspace version.
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
 bundle="target/RowGlide.app"
 mkdir -p "$bundle/Contents/MacOS"
 cp target/debug/rowglide "$bundle/Contents/MacOS/rowglide"
-cat > "$bundle/Contents/Info.plist" <<'PLIST'
+cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -15,8 +18,10 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.rowglide.app</string>
 <key>CFBundleExecutable</key><string>rowglide</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>0.0.1</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-printf '%s\n' "Built $bundle"
+codesign --force --sign - "$bundle"
+printf '%s\n' "Built $bundle ($version)"

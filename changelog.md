@@ -1,10 +1,10 @@
 # 更新记录
 
-记录 Rowglide 的功能与开发能力更新。项目尚未发布，首次发布前的工作统一归入「未发布」，按功能整理为当前已实现的能力。
+记录 Rowglide 的功能与开发能力更新。首个版本按功能整理为当前已实现的能力。
 
-## 未发布 — 0.0.1
+## 0.1.0 — 2026-12-05
 
-记录截至 2026-11-16。
+首个公开版本。
 
 ### 桌面界面与文件管理
 
@@ -60,7 +60,8 @@
 
 ### SQL 查询与结果管理
 
-- 提供独立 SQL 编辑区，针对 `current_file` 执行单条 SELECT / WITH 查询，支持基础投影、聚合和连接等查询能力。
+- 提供独立 SQL 编辑区，针对 `current_file` 执行单条只读查询，支持基础投影、聚合和连接等查询能力。
+- SQL 仅按词法检查：必须是一条以 SELECT、WITH、FROM、VALUES、TABLE、PIVOT、UNPIVOT、SUMMARIZE、DESCRIBE 或 SHOW 开头的语句，随后原样交给 DuckDB 执行，因此 PIVOT、SUMMARIZE、列表推导等 DuckDB 语法均可使用，语法错误由 DuckDB 报告。
 - SQL 仅使用用户语句中的 LIMIT / OFFSET，不附加 Browse 分页条件或隐藏行数上限。
 - 后台持续读取 Arrow 批次，界面逐批展示已保留结果；滚动仅浏览已生成数据，不触发新的 OFFSET 分页查询。
 - 支持加载进度、明确结束状态、查询取消和错误展示；取消或失败后保留已提交的数据，并标记为部分结果。
@@ -132,7 +133,7 @@
 - 使用请求标识和取消令牌管理任务生命周期，阻止旧查询或旧文件请求覆盖新会话。
 - 使用有界批次传输与背压；文件检查、详情读取和查询共用可取消的 FIFO 引擎准入队列。
 - 使用 Tokio 同步原语和 tokio-util CancellationToken 实现结果独立订阅、可等待回读与取消；UI future 继续由 GPUI 执行，不额外创建 Tokio runtime。
-- 限制 DuckDB 的执行线程、执行内存与溢出空间；执行预算与 SQL 保留结果预算分开管理。
+- 限制 DuckDB 的执行线程、执行内存与溢出空间；执行内存为系统总内存的一半（至少 512 MiB，内存检测失败时为 2 GiB），溢出空间为 2 GB；执行预算与 SQL 保留结果预算分开管理。
 - 状态栏每秒后台采样整个程序的 RSS 内存占用，以 MiB / GiB 展示，不增加 per-tab 或磁盘占用指标。
 - SQL 结果文件和 DuckDB 溢出目录使用系统用户缓存目录下的 `rowglide/temporary-v1`，支持 `ROWGLIDE_CACHE_DIR` 覆盖。
 - 使用文件锁保护活动临时资源；释放后后台删除，启动时回收已无活动锁的遗留缓存，不依据 PID 或文件年龄判断。
@@ -147,17 +148,20 @@
 - 使用 jj 管理版本，每项独立修改对应独立 change；使用 AGENTS.md 记录开发约定，本地 dev.md 维护开发路线。
 - 提供 justfile，涵盖开发运行、release 运行、测试、格式化、Clippy、文档和 macOS 打包命令。
 - 配置工作区严格检查：禁止 unsafe、unwrap、expect、unused_qualifications 和 unreachable_pub，Clippy 警告视为错误。
-- 集中维护项目元信息，采用 Apache-2.0 许可证，工作区版本设为 0.0.1。
+- 集中维护项目元信息，采用 Apache-2.0 许可证，工作区版本为 0.1.0。
 - 配置 release 优化，包括优化级别 3、Thin LTO、单 codegen unit 和移除调试信息。
 - 引入 GPUI test-support 进行 headless 交互测试，并覆盖真实文件读取、分页、缓存预算、取消、清理、复制、文件变更和最近记录等行为。
 
 ### 自动检查与构建产物
 
 - 提供 CI workflow，执行格式检查、工作区测试、严格 Clippy 和包含私有项的文档生成。
-- 提供跨平台构建 workflow，推送 tag 或手动触发时构建 Linux x64、Windows x64、macOS Apple Silicon 和 macOS Intel 产物。
+- 提供跨平台构建 workflow，推送 `v*` tag 或手动触发时构建 Linux x64、Windows x64、macOS Apple Silicon 和 macOS Intel 产物；tag 必须与工作区版本一致。
 - 使用 dtolnay/rust-toolchain 安装 Rust 工具链，使用 Swatinem/rust-cache 缓存依赖和编译产物。
-- 从 Actions 页面下载构建产物，归档包含许可证、README 和构建信息；当前不自动创建 GitHub Release。
-- 提供 macOS 本地应用 bundle 脚本；构建产物尚未包含安装程序、应用签名或 macOS 公证。
+- 推送版本 tag 后，四个平台全部构建成功时自动创建 GitHub Release，附带各平台归档、`SHA256SUMS.txt`，并以本文件对应版本的章节作为说明；手动触发只生成 Actions 产物。归档包含许可证、README 和构建信息。
+- 提供 macOS 本地应用 bundle 脚本；macOS 应用包使用 ad-hoc 签名，使签名与包内容一致，尚未包含安装程序、开发者签名或 macOS 公证。
+- Windows release 版本使用 GUI 子系统，启动时不再弹出控制台窗口；因此该版本的 `--help`、`--version` 和参数错误不会在控制台显示，debug 版本保留控制台。
+
+### 界面细节
 
 - Schema type labels use “Struct / 结构体” for Arrow struct fields.
 - 类型标签区分 Int、UInt、Float、Decimal 和 Bool；无符号整数在中文中显示为“非负整数”。
@@ -178,3 +182,27 @@
 
 - 打开超过 1 GiB 的 Parquet 文件时，可以在读取数据前勾选顶层列、全选或取消。Browse 和 SQL 的 `current_file` 都只包含所选列，文件详情仍显示完整结构。
 - 可以为当前文件记住列名；下次打开时预选仍然存在的列，允许修改或取消记忆。
+
+### CSV / TSV
+
+- 支持打开 `.csv`、`.tsv` 及其 `.gz`、`.zst` 压缩文件，与 Parquet 共用 Browse、Filters、SQL 和文件信息流程。
+- 打开时确定列类型：小文件根据全部行推断，大文件抽样推断；后续读取发现与推断类型不符的列时，可将这些列改为文本重新读取。
+- 自动检测文本编码；GBK 等非 UTF-8 编码通过后台生成的 UTF-8 副本读取，不改动原文件。
+- 缺少末尾字段的短行以 NULL 补齐；字段数超过表头的行截断多余字段，并在对话框中提示。
+- 行尾带分隔符的文件保留最后一个空表头字段，不再被误判为超长行而截断。
+- 默认沿用 DuckDB 的行长度上限，以保留并行读取的缓冲区；打开时发现超长行会自动放宽到 1 GiB，读取中途才发现时可通过修复操作放宽后重新读取。
+- 空文件或只含空白的文件在打开时直接报错，不再显示虚构的 `column0` 列。
+
+### Parquet 数据集
+
+- 可以打开 Parquet 数据集文件夹，将其作为一个数据源：按名称排序枚举分片，跳过隐藏和 `_` 开头的项、忽略非 Parquet 文件，只进入 `key=value` 分区目录，最多 10,000 个分片。
+- 所有分片必须与第一个分片的顶层列、顺序和逻辑类型一致，否则打开失败并指出不一致的分片；拒绝 Delta 和 Iceberg 表目录。
+- 文件信息显示分片列表，源行数为各分片 footer 行数之和；变更检测覆盖每个分片和遍历的目录。
+
+### 筛选、显示与错误提示
+
+- 日期、时间戳和时间列可以按时间段筛选，并可在日历弹层中选择日期。
+- Browse 的快速搜索和文本筛选将文本类列转换为 VARCHAR 比较，UUID、ENUM 和 BIT 列也可搜索。
+- Float64 单元格以完整精度显示；启用命名时区，TIMESTAMPTZ 值可以正常显示和复制。
+- 读取行时遇到损坏数据会说明原因；无法读取的文件用一句本地化说明解释，打开和重新加载的错误通知 5 秒后淡出。
+- Parquet Browse 排序的并列值按文件中的位置确定先后。

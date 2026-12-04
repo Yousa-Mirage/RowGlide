@@ -36,12 +36,17 @@ another program is actively writing them.
 
 ## Download builds
 
-The **Build binaries** GitHub Actions workflow builds every pushed tag. It also
-supports **Actions → Build binaries → Run workflow** once the workflow is on the
-default branch. Ordinary branch pushes do not trigger it.
+Tagged versions are published on the repository's **Releases** page with one
+archive per platform and a `SHA256SUMS.txt` file.
 
-After a successful job, download its artifact from the workflow run's **Artifacts**
-section. Artifacts are retained for 30 days and contain a second archive:
+The **Build binaries** GitHub Actions workflow builds every pushed `v*` tag, which
+must match the workspace version in `Cargo.toml`. When all four builds succeed,
+it creates the GitHub Release for that tag, using the tag's section of
+`changelog.md` as release notes. It also supports **Actions → Build binaries →
+Run workflow**, which only produces workflow artifacts. Ordinary branch pushes do
+not trigger it.
+
+Workflow artifacts are retained for 30 days; each contains the platform archive:
 
 | Platform | Artifact | Contents |
 | --- | --- | --- |
@@ -50,12 +55,15 @@ section. Artifacts are retained for 30 days and contain a second archive:
 | macOS Apple Silicon | `rowglide-aarch64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
 | macOS Intel | `rowglide-x86_64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
 
-Extract both archives before running. Unix archives retain executable permissions.
-Each package includes the license, this README, and `build-info.json` identifying
-the source commit and tag/branch. Builds use stable Rust, `Cargo.lock`, and the
-release profile; they do not publish a GitHub Release.
+Extract the archive before running (a workflow artifact first needs its outer ZIP
+extracted). Unix archives retain executable permissions. Each package includes
+the license, this README, and `build-info.json` identifying the source commit and
+tag/branch. Builds use stable Rust, `Cargo.lock`, and the release profile.
 
-These are unsigned builds without installers or macOS notarization. Linux builds
+These builds have no installers, developer signing or macOS notarization. The
+macOS app is ad-hoc signed, so Gatekeeper blocks its first launch: open it from
+**System Settings → Privacy & Security → Open Anyway**, or remove the download
+quarantine with `xattr -dr com.apple.quarantine RowGlide.app`. Linux builds
 target Ubuntu 24.04 and need compatible system libraries and graphics drivers;
 they are not self-contained AppImages. Windows may require the Microsoft Visual
 C++ Redistributable for x64. Cross-platform startup still needs manual validation.
