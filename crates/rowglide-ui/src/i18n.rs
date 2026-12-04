@@ -115,6 +115,11 @@ impl Language {
     }
 }
 
+/// Switch the process-wide translation locale of Rowglide's catalogs and GPUI Kit's
+/// built-in component strings to `language`.
+///
+/// Affects text produced from now on; it neither persists the choice nor redraws
+/// existing views, which callers handle.
 fn apply(language: Language) {
     let locale = language.locale();
     rust_i18n::set_locale(locale);
