@@ -11,6 +11,7 @@ mod parquet;
 mod sql;
 mod stream;
 
+pub use database::EngineLimits;
 pub use engine::DuckDbBackend;
 
 impl From<duckdb::Error> for crate::QueryError {

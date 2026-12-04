@@ -1,6 +1,7 @@
-//! Startup SQL cache policy and validated environment overrides.
+//! Startup memory policy: SQL cache and DuckDB engine budgets, with validated
+//! environment overrides for the cache.
 
-use rowglide_core::CacheLimits;
+use rowglide_core::{CacheLimits, EngineLimits};
 use std::{env, ffi::OsStr};
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 
@@ -24,24 +25,36 @@ pub(crate) enum ConfigError {
     },
 }
 
-/// Detect total RAM once and apply explicit cache overrides before opening the GUI.
-/// Detection failure uses 512 MiB; malformed overrides fail startup with a named error.
-/// Only RAM is refreshed, avoiding an unnecessary system-wide process scan.
-pub(crate) fn cache_limits() -> Result<CacheLimits, ConfigError> {
+/// Budgets derived from system RAM and environment overrides before the GUI opens.
+pub(crate) struct Limits {
+    /// Shared SQL result-cache budgets, including explicit overrides.
+    pub(crate) cache: CacheLimits,
+    /// DuckDB engine budgets; not configurable through the environment.
+    pub(crate) engine: EngineLimits,
+}
+
+/// Detect total RAM once, derive the engine budget and apply explicit cache overrides.
+/// Detection failure uses each budget's fallback (512 MiB result cache, 2 GiB engine);
+/// malformed overrides fail startup with a named error. Only RAM is refreshed,
+/// avoiding an unnecessary system-wide process scan.
+pub(crate) fn limits() -> Result<Limits, ConfigError> {
     let total = match System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
     ) {
         Ok(system) => Some(system.total_memory()),
         Err(error) => {
-            eprintln!("Cannot detect system RAM; using a 512 MiB result cache: {error}");
+            eprintln!("Cannot detect system RAM; using fallback memory budgets: {error}");
             None
         }
     };
-    configured_limits(
-        total,
-        env::var_os("ROWGLIDE_MEMORY_LIMIT_MIB").as_deref(),
-        env::var_os("ROWGLIDE_DISK_LIMIT_GIB").as_deref(),
-    )
+    Ok(Limits {
+        cache: configured_limits(
+            total,
+            env::var_os("ROWGLIDE_MEMORY_LIMIT_MIB").as_deref(),
+            env::var_os("ROWGLIDE_DISK_LIMIT_GIB").as_deref(),
+        )?,
+        engine: EngineLimits::for_total_memory(total),
+    })
 }
 
 /// Combine automatic defaults with positive integer overrides, checking byte-size overflow.

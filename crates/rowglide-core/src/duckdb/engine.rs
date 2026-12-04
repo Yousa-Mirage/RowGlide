@@ -1,6 +1,10 @@
 //! Local-file registry and resource-limited DuckDB connections.
 
-use super::{database::Database, freshness::SourceStamp, parquet, sql, stream};
+use super::{
+    database::{Database, EngineLimits},
+    freshness::SourceStamp,
+    parquet, sql, stream,
+};
 use crate::{
     Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Operation, Query, QueryError,
     RequestError, Source, SourceEncoding, SourceFormat,
@@ -315,14 +319,22 @@ pub struct DuckDbBackend {
     database: Arc<Database>,
 }
 
-impl Default for DuckDbBackend {
-    /// Create an empty registry; the database opens on the first engine operation.
-    fn default() -> Self {
+impl DuckDbBackend {
+    /// Create an empty registry whose database, opened on the first engine operation,
+    /// applies `limits`. Performs no I/O.
+    pub fn new(limits: EngineLimits) -> Self {
         Self {
             files: Mutex::new(Vec::new()),
             gate: Arc::new(Gate::default()),
-            database: Arc::new(Database::default()),
+            database: Arc::new(Database::new(limits)),
         }
+    }
+}
+
+impl Default for DuckDbBackend {
+    /// Create an empty registry with the fallback engine budgets of `EngineLimits`.
+    fn default() -> Self {
+        Self::new(EngineLimits::default())
     }
 }
 

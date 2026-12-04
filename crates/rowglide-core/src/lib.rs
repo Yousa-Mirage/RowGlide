@@ -22,7 +22,7 @@ pub use temporary::cleanup_temporary_storage;
 pub use backend::{Backend, BatchCursor, Cancellation};
 
 mod error;
-pub use duckdb::DuckDbBackend;
+pub use duckdb::{DuckDbBackend, EngineLimits};
 pub use error::{
     BoxedError, DatasetError, FileProblem, LimitError, Operation, QueryError, RequestError,
 };

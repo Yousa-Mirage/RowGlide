@@ -44,7 +44,8 @@ fn main() -> Result<(), StartupError> {
             std::process::exit(2);
         }
     };
-    let results = ResultStore::new(config::cache_limits()?)?;
+    let limits = config::limits()?;
+    let results = ResultStore::new(limits.cache)?;
     if let Err(error) = std::thread::Builder::new()
         .name("cache-recovery".into())
         .spawn(|| {
@@ -56,7 +57,7 @@ fn main() -> Result<(), StartupError> {
         eprintln!("Cannot start temporary cache recovery: {error}");
     }
     rowglide_ui::run(
-        Arc::new(DuckDbBackend::default()),
+        Arc::new(DuckDbBackend::new(limits.engine)),
         results,
         Arc::new(Preferences::for_user()),
         files,

@@ -231,13 +231,18 @@ a place to store source files. Recovery ignores unrelated names and symbolic lin
 Old unmarked files in the system temporary directory are not automatically deleted.
 
 Each query uses a temporary in-memory connection, at most four execution threads,
-a 512 MB DuckDB memory limit, and a private temporary spill directory capped at
-2 GB. These engine limits are not process-wide memory guarantees. A shared gate
+a DuckDB memory limit of half the total RAM (at least 512 MiB; 2 GiB when RAM
+detection fails), and a private temporary spill directory capped at 2 GB. CSV/TSV
+files read with long lines use read buffers just above 1 GiB, so very large such
+files need a few GiB of engine memory. These engine limits are not process-wide
+memory guarantees. A shared gate
 serializes query engines. Cancellation interrupts DuckDB, and cursor drop joins
 the worker and releases its connection and spill directory.
 
-SQL is validated as one query using sqlparser's DuckDB dialect;
-some DuckDB-specific syntax may not yet be accepted. This is a local SQL viewer,
+SQL is checked by tokens only: it must be exactly one statement that starts with a
+read keyword such as SELECT, WITH, FROM, PIVOT, SUMMARIZE or DESCRIBE, and is then
+run unchanged, so DuckDB-specific syntax works and DuckDB reports syntax errors.
+This is a local SQL viewer,
 not a sandbox for untrusted SQL. Extensions are bundled for Parquet; automatic
 extension downloading is disabled.
 
