@@ -82,6 +82,8 @@ replacing filename characters or opening any files.
 On Windows, the executable is `rowglide.exe`; selecting it through **Open with**
 can now pass a file path to the application. Each launch creates its own instance;
 this does not register file associations or forward files to an existing window.
+Windows release builds run without a console window, so `--help`, `--version`
+and argument errors print nothing there; debug builds keep the console.
 
 macOS development bundle (requires Rust and Xcode command-line tools):
 

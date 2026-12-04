@@ -3,6 +3,11 @@
 //! The executable chooses the query engine and delegates native presentation to
 //! `rowglide-ui`. Shared models and backend behavior live in `rowglide-core`.
 
+// Windows release builds use the GUI subsystem so launching the app opens no console
+// window; such builds also have no console for `--help`, `--version` and argument
+// errors. Debug builds keep the console for diagnostics. Other platforms ignore it.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod arguments;
 mod config;
 
