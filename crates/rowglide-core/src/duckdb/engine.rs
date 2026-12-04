@@ -712,9 +712,10 @@ struct FixedTypes {
 /// sniffed both ways and the padded result is kept when its header columns (see
 /// `header_width`) outnumber the columns of the plain sniff (or when only the padded
 /// sniff succeeds). A genuine single-column file whose values contain commas therefore
-/// stays one column. A padded sniff that added
-/// columns for extra fields switches to `Ragged::Truncate`, which keeps only the header
-/// columns; otherwise it pads. Irregular rows after the sniffed rows are left to the
+/// stays one column. A sniff with columns past the header's fields (counted by
+/// `header_fields`, so an empty trailing header field is not one) switches to
+/// `Ragged::Truncate`, which keeps only the header columns; otherwise a padded sniff
+/// pads. Irregular rows after the sniffed rows are left to the
 /// `pad_rows` and `truncate_rows` repairs.
 ///
 /// Returns DuckDB type names for every sniffed column in order, with columns named in
@@ -764,7 +765,15 @@ fn infer_types(
             _ => (plain?, Ragged::Strict),
         }
     };
-    let width = header_width(&columns);
+    let mut width = header_width(&columns);
+    if width > 0 && width < columns.len() {
+        // An empty trailing header field (a delimiter ending the header line) gets a
+        // generated name too; only columns past the header's real fields are extra.
+        // Unreadable header fields keep the name-based width.
+        if let Ok(fields) = header_fields(conn, format) {
+            width = width.max(fields);
+        }
+    }
     let ragged = if width < columns.len() && width > 0 {
         Ragged::Truncate
     } else {
@@ -810,6 +819,31 @@ fn header_width(columns: &[(String, String)]) -> usize {
         .take_while(|(index, (name, _))| *name == format!("column{index:0digits$}"))
         .count();
     columns.len() - generated
+}
+
+/// Number of fields on the first line of the bound `source_paths`, empty ones included.
+///
+/// Reads that line as data with every field as text, padding with NULL, and with a
+/// NULL marker no field can equal, so an empty field stays an empty string and only
+/// padding is NULL; UNPIVOT then counts the non-NULL fields. Distinguishes an empty
+/// trailing header field, which DuckDB names like a generated column, from columns a
+/// padded sniff added for longer rows. Requires `bind_paths` first.
+fn header_fields(conn: &Connection, format: SourceFormat) -> Result<usize, duckdb::Error> {
+    let delimiter = match format {
+        SourceFormat::Tsv => ", delim = '\\t'",
+        SourceFormat::Csv | SourceFormat::Parquet => "",
+    };
+    let count: i64 = conn.query_row(
+        &format!(
+            "SELECT count(*) FROM (UNPIVOT (SELECT * FROM read_csv(getvariable('source_paths')\
+             {delimiter}, header = false, all_varchar = true, null_padding = true, \
+             parallel = false, sample_size = {SAMPLE_ROWS}, nullstr = 'rowglide:no-null') \
+             LIMIT 1) ON COLUMNS(*) INTO NAME name VALUE value)"
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(usize::try_from(count).unwrap_or(0))
 }
 
 /// Whether Browse can order equal sort keys by the Parquet reader's virtual

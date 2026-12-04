@@ -759,6 +759,54 @@ fn long_rows_are_truncated_to_the_header() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A delimiter ending every line gives the header an empty last field, which DuckDB
+/// names like a generated column. That column belongs to the header: it is neither
+/// truncated nor reported, with or without short rows; only fields past it are.
+#[test]
+fn trailing_delimiters_are_not_truncated() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    for (name, text, padded, truncated, lines) in [
+        (
+            "trailing.csv",
+            "a,b,\n1,2,\n3,4,\n",
+            false,
+            false,
+            &["1|2|", "3|4|"][..],
+        ),
+        (
+            "short.csv",
+            "a,b,\n1,2,\n3\n",
+            true,
+            false,
+            &["1|2|", "3||"][..],
+        ),
+        (
+            "long.csv",
+            "a,b,\n1,2,x\n3,4,y,z\n5,6,w\n7,8,\n",
+            true,
+            true,
+            &["1|2|x", "3|4|y", "5|6|w", "7|8|"][..],
+        ),
+        (
+            "tabs.tsv",
+            "a\tb\t\n1\t2\t\n",
+            false,
+            false,
+            &["1|2|"][..],
+        ),
+    ] {
+        let path = temp.path().join(name);
+        fs::write(&path, text)?;
+        let source = backend.open(&path, Cancellation::default())?;
+        assert_eq!(source.null_padding, padded, "{name}");
+        assert_eq!(source.truncated_rows, truncated, "{name}");
+        assert_eq!(source.schema.fields().len(), 3, "{name}");
+        assert_eq!(browse_lines(&backend, &source, "")?, lines, "{name}");
+    }
+    Ok(())
+}
+
 /// A long row after the inference sample fails scans as `CsvColumns`; `truncate_rows`
 /// rereads the file with the extra fields dropped, keeping its ID, and reloads keep
 /// truncating. Parquet cannot be truncated.
