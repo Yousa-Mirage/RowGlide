@@ -2,7 +2,8 @@
 
 use super::{database::Database, freshness::FileStamp, parquet, sql, stream};
 use crate::{
-    Backend, BatchCursor, Cancellation, Query, QueryError, RequestError, Source, SourceFormat,
+    Backend, BatchCursor, Cancellation, FileProblem, Query, QueryError, RequestError, Source,
+    SourceFormat,
 };
 use duckdb::Connection;
 use std::{
@@ -142,9 +143,11 @@ impl DuckDbBackend {
     ) -> Result<Source, QueryError> {
         cancel.check()?;
         let path = if replacing.is_some() {
+            // A reloaded file that disappeared is reported as missing, not as a non-file.
+            std::fs::metadata(path).map_err(io_problem)?;
             path.to_owned()
         } else {
-            path.canonicalize()?
+            canonical(path)?
         };
         if !path.is_file() {
             return Err(QueryError::from(RequestError::NotAFile));
@@ -164,10 +167,7 @@ impl DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        register(conn, &path, format, None)?;
-        let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
-        let schema = statement.stream_arrow([])?.get_schema();
-        drop(statement);
+        let schema = read_schema(conn, &path, format)?;
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
                 let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
@@ -289,6 +289,77 @@ pub(super) fn register(
     ))?)
 }
 
+/// Canonicalize a user-supplied path, classifying missing or unreadable paths.
+fn canonical(path: &Path) -> Result<PathBuf, QueryError> {
+    path.canonicalize().map_err(io_problem)
+}
+
+/// Classify a path lookup failure; kinds other than missing or denied stay `Io`.
+fn io_problem(error: std::io::Error) -> QueryError {
+    let problem = match error.kind() {
+        std::io::ErrorKind::NotFound => FileProblem::NotFound,
+        std::io::ErrorKind::PermissionDenied => FileProblem::PermissionDenied,
+        _ => return QueryError::Io(error),
+    };
+    QueryError::Unreadable {
+        problem,
+        source: Box::new(error),
+    }
+}
+
+/// Register `path` as `current_file` and read its schema without fetching rows.
+///
+/// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
+/// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
+/// error kept as `source`; other failures, including cancellation, pass through unchanged.
+fn read_schema(
+    conn: &Connection,
+    path: &Path,
+    format: SourceFormat,
+) -> Result<arrow_schema::SchemaRef, QueryError> {
+    let read = || -> Result<arrow_schema::SchemaRef, QueryError> {
+        register(conn, path, format, None)?;
+        let mut statement = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
+        Ok(statement.stream_arrow([])?.get_schema())
+    };
+    read().map_err(|error| match error {
+        QueryError::Engine(source) => match file_problem(&source.to_string(), format) {
+            Some(problem) => QueryError::Unreadable { problem, source },
+            None => QueryError::Engine(source),
+        },
+        error => error,
+    })
+}
+
+/// Recognize a DuckDB reader diagnostic for a file of `format`.
+///
+/// Matches only the stable leading message DuckDB emits for each condition; any other
+/// text returns `None` so the caller keeps the raw engine error.
+fn file_problem(message: &str, format: SourceFormat) -> Option<FileProblem> {
+    let first = message.lines().next().unwrap_or_default();
+    if first.contains("Permission denied") {
+        return Some(FileProblem::PermissionDenied);
+    }
+    match format {
+        SourceFormat::Parquet if first.contains("is encrypted") => Some(FileProblem::Encrypted),
+        SourceFormat::Parquet
+            if first.contains("too small to be a Parquet file")
+                || first.contains("No magic bytes found") =>
+        {
+            Some(FileProblem::NotParquet)
+        }
+        // Thrift decoding of a damaged footer reports a bare "Invalid Error".
+        SourceFormat::Parquet if first.starts_with("Invalid Error:") => {
+            Some(FileProblem::CorruptParquet)
+        }
+        SourceFormat::Csv if message.contains("not utf-8 encoded") => Some(FileProblem::NotUtf8),
+        SourceFormat::Csv if first.contains("Error when sniffing file") => {
+            Some(FileProblem::CsvLayout)
+        }
+        _ => None,
+    }
+}
+
 /// Await FIFO engine admission or cancellation without opening a connection while queued.
 /// A cancellation observed alongside acquisition wins, and drops any acquired permit.
 /// Inspection, column listing and query execution share the same `ENGINE_SLOTS` permits.
@@ -372,15 +443,13 @@ impl Backend for DuckDbBackend {
     /// missing files, cancellation and reader failures.
     fn columns(&self, path: &Path, cancel: &Cancellation) -> Result<Vec<String>, QueryError> {
         cancel.check()?;
-        let path = path.canonicalize()?;
+        let path = canonical(path)?;
         let format = SourceFormat::from_path(&path).ok_or(RequestError::UnsupportedFormat)?;
         let _guard = lock_engine(&self.gate, Work::Short, cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        register(conn, &path, format, None)?;
-        let mut stmt = conn.prepare("SELECT * FROM current_file LIMIT 0")?;
-        let schema = stmt.stream_arrow([])?.get_schema();
+        let schema = read_schema(conn, &path, format)?;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -393,7 +462,7 @@ impl Backend for DuckDbBackend {
         columns: Vec<String>,
         cancel: Cancellation,
     ) -> Result<Source, QueryError> {
-        let canonical = path.canonicalize()?;
+        let canonical = canonical(path)?;
         let existing = self
             .registry()?
             .iter()

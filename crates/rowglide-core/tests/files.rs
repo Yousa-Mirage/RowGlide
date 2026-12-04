@@ -2,7 +2,8 @@ use arrow_array::{Array, Int64Array};
 use duckdb::Connection;
 use rowglide_core::BrowseQuery;
 use rowglide_core::{
-    Backend, Cancellation, DuckDbBackend, Preview, Query, QueryError, Sort, SourceFormat,
+    Backend, Cancellation, DuckDbBackend, FileProblem, Preview, Query, QueryError, Sort,
+    SourceFormat,
 };
 use std::{
     error::Error,
@@ -190,7 +191,13 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
         .open(&temp.path().join("missing.csv"), Cancellation::default())
         .err()
         .ok_or("Missing file unexpectedly opened")?;
-    assert!(matches!(missing, QueryError::Io(_)));
+    assert!(matches!(
+        missing,
+        QueryError::Unreadable {
+            problem: FileProblem::NotFound,
+            ..
+        }
+    ));
     assert_eq!(
         missing
             .source()
@@ -205,7 +212,13 @@ fn corrupt_files_empty_results_and_quoted_columns() -> Result<(), Box<dyn Error>
         .open(&bad, Cancellation::default())
         .err()
         .ok_or("Corrupt Parquet unexpectedly opened")?;
-    assert!(matches!(corrupt, QueryError::Engine(_)));
+    assert!(matches!(
+        corrupt,
+        QueryError::Unreadable {
+            problem: FileProblem::NotParquet,
+            ..
+        }
+    ));
     assert!(
         corrupt
             .source()
@@ -381,5 +394,73 @@ fn column_selection_registers_and_reprojects() -> Result<(), Box<dyn Error>> {
             Err(QueryError::Request(_))
         ));
     }
+    Ok(())
+}
+
+/// Open `path` and return the classified problem, or `None` when the file opened or
+/// failed for an unrecognized reason.
+fn problem(backend: &DuckDbBackend, path: &std::path::Path) -> Option<FileProblem> {
+    match backend.open(path, Cancellation::default()) {
+        Err(QueryError::Unreadable { problem, .. }) => Some(problem),
+        _ => None,
+    }
+}
+
+/// Typical bad files open with a typed cause and keep the engine diagnostic as source.
+#[test]
+fn bad_files_report_classified_problems() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let good = temp.path().join("good.parquet");
+    let encrypted = temp.path().join("encrypted.parquet");
+    Connection::open_in_memory()?.execute_batch(&format!(
+        "COPY (SELECT range AS id FROM range(100)) TO '{}' (FORMAT parquet);
+         PRAGMA add_parquet_key('k', '0123456789112345');
+         COPY (SELECT 1 AS id) TO '{}' (FORMAT parquet, ENCRYPTION_CONFIG {{footer_key: 'k'}});",
+        good.display(),
+        encrypted.display()
+    ))?;
+    let bytes = fs::read(&good)?;
+    let end = bytes.len() - 8;
+    let footer = u32::from_le_bytes([bytes[end], bytes[end + 1], bytes[end + 2], bytes[end + 3]]);
+    let mut corrupt = bytes.clone();
+    corrupt[end - footer as usize..end].fill(0xAB);
+    let cases: [(&str, Vec<u8>, FileProblem); 6] = [
+        ("empty.parquet", vec![], FileProblem::NotParquet),
+        (
+            "text.parquet",
+            b"not parquet".to_vec(),
+            FileProblem::NotParquet,
+        ),
+        (
+            "truncated.parquet",
+            bytes[..bytes.len() / 2].to_vec(),
+            FileProblem::NotParquet,
+        ),
+        ("corrupt.parquet", corrupt, FileProblem::CorruptParquet),
+        // "id,name\n1,中文\n" in GBK.
+        (
+            "gbk.csv",
+            b"id,name\n1,\xd6\xd0\xce\xc4\n".to_vec(),
+            FileProblem::NotUtf8,
+        ),
+        ("binary.csv", bytes, FileProblem::CsvLayout),
+    ];
+    for (name, data, expected) in cases {
+        let path = temp.path().join(name);
+        fs::write(&path, data)?;
+        assert_eq!(problem(&backend, &path), Some(expected), "{name}");
+    }
+    assert_eq!(problem(&backend, &encrypted), Some(FileProblem::Encrypted));
+    assert_eq!(
+        problem(&backend, &temp.path().join("missing.parquet")),
+        Some(FileProblem::NotFound)
+    );
+    let Err(error) = backend.open(&temp.path().join("empty.parquet"), Cancellation::default())
+    else {
+        return Err("empty Parquet file opened".into());
+    };
+    let source = error.source().ok_or("missing engine diagnostic")?;
+    assert!(source.to_string().contains("too small"));
     Ok(())
 }

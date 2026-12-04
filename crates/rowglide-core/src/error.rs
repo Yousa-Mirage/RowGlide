@@ -110,6 +110,44 @@ pub enum LimitError {
     PendingReads,
 }
 
+/// Recognized reason a file could not be read as the format its extension names.
+///
+/// Classified while opening or reloading a file so presentation layers can explain the
+/// cause without showing engine diagnostics. Unrecognized failures keep their original
+/// `QueryError` variant instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileProblem {
+    /// The path does not exist (anymore).
+    NotFound,
+    /// The operating system denied read access.
+    PermissionDenied,
+    /// A `.parquet` / `.pq` file is empty, truncated or not Parquet at all.
+    NotParquet,
+    /// The Parquet file is encrypted and no key is configured.
+    Encrypted,
+    /// The Parquet footer metadata could not be decoded.
+    CorruptParquet,
+    /// The CSV file is not UTF-8 encoded (for example GBK or UTF-16).
+    NotUtf8,
+    /// The CSV delimiter, quoting or row structure could not be detected.
+    CsvLayout,
+}
+
+impl std::fmt::Display for FileProblem {
+    /// Write a short, locale-neutral English description of the problem.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotFound => "File not found",
+            Self::PermissionDenied => "Permission denied",
+            Self::NotParquet => "Not a valid Parquet file, or the file is incomplete",
+            Self::Encrypted => "Encrypted Parquet files are not supported",
+            Self::CorruptParquet => "Parquet metadata is corrupt",
+            Self::NotUtf8 => "CSV file is not UTF-8 encoded",
+            Self::CsvLayout => "Cannot detect the CSV structure",
+        })
+    }
+}
+
 /// Failure shared by backend operations, batch collection and the UI.
 ///
 /// Cancellation is distinct from invalid requests, budgets and data/engine failures.
@@ -138,6 +176,15 @@ pub enum QueryError {
     /// File access, temporary-directory creation or worker-thread startup failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// Opening or reloading a file failed for a recognized reason.
+    #[error("{problem}: {source}")]
+    Unreadable {
+        /// Classified cause shown to the user.
+        problem: FileProblem,
+        /// Original I/O or engine error with full diagnostics.
+        #[source]
+        source: BoxedError,
+    },
     /// The query engine rejected configuration, preparation or execution.
     #[error("Query engine: {0}")]
     Engine(#[source] BoxedError),

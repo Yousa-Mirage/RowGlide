@@ -132,6 +132,7 @@ pub(crate) fn query_error(error: &QueryError) -> String {
         QueryError::Request(error) => request_error(error),
         QueryError::Limit(error) => limit_error(error),
         QueryError::Data(source) => tr_string!("errors.arrow", error = source),
+        QueryError::Unreadable { problem, .. } => file_problem(*problem),
         QueryError::Io(source) => tr_string!("errors.io", error = source),
         QueryError::Format(source) => tr_string!("errors.format", error = source),
         QueryError::Engine(source) => tr_string!("errors.engine", error = source),
@@ -142,6 +143,42 @@ pub(crate) fn query_error(error: &QueryError) -> String {
         }
         QueryError::Internal(message) => tr_string!("errors.internal", error = message),
     }
+}
+
+/// Explain a recognized unreadable-file cause in one short sentence.
+fn file_problem(problem: rowglide_core::FileProblem) -> String {
+    use rowglide_core::FileProblem;
+    match problem {
+        FileProblem::NotFound => tr_string!("errors.file.not_found"),
+        FileProblem::PermissionDenied => tr_string!("errors.file.permission_denied"),
+        FileProblem::NotParquet => tr_string!("errors.file.not_parquet"),
+        FileProblem::Encrypted => tr_string!("errors.file.encrypted"),
+        FileProblem::CorruptParquet => tr_string!("errors.file.corrupt_parquet"),
+        FileProblem::NotUtf8 => tr_string!("errors.file.not_utf8"),
+        FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
+    }
+}
+
+/// Maximum characters kept by [`brief`] for transient notifications.
+const BRIEF_CHARS: usize = 200;
+
+/// Shorten a possibly multi-line diagnostic for a notification or status line.
+///
+/// Keeps only the first non-blank line, so engine context such as the failing SQL and
+/// sniffer settings is dropped, and limits it to [`BRIEF_CHARS`] characters with an
+/// ellipsis. Full diagnostics remain available from the error's `source` chain.
+pub(crate) fn brief(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    if line.chars().count() <= BRIEF_CHARS {
+        return line.to_owned();
+    }
+    let mut short: String = line.chars().take(BRIEF_CHARS - 1).collect();
+    short.push('…');
+    short
 }
 
 /// Translate a correctable request failure; column names are kept verbatim.
@@ -376,10 +413,23 @@ mod tests {
         );
     }
 
-    /// Every structured request and budget failure resolves to catalog text, not a raw key.
+    /// Notifications keep only the first non-blank line and cap its length.
+    #[test]
+    fn brief_keeps_first_line_and_limits_length() {
+        assert_eq!(
+            super::brief("\n  IO Error: denied  \n\nLINE 1: SELECT 1"),
+            "IO Error: denied"
+        );
+        let short = super::brief(&"界".repeat(500));
+        assert_eq!(short.chars().count(), super::BRIEF_CHARS);
+        assert!(short.ends_with('…'));
+        assert_eq!(super::brief(""), "");
+    }
+
+    /// Every structured request, budget and file failure resolves to catalog text, not a raw key.
     #[test]
     fn structured_errors_have_translations() {
-        use rowglide_core::{LimitError, Operation, QueryError, RequestError};
+        use rowglide_core::{FileProblem, LimitError, Operation, QueryError, RequestError};
         let request = [
             RequestError::Unsupported(Operation::OpenFile),
             RequestError::Unsupported(Operation::ReloadFile),
@@ -415,6 +465,24 @@ mod tests {
             let text = super::query_error(error);
             assert!(
                 !text.starts_with("errors.") && !text.starts_with("browse."),
+                "{text}"
+            );
+        }
+        for problem in [
+            FileProblem::NotFound,
+            FileProblem::PermissionDenied,
+            FileProblem::NotParquet,
+            FileProblem::Encrypted,
+            FileProblem::CorruptParquet,
+            FileProblem::NotUtf8,
+            FileProblem::CsvLayout,
+        ] {
+            let text = super::query_error(&QueryError::Unreadable {
+                problem,
+                source: "raw diagnostic".into(),
+            });
+            assert!(
+                !text.starts_with("errors.") && !text.contains("raw"),
                 "{text}"
             );
         }

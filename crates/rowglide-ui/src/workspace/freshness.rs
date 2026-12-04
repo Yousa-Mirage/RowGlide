@@ -188,9 +188,15 @@ impl Workspace {
                     Err(error) => {
                         this.tabs[index].changed = true;
                         window.push_notification(
-                            Notification::error(crate::i18n::query_error(&error))
-                                .id::<ReloadFailure>()
-                                .autohide(false),
+                            Notification::error(crate::i18n::brief(&crate::i18n::query_error(
+                                &error,
+                            )))
+                            .title(crate::i18n::tr_string!(
+                                "errors.reload_one",
+                                name = this.tabs[index].source.name.as_str()
+                            ))
+                            .id::<ReloadFailure>()
+                            .autohide(false),
                             cx,
                         );
                     }

@@ -356,15 +356,15 @@ impl Workspace {
                     this.refresh_file_menu(cx);
                 }
                 if !errors.is_empty() {
-                    let status = Status::Open(errors.into());
-                    let message = status.to_string();
+                    let (title, message) = super::status::open_failure(&errors);
                     if !this.busy() {
-                        this.status = status;
+                        this.status = Status::Open(errors.into());
                         this.error = true;
                     }
                     // Keep opening failures independent of an in-flight query's status.
                     window.push_notification(
                         Notification::error(message)
+                            .title(title)
                             .id::<OpenFailure>()
                             .autohide(false),
                         cx,

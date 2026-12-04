@@ -223,6 +223,19 @@
     "no_result": "No result loaded · Apply to load a page"
   },
   "errors": {
+    "open_one": "Cannot open %{name}",
+    "open_many": "%{count} files could not be opened",
+    "open_more": "…and %{count} more",
+    "reload_one": "Cannot reload %{name}",
+    "file": {
+      "not_found": "File not found or has been moved",
+      "permission_denied": "No permission to read this file",
+      "not_parquet": "Not a valid Parquet file, or the file is incomplete",
+      "encrypted": "Encrypted Parquet files are not supported",
+      "corrupt_parquet": "The Parquet metadata is corrupt and cannot be read",
+      "not_utf8": "The CSV file is not UTF-8 encoded (e.g. GBK); convert it to UTF-8 first",
+      "csv_layout": "Cannot detect the CSV delimiter or structure; the file may not be a text CSV"
+    },
     "close_file": "Cannot close file: %{error}",
     "picker": "Cannot open file picker: %{error}",
     "memory": "Cannot initialize memory monitoring: %{error}",
