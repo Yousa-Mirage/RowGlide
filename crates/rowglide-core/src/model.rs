@@ -108,6 +108,11 @@ pub struct Source {
     /// Character encoding delimited text is decoded from; `None` for Parquet and
     /// simulated sources.
     pub encoding: Option<SourceEncoding>,
+    /// Delimited text only: rows with fewer fields than the header are read with NULL
+    /// in the missing trailing columns, and scans read the file on one thread. Set at
+    /// inspection when the sampled rows need it, or by `Backend::pad_rows`; `false` for
+    /// Parquet, simulated sources and files whose sampled rows are all complete.
+    pub null_padding: bool,
 }
 
 /// A character encoding delimited text can be decoded from.

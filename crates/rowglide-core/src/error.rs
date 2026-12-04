@@ -24,6 +24,8 @@ pub enum Operation {
     TextFallback,
     /// Detecting a delimited-text file's encoding again from every byte.
     DetectEncoding,
+    /// Rereading a delimited-text file with short rows padded with NULL.
+    PadRows,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -190,9 +192,17 @@ pub enum FileProblem {
     CorruptCompression,
     /// The CSV delimiter, quoting or row structure could not be detected.
     CsvLayout,
-    /// CSV row `line` (1-based, counting the header) has a different number of fields
-    /// than the detected columns; found after the inference sample.
+    /// CSV row `line` (1-based, counting the header) has more fields than the detected
+    /// columns, or a column count the reader did not report; found after the inference
+    /// sample.
     CsvColumns {
+        /// File line reported by the reader.
+        line: u64,
+    },
+    /// CSV row `line` (1-based, counting the header) has fewer fields than the detected
+    /// columns and short rows are not padded; found after the inference sample.
+    /// Reinspecting with `Backend::pad_rows` reads it with NULL in the missing columns.
+    CsvMissingColumns {
         /// File line reported by the reader.
         line: u64,
     },
@@ -224,6 +234,9 @@ impl std::fmt::Display for FileProblem {
             Self::CsvLayout => f.write_str("Cannot detect the CSV structure"),
             Self::CsvColumns { line } => {
                 write!(f, "CSV line {line} has a different number of columns")
+            }
+            Self::CsvMissingColumns { line } => {
+                write!(f, "CSV line {line} has fewer columns than the header")
             }
             Self::CsvValue { line } => write!(
                 f,

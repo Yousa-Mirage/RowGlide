@@ -170,6 +170,19 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::DetectEncoding).into())
     }
 
+    /// After a scan reported `FileProblem::CsvMissingColumns`, reinspect a CSV/TSV
+    /// source with rows that have fewer fields than the header read with NULL in the
+    /// missing trailing columns, keeping its ID like `reload`.
+    ///
+    /// The returned `Source::null_padding` is true. Types are inferred again; text
+    /// columns and the encoding detection scope are kept, and later reloads keep
+    /// padding. Padded scans read the file on one thread. Blocking: sniffs the file off
+    /// the GUI thread. Backends without delimited text return `Operation::PadRows` as
+    /// unsupported.
+    fn pad_rows(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::PadRows).into())
+    }
+
     /// Read the complete logical schema, with recorded physical types, on a background worker.
     ///
     /// Formats without schema metadata (such as CSV) and fixture backends return

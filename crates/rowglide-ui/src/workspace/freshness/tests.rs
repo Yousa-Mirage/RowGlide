@@ -37,6 +37,13 @@ struct ReloadBackend {
     converted: AtomicBool,
     /// Number of encoding redetections requested.
     redetections: AtomicUsize,
+    /// True makes every query fail as a row with fewer fields than the header, until
+    /// short rows are padded.
+    short_rows: AtomicBool,
+    /// True presents the fixtures as already padding short rows.
+    padded: AtomicBool,
+    /// Number of row paddings requested.
+    paddings: AtomicUsize,
 }
 
 /// GBK, which the fixture's detection finds.
@@ -64,6 +71,7 @@ impl Backend for ReloadBackend {
                     encoding,
                     lossy: false,
                 }),
+                null_padding: self.padded.load(Ordering::Relaxed),
                 ..source
             })
             .collect()
@@ -116,9 +124,20 @@ impl Backend for ReloadBackend {
         Ok(file)
     }
 
+    /// Count the request, stop `short_rows` failures and report the source as padded.
+    /// Fails like `reload` when `fail` is set.
+    fn pad_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.paddings.fetch_add(1, Ordering::Relaxed);
+        let mut file = self.reload(source, cancel)?;
+        self.short_rows.store(false, Ordering::Relaxed);
+        file.null_padding = true;
+        Ok(file)
+    }
+
     /// Count dispatches to verify changed tabs never start another query; while
     /// `misfit` is set, fail like a CSV scan meeting a value of the wrong type, and
-    /// while `not_utf8` is set, like one meeting text that is not UTF-8.
+    /// while `not_utf8` is set, like one meeting text that is not UTF-8, and while
+    /// `short_rows` is set, like one meeting a row with missing columns.
     fn query(
         &self,
         query: Query,
@@ -135,6 +154,12 @@ impl Backend for ReloadBackend {
             return Err(QueryError::Unreadable {
                 problem: FileProblem::NotUtf8,
                 source: "encoding fixture".into(),
+            });
+        }
+        if self.short_rows.load(Ordering::Relaxed) {
+            return Err(QueryError::Unreadable {
+                problem: FileProblem::CsvMissingColumns { line: 9 },
+                source: "short row fixture".into(),
             });
         }
         MockBackend.query(query, cancel)
@@ -437,6 +462,66 @@ async fn browse_non_utf8_detects_the_encoding(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// A Browse page meeting a row with missing columns rereads the source with short
+/// rows padded, loads the page and explains the change in a dialog.
+#[gpui_kit::test]
+async fn browse_short_rows_are_padded(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                short_rows: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            fixture.view.read(cx).current().source.null_padding
+        })
+        .await;
+        settle(cx, &fixture).await;
+        assert_eq!(fixture.backend.paddings.load(Ordering::Relaxed), 1);
+        cx.update_window(fixture.window, |_, window, cx| {
+            let view = fixture.view.read(cx);
+            assert!(!view.error, "{}", view.status);
+            assert!(view.table.read(cx).delegate().has_result());
+            assert!(window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// A source that already pads short rows is not padded again: the scan failure is
+/// shown instead, without a dialog.
+#[gpui_kit::test]
+async fn padded_source_is_not_padded_again(cx: &mut TestAppContext) {
+    let outcome = async {
+        let fixture = fixture_with(
+            cx,
+            ReloadBackend {
+                short_rows: AtomicBool::new(true),
+                padded: AtomicBool::new(true),
+                ..ReloadBackend::default()
+            },
+        )?;
+        cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
+            fixture.view.read(cx).error
+        })
+        .await;
+        settle(cx, &fixture).await;
+        cx.run_until_parked();
+        assert_eq!(fixture.backend.paddings.load(Ordering::Relaxed), 0);
+        cx.update_window(fixture.window, |_, window, cx| {
+            assert!(fixture.view.read(cx).error);
+            assert!(!window.has_active_dialog(cx));
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// A source already converted from another encoding is not detected again, since
 /// its UTF-8 copy cannot be the cause: the scan failure is shown instead, without a
 /// dialog.
@@ -491,8 +576,14 @@ fn repairs_match_their_scan_failures() {
         Some(Repair::Encoding)
     );
     assert_eq!(
-        repair_for(&unreadable(FileProblem::CsvRow { line: 3 })),
-        None
+        repair_for(&unreadable(FileProblem::CsvMissingColumns { line: 3 })),
+        Some(Repair::Padding)
     );
+    for problem in [
+        FileProblem::CsvRow { line: 3 },
+        FileProblem::CsvColumns { line: 3 },
+    ] {
+        assert_eq!(repair_for(&unreadable(problem)), None);
+    }
     assert_eq!(repair_for(&QueryError::Cancelled), None);
 }

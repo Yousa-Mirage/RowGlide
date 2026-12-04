@@ -151,11 +151,14 @@ impl Workspace {
     ///
     /// `Repair::Text` rereads columns whose values do not fit their inferred types as
     /// text; `Repair::Encoding` detects the encoding again from every byte after text
-    /// past the opening sample turned out not to be UTF-8. Either runs through the
+    /// past the opening sample turned out not to be UTF-8; `Repair::Padding` reads rows
+    /// with fewer fields than the header with NULL in the missing columns. Each runs
+    /// through the
     /// reload lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft),
     /// a fresh Browse page loads and a warning dialog explains the change. When nothing
     /// changes, or the active tab is not an unchanged delimited source that is free to
-    /// reinspect (for encodings: one read as UTF-8), the scan failure from
+    /// reinspect (for encodings: one read as UTF-8; for padding: one not padded yet),
+    /// the scan failure from
     /// `trigger` is reported as before.
     pub(super) fn repair(
         &mut self,
@@ -174,6 +177,7 @@ impl Workspace {
                             .source
                             .encoding
                             .is_some_and(|encoding| encoding.encoding.is_utf8()),
+                        Repair::Padding => !tab.source.null_padding,
                     }
             });
         if eligible {
@@ -206,11 +210,14 @@ impl Workspace {
             Text,
             /// `Backend::redetect_encoding`.
             Redetect,
+            /// `Backend::pad_rows`.
+            Pad,
         }
         let (call, status) = match &cause {
             Reinspect::Reload => (Call::Reload, None),
             Reinspect::Repair(Repair::Text, _) => (Call::Text, Some("files.retyping")),
             Reinspect::Repair(Repair::Encoding, _) => (Call::Redetect, Some("files.redetecting")),
+            Reinspect::Repair(Repair::Padding, _) => (Call::Pad, Some("files.padding")),
         };
         self.reload.source = Some(source);
         self.reload.revision += 1;
@@ -226,6 +233,7 @@ impl Workspace {
                         Call::Reload => backend.reload(source, worker_cancel),
                         Call::Text => backend.text_fallback(source, worker_cancel),
                         Call::Redetect => backend.redetect_encoding(source, worker_cancel),
+                        Call::Pad => backend.pad_rows(source, worker_cancel),
                     }
                 })
                 .await;
@@ -265,6 +273,14 @@ impl Workspace {
                                 show_encoding_found(found, window, cx);
                             }
                             _ => this.report_repair_failure(index, trigger, None, cx),
+                        }
+                    }
+                    (Ok(source), Reinspect::Repair(Repair::Padding, trigger)) => {
+                        if source.null_padding && !this.tabs[index].source.null_padding {
+                            this.replace_source(index, source, true, window, cx);
+                            show_padding(window, cx);
+                        } else {
+                            this.report_repair_failure(index, trigger, None, cx);
                         }
                     }
                     (Err(error), Reinspect::Reload) => {
@@ -383,6 +399,8 @@ pub(super) enum Repair {
     Text,
     /// Text read as UTF-8 was not UTF-8: detect the encoding from every byte.
     Encoding,
+    /// A row had fewer fields than the header: pad short rows with NULL.
+    Padding,
 }
 
 /// The scan whose failure started a repair.
@@ -399,7 +417,8 @@ pub(super) struct RepairRequested(pub(super) Repair);
 impl EventEmitter<RepairRequested> for Workspace {}
 
 /// The repair that can fix a scan failing with `error`, if any: a CSV/TSV value that
-/// does not fit its inferred column type, or text that is not valid UTF-8.
+/// does not fit its inferred column type, text that is not valid UTF-8, or a row with
+/// fewer fields than the header.
 pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
     match error {
         QueryError::Unreadable {
@@ -410,6 +429,10 @@ pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
             problem: FileProblem::NotUtf8,
             ..
         } => Some(Repair::Encoding),
+        QueryError::Unreadable {
+            problem: FileProblem::CsvMissingColumns { .. },
+            ..
+        } => Some(Repair::Padding),
         _ => None,
     }
 }
@@ -436,6 +459,17 @@ fn show_encoding_found(found: SourceEncoding, window: &mut Window, cx: &mut App)
 }
 
 /// Open a warning dialog naming the CSV/TSV columns that are now read as text.
+/// Open a warning dialog saying rows with missing columns are now read with NULL there,
+/// after `Repair::Padding` rebuilt the tab.
+fn show_padding(window: &mut Window, cx: &mut App) {
+    window.open_alert_dialog(cx, |dialog, _, _| {
+        dialog
+            .title(tr!("files.padded_title"))
+            .description(tr!("files.padded"))
+            .ok_text(tr!("files.text_columns_ok"))
+    });
+}
+
 fn show_text_columns(columns: &[String], window: &mut Window, cx: &mut App) {
     let separator = crate::i18n::tr_string!("files.column_separator");
     let message = SharedString::from(crate::i18n::tr_string!(

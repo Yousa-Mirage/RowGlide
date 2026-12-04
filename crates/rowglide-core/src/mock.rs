@@ -51,6 +51,7 @@ impl Backend for MockBackend {
                 dataset: None,
                 text_columns: Vec::new(),
                 encoding: None,
+                null_padding: false,
             },
             Source {
                 id: 1,
@@ -64,6 +65,7 @@ impl Backend for MockBackend {
                 dataset: None,
                 text_columns: Vec::new(),
                 encoding: None,
+                null_padding: false,
             },
             Source {
                 id: 2,
@@ -77,6 +79,7 @@ impl Backend for MockBackend {
                 dataset: None,
                 text_columns: Vec::new(),
                 encoding: None,
+                null_padding: false,
             },
         ]
     }

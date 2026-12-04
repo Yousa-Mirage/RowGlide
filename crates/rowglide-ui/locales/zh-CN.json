@@ -64,6 +64,9 @@
     "open_folder": "打开文件夹…",
     "folder_prompt": "打开 Parquet 数据集文件夹",
     "encoding_lossy": "部分字节无法按此编码解码，显示为 �。",
+    "padding": "正在重新读取文件，把缺少的列读为空值…",
+    "padded_title": "部分行缺少列",
+    "padded": "部分行的列数少于表头，缺少的列现在显示为 NULL。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
     "redetecting": "正在读取整个文件检测编码…",
     "encoding_found_title": "已按 %{encoding} 读取文件",
     "encoding_found": "文件开头之后有内容不是 UTF-8 编码，检测为 %{encoding} 后已重新读取。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。"
@@ -263,6 +266,7 @@
       "not_utf8": "文件中有不是 UTF-8 的字节，且无法识别出其他编码",
       "csv_layout": "无法识别 CSV 的分隔符或结构，文件可能不是文本 CSV",
       "csv_columns": "CSV 第 %{line} 行的列数与其他行不一致",
+      "csv_missing_columns": "CSV 第 %{line} 行的列数少于表头",
       "csv_value": "CSV 第 %{line} 行的值与按前面各行推断的列类型不符",
       "csv_row": "CSV 第 %{line} 行无法解析，可能有未闭合的引号",
       "corrupt_compression": "压缩数据已损坏或不完整"
@@ -295,7 +299,8 @@
       "no_cache_dir": "无法找到用户缓存目录",
       "budget": "缓存预算必须为正数",
       "row_unavailable": "该结果行不可用",
-      "detect_encoding_unsupported": "此文件不能检测编码"
+      "detect_encoding_unsupported": "此文件不能检测编码",
+      "pad_rows_unsupported": "此文件不能把缺少的列读为空值"
     },
     "limit": {
       "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",

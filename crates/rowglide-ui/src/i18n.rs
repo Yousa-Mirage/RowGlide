@@ -166,6 +166,9 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
         FileProblem::CorruptCompression => tr_string!("errors.file.corrupt_compression"),
         FileProblem::CsvLayout => tr_string!("errors.file.csv_layout"),
         FileProblem::CsvColumns { line } => tr_string!("errors.file.csv_columns", line = line),
+        FileProblem::CsvMissingColumns { line } => {
+            tr_string!("errors.file.csv_missing_columns", line = line)
+        }
         FileProblem::CsvValue { line } => tr_string!("errors.file.csv_value", line = line),
         FileProblem::CsvRow { line } => tr_string!("errors.file.csv_row", line = line),
     }
@@ -271,6 +274,9 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         }
         RequestError::Unsupported(Operation::DetectEncoding) => {
             tr_string!("errors.request.detect_encoding_unsupported")
+        }
+        RequestError::Unsupported(Operation::PadRows) => {
+            tr_string!("errors.request.pad_rows_unsupported")
         }
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
@@ -549,6 +555,7 @@ mod tests {
             RequestError::Unsupported(Operation::Metadata),
             RequestError::Unsupported(Operation::TextFallback),
             RequestError::Unsupported(Operation::DetectEncoding),
+            RequestError::Unsupported(Operation::PadRows),
             RequestError::NotAFile,
             RequestError::UnsupportedFormat,
             RequestError::NonUtf8Path,
@@ -593,6 +600,7 @@ mod tests {
             FileProblem::CorruptCompression,
             FileProblem::CsvLayout,
             FileProblem::CsvColumns { line: 30_002 },
+            FileProblem::CsvMissingColumns { line: 30_002 },
             FileProblem::CsvValue { line: 30_002 },
             FileProblem::CsvRow { line: 30_002 },
         ] {
@@ -608,6 +616,7 @@ mod tests {
             if matches!(
                 problem,
                 FileProblem::CsvColumns { .. }
+                    | FileProblem::CsvMissingColumns { .. }
                     | FileProblem::CsvValue { .. }
                     | FileProblem::CsvRow { .. }
             ) {

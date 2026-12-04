@@ -577,6 +577,142 @@ fn scan_failures_report_classified_problems() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Run `sql` against `source` and return the first row as strings.
+fn sql_row(
+    backend: &DuckDbBackend,
+    source: &rowglide_core::Source,
+    sql: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let cancel = Cancellation::default();
+    let result = Preview::collect(
+        backend.query(Query::sql(source.id, sql), cancel.clone())?,
+        &cancel,
+    )?;
+    let batch = result.batches.first().ok_or("SQL returned no batch")?;
+    Ok(batch
+        .columns()
+        .iter()
+        .map(|column| arrow_cast::display::array_value_to_string(column, 0))
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Rows with fewer fields than the header read as NULL in the missing columns instead
+/// of collapsing the file into one column of whole lines, even next to a quoted field
+/// spanning lines (which DuckDB's parallel reader cannot pad). A single-column file
+/// whose values contain commas stays one column, and TSV pads like CSV.
+#[test]
+fn short_rows_are_padded_with_null() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let short = temp.path().join("short.csv");
+    fs::write(
+        &short,
+        "id,name,score\n1,\"Zhang\nSan\",2.5\n2,Li\n3\n4,Wang,4.5\n",
+    )?;
+    let source = backend.open(&short, Cancellation::default())?;
+    assert!(source.null_padding);
+    let names = source
+        .schema
+        .fields()
+        .iter()
+        .map(|field| field.name().as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["id", "name", "score"]);
+    assert_eq!(column_type(&source, "id")?, arrow_schema::DataType::Int64);
+    assert_eq!(
+        column_type(&source, "score")?,
+        arrow_schema::DataType::Float64
+    );
+    assert_eq!(
+        browse_lines(&backend, &source, "")?,
+        ["1|Zhang\nSan|2.5", "2|Li|", "3||", "4|Wang|4.5"]
+    );
+    assert_eq!(
+        sql_row(
+            &backend,
+            &source,
+            "SELECT count(*), count(name), count(score) FROM current_file"
+        )?,
+        ["4", "3", "2"]
+    );
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert!(reloaded.null_padding);
+
+    let single = temp.path().join("single.csv");
+    fs::write(&single, "text\nhello\nhi, there\nok\nfine\n")?;
+    let single = backend.open(&single, Cancellation::default())?;
+    assert!(!single.null_padding);
+    assert_eq!(single.schema.fields().len(), 1);
+    assert_eq!(browse_lines(&backend, &single, "there")?, ["hi, there"]);
+
+    let complete = temp.path().join("complete.csv");
+    fs::write(&complete, "a,b\n1,x\n2,y\n")?;
+    assert!(
+        !backend
+            .open(&complete, Cancellation::default())?
+            .null_padding
+    );
+
+    let tsv = temp.path().join("short.tsv");
+    fs::write(&tsv, "a\tb\tc\n1\tx\t2\n2\n3\ty\n")?;
+    let tsv = backend.open(&tsv, Cancellation::default())?;
+    assert!(tsv.null_padding);
+    assert_eq!(browse_lines(&backend, &tsv, "")?, ["1|x|2", "2||", "3|y|"]);
+    Ok(())
+}
+
+/// A short row after the inference sample fails scans as `CsvMissingColumns`;
+/// `pad_rows` rereads the file with NULL there, keeping its ID, and reloads keep the
+/// padding. Parquet cannot be padded.
+#[test]
+fn late_short_rows_are_padded_on_request() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let (path, line) = large_csv(temp.path(), "late.csv", "42\n")?;
+    let source = backend.open(&path, Cancellation::default())?;
+    assert!(!source.null_padding);
+    let error = scan_error(&backend, &path, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable { problem: FileProblem::CsvMissingColumns { line: reported }, .. }
+                if *reported == line
+        ),
+        "{error:?}"
+    );
+    let padded = backend.pad_rows(source.id, Cancellation::default())?;
+    assert_eq!(padded.id, source.id);
+    assert_eq!(padded.schema_revision, source.schema_revision + 1);
+    assert!(padded.null_padding);
+    assert_eq!(
+        sql_row(
+            &backend,
+            &padded,
+            "SELECT count(*), count(name), max(id) FROM current_file"
+        )?,
+        ["1200001", "1200000", "1199999"]
+    );
+    assert!(
+        backend
+            .reload(source.id, Cancellation::default())?
+            .null_padding
+    );
+
+    let parquet = temp.path().join("plain.parquet");
+    Connection::open_in_memory()?.execute(
+        "COPY (SELECT 1 AS id) TO ? (FORMAT parquet)",
+        [parquet.to_string_lossy().as_ref()],
+    )?;
+    let parquet = backend.open(&parquet, Cancellation::default())?;
+    assert!(matches!(
+        backend.pad_rows(parquet.id, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::PadRows)
+        ))
+    ));
+    Ok(())
+}
+
 /// Write `id,name` rows past the 16 MiB full-sniff limit, then `tail`, to `dir/name`.
 /// Returns the path and the 1-based line number of `tail`'s first line.
 fn large_csv(
