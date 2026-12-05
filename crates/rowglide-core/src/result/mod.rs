@@ -22,6 +22,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -116,6 +117,10 @@ pub struct ResultSnapshot {
     pub memory_bytes: usize,
     /// Bytes committed to indexed disk segments.
     pub disk_bytes: u64,
+    /// Wall-clock time since the result started, measured when the snapshot is taken while
+    /// running and frozen when the first terminal phase is published. It covers query
+    /// execution, transfer and caching of every retained batch, not GUI rendering.
+    pub elapsed: Duration,
 }
 
 /// One retained batch's row range and optional location in the private IPC file.
@@ -171,6 +176,8 @@ struct Shared {
     writer: Mutex<Option<(std::fs::File, Arc<disk::Disk>)>>,
     /// Monotonic last-access stamp used to select a result for reclamation.
     touched: AtomicU64,
+    /// When [`QueryResult::start`] accepted the query; the origin of `elapsed`.
+    started: Instant,
 }
 
 /// An owned batch and its retained-memory reservation; shallow GUI clones are additional.
@@ -195,10 +202,12 @@ impl Shared {
     }
 
     /// Publish a terminal state without overwriting an earlier cancel or storage failure.
+    /// The first terminal state also freezes the reported elapsed time.
     fn finish(&self, phase: ResultPhase) {
         let mut state = self.state();
         if state.snapshot.phase == ResultPhase::Running {
             state.snapshot.phase = phase;
+            state.snapshot.elapsed = self.started.elapsed();
         }
         drop(state);
         self.notify();
@@ -244,6 +253,7 @@ impl QueryResult {
                     phase: ResultPhase::Running,
                     memory_bytes: 0,
                     disk_bytes: 0,
+                    elapsed: Duration::ZERO,
                 },
                 segments: Vec::new(),
                 cache: HashMap::new(),
@@ -260,6 +270,7 @@ impl QueryResult {
             touched: AtomicU64::new(store.tick()),
             store: store.clone(),
             writer: Mutex::new(None),
+            started: Instant::now(),
         });
         store.register(&shared);
         let (reads, receiver) = mpsc::channel(8);
@@ -287,8 +298,13 @@ impl QueryResult {
     }
 
     /// Clone lightweight progress metadata without waiting for disk or query execution.
+    /// A running snapshot reports the time elapsed so far; a terminal one its frozen total.
     pub fn snapshot(&self) -> ResultSnapshot {
-        self.shared.state().snapshot.clone()
+        let mut snapshot = self.shared.state().snapshot.clone();
+        if snapshot.phase == ResultPhase::Running {
+            snapshot.elapsed = self.shared.started.elapsed();
+        }
+        snapshot
     }
 
     /// Subscribe independently to future progress and cache changes, without retaining data.

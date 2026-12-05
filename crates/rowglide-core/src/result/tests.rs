@@ -92,6 +92,30 @@ fn rows_are_available_before_completion() -> Result<(), QueryError> {
     Ok(())
 }
 
+/// Running snapshots report growing elapsed time; the terminal phase freezes it.
+#[test]
+fn elapsed_grows_while_running_and_freezes_at_terminal_phase() -> Result<(), QueryError> {
+    let result = QueryResult::start(
+        ResultStore::new(CacheLimits::default())?,
+        Arc::new(PausedBackend),
+        Query::default(),
+        Cancellation::default(),
+        ResultLimits::default(),
+    )?;
+    let first = result.snapshot().elapsed;
+    thread::sleep(Duration::from_millis(20));
+    let running = result.snapshot();
+    assert_eq!(running.phase, ResultPhase::Running);
+    assert!(running.elapsed >= first + Duration::from_millis(20));
+    result.cancel();
+    let frozen = result.snapshot().elapsed;
+    assert!(frozen >= running.elapsed);
+    thread::sleep(Duration::from_millis(20));
+    assert_eq!(result.snapshot().phase, ResultPhase::Cancelled);
+    assert_eq!(result.snapshot().elapsed, frozen);
+    Ok(())
+}
+
 /// A damaged disk segment changes a completed result to an explicit read failure.
 #[test]
 fn cache_read_failure_is_not_success() -> Result<(), QueryError> {

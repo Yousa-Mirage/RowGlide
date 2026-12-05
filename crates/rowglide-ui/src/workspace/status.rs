@@ -39,9 +39,9 @@ impl fmt::Display for Status {
             Self::Message(key) => f.write_str(&tr_string!(*key)),
             Self::Browse(page, elapsed) => write!(
                 f,
-                "{} · {:.0} ms",
+                "{} · {}",
                 page.label(&rust_i18n::locale()),
-                elapsed.as_secs_f64() * 1000.
+                duration(*elapsed)
             ),
             Self::Sql(snapshot) => f.write_str(&sql::status(snapshot)),
             Self::Error(error) => f.write_str(&query_error(error)),
@@ -60,6 +60,16 @@ impl fmt::Display for Status {
                 Ok(())
             }
         }
+    }
+}
+
+/// Format a measured query time: whole milliseconds below one second, otherwise
+/// seconds with two decimals so long SQL runs stay readable.
+pub(super) fn duration(elapsed: Duration) -> String {
+    if elapsed < Duration::from_secs(1) {
+        format!("{:.0} ms", elapsed.as_secs_f64() * 1000.)
+    } else {
+        format!("{:.2} s", elapsed.as_secs_f64())
     }
 }
 
@@ -110,10 +120,19 @@ pub(super) fn open_failure(errors: &[(PathBuf, QueryError)]) -> (String, String)
 
 #[cfg(test)]
 mod tests {
-    use super::{LISTED_FAILURES, Status, open_failure};
+    use super::{LISTED_FAILURES, Status, duration, open_failure};
     use crate::i18n::{brief, query_error, tr_string};
     use rowglide_core::QueryError;
-    use std::{path::PathBuf, rc::Rc};
+    use std::{path::PathBuf, rc::Rc, time::Duration};
+
+    /// Short times stay in milliseconds; a second or more switches to seconds.
+    #[test]
+    fn duration_switches_units_at_one_second() {
+        assert_eq!(duration(Duration::from_micros(381_400)), "381 ms");
+        assert_eq!(duration(Duration::from_millis(999)), "999 ms");
+        assert_eq!(duration(Duration::from_millis(1000)), "1.00 s");
+        assert_eq!(duration(Duration::from_millis(83_456)), "83.46 s");
+    }
 
     /// Build a multi-line engine-style failure whose context must not reach notifications.
     fn failure(reason: &str) -> QueryError {

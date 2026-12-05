@@ -128,17 +128,20 @@ impl Workspace {
 }
 
 /// Describe generated rows without implying completeness before a successful terminal event.
+///
+/// Terminal phases append the result's frozen elapsed time. Running phases omit it, because
+/// the status only refreshes when a batch arrives and a stale running time would mislead.
 pub(super) fn status(snapshot: &ResultSnapshot) -> String {
+    let rows = snapshot.rows;
+    let elapsed = super::status::duration(snapshot.elapsed);
     match &snapshot.phase {
         ResultPhase::Running if snapshot.schema.is_none() => tr_string!("sql.executing"),
-        ResultPhase::Running => tr_string!("sql.loading", rows = snapshot.rows),
-        ResultPhase::Complete => tr_string!("sql.complete", rows = snapshot.rows),
-        ResultPhase::Cancelled => {
-            tr_string!("sql.cancelled", rows = snapshot.rows)
-        }
+        ResultPhase::Running => tr_string!("sql.loading", rows = rows),
+        ResultPhase::Complete => tr_string!("sql.complete", rows = rows, elapsed = elapsed),
+        ResultPhase::Cancelled => tr_string!("sql.cancelled", rows = rows, elapsed = elapsed),
         ResultPhase::Failed(error) => {
             let error = crate::i18n::query_error(error);
-            tr_string!("sql.failed", rows = snapshot.rows, error = error)
+            tr_string!("sql.failed", rows = rows, elapsed = elapsed, error = error)
         }
     }
 }
@@ -157,14 +160,20 @@ mod tests {
             phase: ResultPhase::Complete,
             memory_bytes: 0,
             disk_bytes: 0,
+            elapsed: std::time::Duration::from_millis(1234),
         };
-        assert_eq!(status(&snapshot), "12000 rows · Complete");
+        assert_eq!(status(&snapshot), "12000 rows · Complete · 1.23 s");
         snapshot.phase = ResultPhase::Cancelled;
         assert!(status(&snapshot).contains("Partial result"));
+        assert!(status(&snapshot).ends_with("1.23 s"));
         snapshot.phase = ResultPhase::Failed(std::sync::Arc::new(QueryError::CacheIo(
             std::io::Error::other("Disk full"),
         )));
+        assert!(status(&snapshot).contains("1.23 s · "));
         assert!(status(&snapshot).contains("Disk full"));
         assert!(!status(&snapshot).contains("Complete"));
+        snapshot.phase = ResultPhase::Running;
+        snapshot.schema = Some(std::sync::Arc::new(arrow_schema::Schema::empty()));
+        assert!(!status(&snapshot).contains("1.23 s"));
     }
 }

@@ -208,9 +208,9 @@
     "help_examples": "%{count} 个示例",
     "help": "用一条只读语句（如 SELECT、WITH、PIVOT 或 SUMMARIZE）查询 current_file。加载所有返回行；点击“取消”可停止执行。",
     "loading": "已加载 %{rows} 行 · 加载中…",
-    "complete": "%{rows} 行 · 已完成",
-    "cancelled": "已加载 %{rows} 行 · 已取消 · 部分结果",
-    "failed": "已加载 %{rows} 行 · 部分结果 · %{error}",
+    "complete": "%{rows} 行 · 已完成 · %{elapsed}",
+    "cancelled": "已加载 %{rows} 行 · 已取消 · 部分结果 · %{elapsed}",
+    "failed": "已加载 %{rows} 行 · 部分结果 · %{elapsed} · %{error}",
     "executing": "正在执行 SQL…"
   },
   "query": {

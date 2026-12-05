@@ -501,9 +501,10 @@ mod tests {
                 "sql.failed",
                 locale = "zh-CN",
                 rows = 12,
+                elapsed = "381 ms",
                 error = "raw diagnostic"
             ),
-            "已加载 12 行 · 部分结果 · raw diagnostic"
+            "已加载 12 行 · 部分结果 · 381 ms · raw diagnostic"
         );
     }
 

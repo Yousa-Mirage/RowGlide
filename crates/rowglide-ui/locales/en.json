@@ -208,9 +208,9 @@
     "help_examples": "%{count} examples",
     "help": "Query current_file with one read-only statement such as SELECT, WITH, PIVOT or SUMMARIZE. All returned rows are loaded; Cancel stops execution.",
     "loading": "%{rows} rows loaded · Loading…",
-    "complete": "%{rows} rows · Complete",
-    "cancelled": "%{rows} rows loaded · Cancelled · Partial result",
-    "failed": "%{rows} rows loaded · Partial result · %{error}",
+    "complete": "%{rows} rows · Complete · %{elapsed}",
+    "cancelled": "%{rows} rows loaded · Cancelled · Partial result · %{elapsed}",
+    "failed": "%{rows} rows loaded · Partial result · %{elapsed} · %{error}",
     "executing": "Executing SQL…"
   },
   "query": {
