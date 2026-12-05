@@ -54,6 +54,50 @@ fn editor_controls_and_cancel(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// The column select searches by typed text and Enter writes the match into the draft,
+/// resetting the value for the new kind and keeping focus on the row's select.
+#[gpui_kit::test]
+fn column_select_searches_and_confirms(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        let id = cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filters-toggle", cx);
+            window.click("add-filter", cx);
+            window.render_frame(cx);
+            let id = view.read(cx).current().drafts.filters[0].id;
+            assert_eq!(view.read(cx).current().drafts.filters[0].column, 0);
+            window.click(("filter-column", id), cx);
+            id
+        })?;
+        // Opening, searching and confirming each finish in deferred work.
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.input("act", cx);
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).current().drafts.filters.len(), 1);
+            let row = &view.read(cx).current().drafts.filters[0];
+            assert_eq!(row.id, id);
+            assert_eq!(row.column, 4);
+            assert_eq!(row.value, "true");
+            let editor = &view.read(cx).filter_editors[0];
+            assert!(editor.column.focus_handle(cx).is_focused(window));
+            assert_eq!(editor.column.read(cx).selected_value(), Some(&4));
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Raw unfinished literals and panel preferences survive mode/tab switches without applying.
 #[gpui_kit::test]
 fn drafts_survive_sessions_and_scroll_beyond_32_conditions(cx: &mut TestAppContext) {

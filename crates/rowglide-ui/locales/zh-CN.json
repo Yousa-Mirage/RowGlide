@@ -375,6 +375,7 @@
     "clear": "清空条件",
     "help": "所有条件以 AND 连接 · 嵌套或不支持的字段请使用 SQL",
     "column": "列",
+    "column_search": "搜索列",
     "operator": "操作符",
     "value": "值",
     "true": "是",

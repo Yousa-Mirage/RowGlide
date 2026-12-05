@@ -375,6 +375,7 @@
     "clear": "Clear filters",
     "help": "All conditions use AND · Use SQL for nested or unsupported fields",
     "column": "Column",
+    "column_search": "Search columns",
     "operator": "Operator",
     "value": "Value",
     "true": "Yes",

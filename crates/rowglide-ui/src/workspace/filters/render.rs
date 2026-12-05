@@ -2,8 +2,7 @@
 
 use super::{DayPicker, Edit, operator_label};
 use crate::{
-    cells,
-    i18n::{tr, tr_string},
+    i18n::tr,
     workspace::{Workspace, state::FilterDraft},
 };
 use gpui_kit::component::{
@@ -13,6 +12,7 @@ use gpui_kit::component::{
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
     popover::Popover,
+    select::Select,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -170,48 +170,25 @@ impl Workspace {
     ) -> AnyElement {
         let source = tab.source.id;
         let id = row.id;
-        let schema = tab.source.schema.clone();
-        let column = row.column;
-        let label = schema
-            .fields()
-            .get(column)
-            .map(|field| {
-                format!(
-                    "{} · {}",
-                    field.name(),
-                    cells::type_label(field.data_type())
-                )
-            })
-            .unwrap_or_else(|| tr_string!("filters.column"));
-        let weak = cx.entity().downgrade();
-        let columns = Button::new(("filter-column", id))
-            .small()
-            .label(label)
-            .accessibility_label(tr!("filters.column"))
-            .disabled(blocked)
-            .dropdown_menu(move |mut menu, _, _| {
-                menu = menu.scrollable(true);
-                for (index, field) in schema.fields().iter().enumerate() {
-                    if filter_kind(field.data_type()).is_none() {
-                        continue;
-                    }
-                    let weak = weak.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new(format!(
-                            "{} · {}",
-                            field.name(),
-                            cells::type_label(field.data_type())
-                        ))
-                        .checked(index == column)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                this.edit_filter(source, id, Edit::Column(index), window, cx)
-                            });
-                        }),
-                    );
-                }
-                menu
-            });
+        let editor = self.filter_editors.iter().find(|editor| editor.id == id);
+        // Editors are rebuilt with every draft change, so a row without one only exists
+        // for the frame before that rebuild; it shows a disabled placeholder.
+        let columns = match editor {
+            Some(editor) => Select::new(&editor.column)
+                .id(("filter-column", id))
+                .small()
+                .w_full()
+                .menu_width(px(360.))
+                .search_placeholder(tr!("filters.column_search"))
+                .accessibility_label(tr!("filters.column"))
+                .disabled(blocked)
+                .into_any_element(),
+            None => Button::new(("filter-column", id))
+                .small()
+                .label(tr!("filters.column"))
+                .disabled(true)
+                .into_any_element(),
+        };
         let choices = filter_operators(&row.data_type)
             .iter()
             .map(|op| (Some(*op), false))

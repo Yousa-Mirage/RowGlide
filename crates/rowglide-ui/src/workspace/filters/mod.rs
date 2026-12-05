@@ -1,5 +1,6 @@
 //! Per-tab predicate editing and applied-condition presentation.
 
+mod columns;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -9,22 +10,28 @@ use super::{
     state::{BrowseDraft, FilterDraft},
 };
 use crate::i18n::{tr, tr_string};
+use columns::{ColumnChoices, column_choices};
 use gpui_kit::component::calendar::{CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 use jiff::civil;
 use rowglide_core::{CompareOp, FilterCondition, FilterKind, filter_kind, filter_operators};
 
-/// Active row input and its subscription; dropping it releases all editor listeners.
+/// Active row controls and their subscriptions; dropping it releases all editor listeners.
 pub(super) struct FilterEditor {
     /// Stable identity from the saved draft, independent of list position.
     id: usize,
+    /// Searchable column select; its menu is virtualized, so wide schemas stay responsive.
+    column: Entity<SelectState<ColumnChoices>>,
     /// Raw literal input; numeric parsing happens only on Apply.
     input: Entity<InputState>,
     /// Popup day picker for date and timestamp columns; `None` for every other kind.
     picker: Option<DayPicker>,
     /// Writes input changes back into the owning tab's draft.
     _subscription: Subscription,
+    /// Applies a confirmed column choice to the owning row through [`Edit::Column`].
+    _column_subscription: Subscription,
 }
 
 /// Popup calendar that writes one chosen day into a temporal value input.
@@ -107,14 +114,33 @@ impl Workspace {
     /// Recreate active controls from saved raw drafts after session restoration.
     /// Each subscription is scoped to a source ID and stable row ID; old controls cannot
     /// mutate another tab after switching, deleting a row or reloading the source.
+    /// Column labels are built once per call and shared by every row's select.
     pub(super) fn sync_filter_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.filter_editors.clear();
         let Some(tab) = self.active_tab() else {
             return;
         };
         let source = tab.source.id;
+        let choices = column_choices(&tab.source.schema);
         for row in tab.drafts.filters.clone() {
             let id = row.id;
+            let current = row.column;
+            let column = cx.new(|cx| {
+                let delegate = ColumnChoices::new(choices.clone());
+                let selected = delegate.row_of(current);
+                SelectState::new(delegate, selected, window, cx).searchable(true)
+            });
+            let column_subscription = cx.subscribe_in(
+                &column,
+                window,
+                move |this, _, event: &SelectEvent<ColumnChoices>, window, cx| {
+                    if let SelectEvent::Confirm(Some(choice)) = event
+                        && *choice != current
+                    {
+                        this.edit_filter(source, id, Edit::Column(*choice), window, cx);
+                    }
+                },
+            );
             let input = cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(row.value)
@@ -139,9 +165,11 @@ impl Workspace {
             .then(|| Self::day_picker(id, &input, window, cx));
             self.filter_editors.push(FilterEditor {
                 id,
+                column,
                 input,
                 picker,
                 _subscription: subscription,
+                _column_subscription: column_subscription,
             });
         }
     }
@@ -267,6 +295,8 @@ impl Workspace {
     }
 
     /// Apply a menu choice to a still-current row; never dispatch a query implicitly.
+    /// Editors are rebuilt afterwards; a column change returns focus to the row's new
+    /// column select so keyboard users stay on the control they used.
     fn edit_filter(
         &mut self,
         source: usize,
@@ -285,6 +315,7 @@ impl Workspace {
         let Some(row) = tab.drafts.filters.iter_mut().find(|row| row.id == id) else {
             return;
         };
+        let refocus = matches!(edit, Edit::Column(_));
         match edit {
             Edit::Column(column) => {
                 let Some(field) = schema.fields().get(column) else {
@@ -317,6 +348,9 @@ impl Workspace {
             Edit::Boolean(value) => row.value = value.to_string(),
         }
         self.sync_filter_editors(window, cx);
+        if refocus && let Some(editor) = self.filter_editors.iter().find(|editor| editor.id == id) {
+            editor.column.focus_handle(cx).focus(window, cx);
+        }
         cx.notify();
     }
 
