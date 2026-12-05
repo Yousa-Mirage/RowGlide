@@ -8,6 +8,7 @@ mod engine;
 mod filter;
 mod freshness;
 mod parquet;
+mod reader;
 mod sql;
 mod stream;
 

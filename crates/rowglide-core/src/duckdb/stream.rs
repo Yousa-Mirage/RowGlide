@@ -3,7 +3,7 @@
 use super::{
     database::Database,
     engine::{self, FileSource},
-    sql,
+    reader, sql,
 };
 use crate::{BatchCursor, Cancellation, Query, QueryError};
 use arrow_array::RecordBatch;
@@ -242,7 +242,7 @@ fn produce(
     let session = database.connect()?;
     let conn = &session.conn;
     let _interrupt = Interrupt::new(conn, cancel.clone())?;
-    engine::register(
+    reader::register(
         conn,
         &file.target,
         file.info.format,
