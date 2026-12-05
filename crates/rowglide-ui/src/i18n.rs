@@ -311,8 +311,6 @@ fn limit_error(error: &rowglide_core::LimitError) -> String {
     use rowglide_core::LimitError;
     let mib = |bytes: usize| bytes / (1024 * 1024);
     match error {
-        LimitError::Page { bytes } => tr_string!("errors.limit.page", mib = mib(*bytes)),
-        LimitError::Batch { bytes } => tr_string!("errors.limit.batch", mib = mib(*bytes)),
         LimitError::Metadata { bytes } => tr_string!("errors.limit.metadata", mib = mib(*bytes)),
         LimitError::MemoryCache => tr_string!("errors.limit.memory_cache"),
         LimitError::MemoryReclaim => tr_string!("errors.limit.memory_reclaim"),
@@ -584,8 +582,6 @@ mod tests {
         ]
         .map(QueryError::from);
         let limit = [
-            LimitError::Page { bytes: 16 << 20 },
-            LimitError::Batch { bytes: 16 << 20 },
             LimitError::Metadata { bytes: 8 << 20 },
             LimitError::MemoryCache,
             LimitError::MemoryReclaim,
@@ -665,7 +661,7 @@ mod tests {
         assert!(limit.contains("10000"), "{limit}");
         let column = super::query_error(&RequestError::InvalidColumn("price".into()).into());
         assert!(column.contains("price"));
-        let page = super::query_error(&LimitError::Page { bytes: 16 << 20 }.into());
-        assert!(page.contains("16"));
+        let metadata = super::query_error(&LimitError::Metadata { bytes: 8 << 20 }.into());
+        assert!(metadata.contains('8'), "{metadata}");
     }
 }

@@ -17,8 +17,8 @@ pub struct BrowsePage {
 
 /// A complete retained Browse page and evidence that another row exists.
 ///
-/// A short or empty page is valid at EOF. Memory-budget failures return an error
-/// instead of constructing a partial `PageResult`.
+/// A short or empty page is valid at EOF. Failures return an error instead of
+/// constructing a partial `PageResult`.
 pub struct PageResult {
     /// Complete requested page or the shorter final page, with its result schema.
     pub preview: Preview,
@@ -89,22 +89,20 @@ impl BrowsePage {
     ///
     /// Replaces the query's range with this range plus one lookahead row, preserving
     /// its source, filter and sort. The lookahead is excluded from displayed rows and
-    /// sets `PageResult::has_next`, avoiding a full count scan. Retained Arrow buffers
-    /// are capped at 16 MiB, including buffers shared by sliced batches. The cursor is
-    /// dropped before returning, which may wait for backend cleanup.
+    /// sets `PageResult::has_next`, avoiding a full count scan. The page has no byte
+    /// budget: its memory grows with the user's Limit and the width of the rows. The
+    /// cursor is dropped before returning, which may wait for backend cleanup.
     ///
     /// # Errors
     ///
-    /// Rejects pages exceeding the memory budget. Propagates backend,
-    /// fetch and cancellation errors; no partial page is returned as a success.
+    /// Propagates backend, fetch and cancellation errors; no partial page is returned
+    /// as a success.
     pub fn load(
         self,
         backend: &dyn Backend,
         mut query: BrowseQuery,
         cancel: &Cancellation,
     ) -> Result<PageResult, QueryError> {
-        const MAX_BYTES: usize = 16 * 1024 * 1024;
-
         query.limit = Some(self.limit + 1);
         query.offset = self.offset;
         let mut cursor = backend.query(query.into(), cancel.clone())?;
@@ -115,7 +113,6 @@ impl BrowsePage {
             total_rows: None,
             truncated: false,
         };
-        let mut bytes = 0usize;
         let mut has_next = false;
         loop {
             cancel.check()?;
@@ -124,16 +121,8 @@ impl BrowsePage {
             };
             let keep = batch.num_rows().min(self.limit - preview.rows);
             if keep > 0 {
-                let retained = batch.slice(0, keep);
-                // Slices may retain the original buffers; charge those too.
-                bytes = bytes.saturating_add(retained.get_array_memory_size());
-                if bytes > MAX_BYTES {
-                    return Err(QueryError::from(crate::LimitError::Page {
-                        bytes: MAX_BYTES,
-                    }));
-                }
                 preview.rows += keep;
-                preview.batches.push(retained);
+                preview.batches.push(batch.slice(0, keep));
             }
             if batch.num_rows() > keep {
                 has_next = true;
@@ -236,24 +225,23 @@ mod tests {
         Ok(())
     }
 
-    /// Verify that memory-budget and cancellation failures both destroy the cursor.
-    ///
-    /// An oversized string batch must produce an explicit reduce-Limit error instead
-    /// of silently returning a truncated page.
+    /// Pages past the former 16 MiB cap load whole; success and cancellation both
+    /// destroy the cursor.
     #[test]
-    fn oversized_page_and_cancellation_release_the_cursor() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn large_page_loads_and_cancellation_releases_the_cursor()
+    -> Result<(), Box<dyn std::error::Error>> {
         let values: ArrayRef = Arc::new(StringArray::from(vec!["x".repeat(17 * 1024 * 1024)]));
         let backend = Fixture {
             batch: RecordBatch::try_from_iter([("value", values)])?,
             dropped: Arc::new(AtomicBool::new(false)),
         };
-        let result =
-            BrowsePage::default().load(&backend, BrowseQuery::default(), &Cancellation::default());
-        assert!(matches!(
-            result,
-            Err(QueryError::Limit(crate::LimitError::Page { .. }))
-        ));
+        let page = BrowsePage::default().load(
+            &backend,
+            BrowseQuery::default(),
+            &Cancellation::default(),
+        )?;
+        assert_eq!(page.preview.rows, 1);
+        assert!(!page.has_next);
         assert!(backend.dropped.load(Ordering::Relaxed));
 
         backend.dropped.store(false, Ordering::Relaxed);

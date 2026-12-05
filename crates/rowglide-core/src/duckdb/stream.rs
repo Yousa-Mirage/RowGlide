@@ -16,9 +16,6 @@ use std::{
     time::Duration,
 };
 
-/// Largest single engine batch forwarded to consumers, in Arrow buffer bytes.
-const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
-
 /// Owns a cancellation-monitor thread for one DuckDB connection.
 ///
 /// Once cancellation is requested, repeated interrupts cover races between query
@@ -222,8 +219,9 @@ pub(super) fn start(
 
 /// Run one DuckDB query under the engine gate and send its Arrow result stream.
 ///
-/// Owns its database session and interrupt monitor for the entire stream. Sends schema before batches, rejects any batch over 16 MiB and sends End
-/// only on successful exhaustion. A disconnected batch receiver stops production;
+/// Owns its database session and interrupt monitor for the entire stream. Sends schema
+/// before batches, forwards every engine batch whatever its size (consumers own memory
+/// budgets) and sends End only on successful exhaustion. A disconnected batch receiver stops production;
 /// other failures are returned to `start` for error delivery. Bounded sends may
 /// block until the consumer advances or drops its cursor.
 fn produce(
@@ -258,14 +256,7 @@ fn produce(
     send(sender, Message::Schema(batches.get_schema()), &cancel)?;
     for batch in batches {
         cancel.check()?;
-        let batch = batch?;
-        // Avoid retaining a single pathological batch beyond the preview budget.
-        if batch.get_array_memory_size() > MAX_BATCH_BYTES {
-            return Err(QueryError::from(crate::LimitError::Batch {
-                bytes: MAX_BATCH_BYTES,
-            }));
-        }
-        send(sender, Message::Batch(batch), &cancel)?;
+        send(sender, Message::Batch(batch?), &cancel)?;
     }
     file.ensure_current()?;
     send(sender, Message::End, &cancel)

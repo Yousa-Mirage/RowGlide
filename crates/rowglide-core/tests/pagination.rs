@@ -210,3 +210,43 @@ fn parquet_sort_ties_follow_file_position() -> Result<(), Box<dyn std::error::Er
     assert_eq!(sorted_ids(&backend, &query, 700)?, expected);
     Ok(())
 }
+
+/// A wide page larger than the former 16 MiB page and batch caps loads in full.
+///
+/// 1,500 BIGINT columns make each 2,048-row engine batch about 24 MiB, so both the
+/// removed transport cap and the removed page cap would have rejected this page.
+#[test]
+fn wide_pages_past_sixteen_mebibytes_load() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("wide.parquet");
+    let columns = (1..1500)
+        .map(|i| format!("range + {i} AS c{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Connection::open_in_memory()?.execute(
+        &format!("COPY (SELECT range AS id, {columns} FROM range(3000)) TO ? (FORMAT parquet)"),
+        [path.to_string_lossy().as_ref()],
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let page = BrowsePage::new(2500, 0)?.load(
+        &backend,
+        BrowseQuery {
+            source: source.id,
+            ..BrowseQuery::default()
+        },
+        &Cancellation::default(),
+    )?;
+    assert_eq!(page.preview.rows, 2500);
+    assert!(page.has_next);
+    assert_eq!(page.preview.schema.fields().len(), 1500);
+    let bytes: usize = page
+        .preview
+        .batches
+        .iter()
+        .map(|batch| batch.get_array_memory_size())
+        .sum();
+    assert!(bytes > 16 << 20, "{bytes}");
+    assert_eq!(ids(&page.preview)?, (0..2500).collect::<Vec<_>>());
+    Ok(())
+}

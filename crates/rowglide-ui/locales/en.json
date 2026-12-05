@@ -313,8 +313,6 @@
     },
     "limit": {
       "dataset_parts": "The folder contains more than %{parts} Parquet files",
-      "page": "The page exceeds the %{mib} MiB memory budget; reduce Limit and try again",
-      "batch": "A result batch exceeds the %{mib} MiB memory budget; select fewer or smaller values",
       "metadata": "The schema exceeds the %{mib} MiB metadata budget",
       "memory_cache": "A batch exceeds the memory cache budget; select fewer or smaller values",
       "memory_reclaim": "Cannot reclaim SQL result memory; close results or narrow the query",

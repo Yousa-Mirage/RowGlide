@@ -313,8 +313,6 @@
     },
     "limit": {
       "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",
-      "page": "当前页超出 %{mib} MiB 内存预算，请减小 Limit 后重试",
-      "batch": "单个结果批次超出 %{mib} MiB 内存预算，请减少所选的值",
       "metadata": "Schema 超出 %{mib} MiB 元信息预算",
       "memory_cache": "单个批次超出内存缓存预算，请减少所选的值",
       "memory_reclaim": "无法回收 SQL 结果内存，请关闭结果或缩小查询范围",

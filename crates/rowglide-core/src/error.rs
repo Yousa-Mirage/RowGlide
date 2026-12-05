@@ -84,18 +84,6 @@ pub enum RequestError {
 /// A bounded resource budget would be exceeded; nothing is silently truncated.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LimitError {
-    /// One Browse page would retain more than `bytes` of Arrow buffers.
-    #[error("Page exceeds the {bytes}-byte memory budget; reduce Limit and try again")]
-    Page {
-        /// Maximum retained bytes per page.
-        bytes: usize,
-    },
-    /// One engine batch is larger than the `bytes` transport budget.
-    #[error("A result batch exceeds the {bytes}-byte memory budget; select smaller values")]
-    Batch {
-        /// Maximum bytes per transported batch.
-        bytes: usize,
-    },
     /// Logical schema metadata is larger than the `bytes` budget.
     #[error("Schema metadata exceeds the {bytes}-byte memory budget")]
     Metadata {

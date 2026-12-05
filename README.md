@@ -190,9 +190,10 @@ file tabs and remain separate from SQL results.
 
 DuckDB streams typed Arrow batches through a one-batch channel. Browse requests
 one extra row to detect the next page without a COUNT scan. There is no hidden
-row-count ceiling: a 10,000-row Limit returns up to 10,000 matching rows. A page
-that exceeds the 16 MiB retained-buffer budget fails explicitly and asks for a
-smaller Limit. The GUI presents each completed page. Sorting/filtering precede
+row-count ceiling: a 10,000-row Limit returns up to 10,000 matching rows. Pages
+and engine batches have no byte budget, so a page's memory grows with Limit and
+row width (a 1,000-row page of a 6,000-column table holds tens of MiB). The GUI
+presents each completed page. Sorting/filtering precede
 pagination; sorting ties use source order. Deep offsets can require rescanning,
 and files must remain unchanged for consistent navigation.
 
@@ -318,7 +319,7 @@ Workspace owns shared GUI controls and the active task. Each `TabState` retains
 browse inputs, SQL drafts, mode, results and inspector state. Switching a tab or
 mode cancels pending work and restores its session. SQL mode disables browse
 filters and column sorting. Up to three inactive results are retained alongside
-the active result. Browse pages retain at most 16 MiB; SQL results use the per-result
+the active result. Browse pages have no byte budget; SQL results use the per-result
 cache budgets above. These are not global process quotas. Eviction releases result
 buffers and temporary files while keeping inputs;
 use **Reload result** to rerun the last applied query. Column widths are saved
