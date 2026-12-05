@@ -6662,6 +6662,7 @@ dependencies = [
  "rowglide-core",
  "rowglide-ui",
  "sysinfo 0.40.5",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

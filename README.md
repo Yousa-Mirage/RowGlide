@@ -78,24 +78,51 @@ C++ Redistributable for x64. Cross-platform startup still needs manual validatio
 cargo run -p rowglide-app --bin rowglide
 ```
 
-Pass file paths to open them in tabs at startup:
+### Command line
+
+Pass files or Parquet dataset folders to open each one in its own tab:
 
 ```sh
-rowglide "data/example.parquet" "data/another file.pq"
+rowglide sales.parquet ../exports/orders.csv ~/data/events/
 rowglide -- -starts-with-a-hyphen.parquet
 cargo run -p rowglide-app --bin rowglide -- "data/example.parquet"
 ```
 
-With no paths, the usual empty window opens. Paths are inspected in the background;
-duplicates reuse tabs, the last successfully opened file becomes active, and file
-errors are shown in the UI. `--help` and `--version` exit without starting the GUI.
-Startup arguments must be valid UTF-8; invalid encoding is reported without
-replacing filename characters or opening any files.
-On Windows, the executable is `rowglide.exe`; selecting it through **Open with**
-can now pass a file path to the application. Each launch creates its own instance;
-this does not register file associations or forward files to an existing window.
-Windows release builds run without a console window, so `--help`, `--version`
-and argument errors print nothing there; debug builds keep the console.
+- Several paths open together; duplicates reuse a tab and the last one that opens
+  successfully becomes active.
+- Relative paths start from the directory the command runs in, and a leading `~`
+  expands to the home directory, even when quoted.
+- A folder opens as one Parquet dataset, including Hive `key=value` partition
+  folders, exactly like **Open folder…**.
+- From a terminal, paths that do not exist are reported on stderr
+  (`rowglide: <path>: No such file or directory`) and skipped. If none of the paths
+  exist, the command exits with status 1 and no window opens; if only some are
+  missing, the rest open and the exit status is 1. Unsupported or unreadable data
+  is reported in the window.
+- Release builds started from a terminal on macOS and Linux continue in the
+  background, so the prompt returns immediately and closing the terminal leaves
+  the window open. Debug builds (`just dev`) stay in the foreground and keep their
+  logs.
+- With no paths, the usual empty window opens. `--help` and `--version` exit
+  without starting the GUI. Arguments must be valid UTF-8; invalid encoding is
+  reported without opening any files.
+- Each launch creates its own instance; files are not forwarded to an existing
+  window, and no file associations are registered.
+
+Make the `rowglide` command available:
+
+```sh
+# macOS: link the executable inside the installed app
+sudo ln -sf /Applications/RowGlide.app/Contents/MacOS/rowglide /usr/local/bin/rowglide
+# Linux: put the extracted executable on PATH
+install -m 755 rowglide ~/.local/bin/rowglide
+```
+
+On Windows, rename the downloaded executable to `rowglide.exe` and put it in a
+folder on `PATH`; selecting it through **Open with** also passes a file path.
+Windows release builds use the GUI subsystem, so the prompt returns immediately
+but `--help`, `--version` and missing-path messages print nothing there; missing
+files are reported in the window instead. Debug builds keep the console.
 
 macOS development bundle (requires Rust and Xcode command-line tools):
 
@@ -281,8 +308,10 @@ depends on argh, using `#[derive(FromArgs)]` with only the help feature enabled.
 ## Code layout
 
 `rowglide-app/src/main.rs` is the executable composition root. `arguments.rs`
-parses startup paths without filesystem access, and `config.rs` validates cache
-budgets and environment overrides.
+parses startup paths without filesystem access, `launch.rs` resolves them against
+the current and home directories, reports missing paths in the terminal and moves
+terminal launches to the background, and `config.rs` validates cache budgets and
+environment overrides.
 
 `rowglide-core/src` groups the domain and backend responsibilities:
 

@@ -10,6 +10,7 @@
 
 mod arguments;
 mod config;
+mod launch;
 
 use rowglide_core::{
     DuckDbBackend, Preferences, QueryError, ResultStore, cleanup_temporary_storage,
@@ -36,9 +37,13 @@ enum StartupError {
 /// implementation of the same contract, such as the deterministic mock backend.
 /// Startup cache recovery runs in the background and preserves other live instances.
 /// Parse startup paths first so help, version and argument errors do not initialize
-/// the backend or GUI. File validation and loading belong to the UI's background opener.
+/// the backend or GUI. Typed paths are resolved against the current and home
+/// directories. From a terminal, missing paths are reported on stderr and skipped
+/// (exit status 1 without a window when none remain), and Unix release builds continue
+/// in a detached background process so the prompt returns. Format checks, dataset
+/// folders and loading belong to the UI's background opener.
 fn main() -> Result<(), StartupError> {
-    let files = match arguments::files(std::env::args_os()) {
+    let typed = match arguments::files(std::env::args_os()) {
         Ok(files) => files,
         Err(exit) if exit.status.is_ok() => {
             println!("{}", exit.output);
@@ -49,6 +54,23 @@ fn main() -> Result<(), StartupError> {
             std::process::exit(2);
         }
     };
+    let mut files = launch::resolve_all(typed.clone());
+    if launch::from_terminal() {
+        let (found, missing) = launch::existing(&typed, files);
+        for problem in &missing {
+            eprintln!("{problem}");
+        }
+        if found.is_empty() && !missing.is_empty() {
+            std::process::exit(1);
+        }
+        files = found;
+        if launch::detaches() {
+            match launch::relaunch(&files) {
+                Ok(()) => std::process::exit(i32::from(!missing.is_empty())),
+                Err(error) => eprintln!("rowglide: cannot start in the background: {error}"),
+            }
+        }
+    }
     let limits = config::limits()?;
     let results = ResultStore::new(limits.cache)?;
     if let Err(error) = std::thread::Builder::new()

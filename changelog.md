@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 命令行启动：`rowglide a.parquet b.csv dataset/` 一次打开多个文件，文件夹按 Parquet 数据集（含 Hive 分区）打开；相对路径按当前目录解析，`~` 展开为主目录。在终端中启动时，不存在的路径会在终端报错并跳过，全部不存在则以状态 1 退出、不打开窗口；macOS 和 Linux 的发布版会转到后台运行，终端立即返回。README 说明了如何把 `rowglide` 命令加入 PATH。
 - 筛选条件的列选择改为可搜索的下拉框：输入关键字即可按列名或类型过滤，列表只渲染可见行。6,043 列的宽表打开列菜单不再卡顿；选中后焦点留在列选择框上。
 - 发布文件调整：Windows 直接提供 `rowglide-x86_64-pc-windows-msvc.exe`，不再打包成 zip；macOS 改为 `.dmg` 磁盘映像，打开后把 `RowGlide.app` 拖到旁边的“应用程序”即可安装，构建信息放在应用包的 `Contents/Resources/build-info.json`。Linux 仍为 `.tar.gz`。
 - 依赖升级到最新版本：gpui-kit 0.12.0、DuckDB Rust 1.20001.0、Arrow/Parquet 60.2、chardetng 1.0、ruzstd 0.9 等。gpui-kit 0.12 的标签页改为“方向键移动焦点、回车选中”，Rowglide 保留原有行为：方向键、Home、End 直接切换文件和文件详情分区，到两端不循环。

@@ -6,8 +6,9 @@ use std::{ffi::OsString, path::PathBuf};
 /// Open local data files in Rowglide.
 #[derive(FromArgs)]
 struct Arguments {
-    /// files to open in separate tabs (use -- before a filename starting with -)
-    #[argh(positional, arg_name = "FILE")]
+    /// files or Parquet dataset folders, each opened in its own tab; relative paths
+    /// start from the current directory (use -- before a name starting with -)
+    #[argh(positional, arg_name = "PATH")]
     files: Vec<PathBuf>,
     /// print the application version and exit
     #[argh(switch, short = 'V')]
