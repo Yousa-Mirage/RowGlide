@@ -6486,6 +6486,7 @@ name = "rowglide-app"
 version = "0.1.0"
 dependencies = [
  "argh",
+ "embed-resource",
  "rowglide-core",
  "rowglide-ui",
  "sysinfo 0.40.3",

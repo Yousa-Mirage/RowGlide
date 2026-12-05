@@ -28,6 +28,10 @@ lint:
 bundle-macos:
     sh scripts/bundle-macos.sh
 
+# Regenerate the macOS and Windows icons from assets/logo/rowglide.svg.
+icons:
+    sh scripts/make-icons.sh
+
 # Document the codebase.
 document:
     cargo doc --workspace --no-deps

@@ -362,7 +362,11 @@ Run `just` to list the current recipes. `just dev` starts the application,
 `just release` runs the release build, `just test` runs `cargo test --all`,
 `just lint` (aliases `check` and `fmt`) formats the workspace and runs strict
 Clippy, `just document` (alias `doc`) builds public documentation, and
-`just bundle-macos` (alias `mac`) creates the local macOS bundle.
+`just bundle-macos` (alias `mac`) creates the local macOS bundle, and
+`just icons` regenerates `assets/icons/RowGlide.icns` and `assets/icons/rowglide.ico`
+from `assets/logo/rowglide.svg` (requires macOS, `rsvg-convert` and ImageMagick).
+The icons are committed, so builds and CI do not need these tools; the macOS
+bundle copies the `.icns`, and `build.rs` embeds the `.ico` in the Windows executable.
 
 `just lint` rewrites formatting with `cargo fmt --all`; it is not a check-only
 target. For a non-mutating validation, use the cargo commands under

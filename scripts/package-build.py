@@ -37,7 +37,8 @@ def sign_bundle(app: Path) -> None:
 def package(root: Path, target: str) -> Path:
     """Archive a built executable and provenance; fail if required files are absent.
 
-    macOS gets an ad-hoc signed, unnotarized app bundle. Tar archives preserve
+    macOS gets an ad-hoc signed, unnotarized app bundle with the committed icon; the
+    Windows executable already embeds its icon through build.rs. Tar archives preserve
     executable permissions on Unix; Windows gets a ZIP. Temporary staging is removed
     even after failures.
     """
@@ -58,6 +59,11 @@ def package(root: Path, target: str) -> Path:
         if macos:
             contents = staging / "RowGlide.app" / "Contents"
             (contents / "MacOS").mkdir(parents=True)
+            (contents / "Resources").mkdir()
+            shutil.copy2(
+                root / "assets" / "icons" / "RowGlide.icns",
+                contents / "Resources" / "RowGlide.icns",
+            )
             destination = contents / "MacOS" / executable
             with (contents / "Info.plist").open("wb") as stream:
                 plistlib.dump(
@@ -67,6 +73,7 @@ def package(root: Path, target: str) -> Path:
                         "CFBundleIdentifier": "dev.rowglide.app",
                         "CFBundleExecutable": "rowglide",
                         "CFBundlePackageType": "APPL",
+                        "CFBundleIconFile": "RowGlide",
                         "CFBundleVersion": version,
                         "CFBundleShortVersionString": version,
                         "NSHighResolutionCapable": True,

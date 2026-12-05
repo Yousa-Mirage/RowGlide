@@ -24,6 +24,7 @@ anyhow = "1"
 async-channel = "2.5"
 argh = { version = "0.1", default-features = false, features = ["help"] }
 dirs = "7"
+embed-resource = "3.0.12"
 encoding_rs = "0.8.35"
 flate2 = "1.1"
 duckdb = { version = "=1.20000.1", features = ["bundled", "parquet"] }

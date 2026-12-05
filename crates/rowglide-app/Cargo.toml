@@ -12,6 +12,9 @@ rowglide-ui.workspace = true
 sysinfo.workspace = true
 thiserror.workspace = true
 
+[build-dependencies]
+embed-resource.workspace = true
+
 [[bin]]
 name = "rowglide"
 path = "src/main.rs"
