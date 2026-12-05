@@ -27,13 +27,12 @@ const SQL_MAX_SHARE: f32 = 0.6;
 /// Padding between the SQL editor and the panel's draggable bottom edge.
 const SQL_PANEL_PADDING: Pixels = px(12.);
 
-/// Clamp a dragged SQL editor `height` between [`SQL_MIN_HEIGHT`] and
+/// Clamp a dragged SQL editor `height` between [`SQL_MIN_HEIGHT`] (scaled by the zoom
+/// `factor`) and
 /// [`SQL_MAX_SHARE`] of the window's `viewport` height; the minimum wins in a tiny window.
-fn sql_height(height: Pixels, viewport: Pixels) -> Pixels {
-    height.clamp(
-        SQL_MIN_HEIGHT,
-        (viewport * SQL_MAX_SHARE).max(SQL_MIN_HEIGHT),
-    )
+fn sql_height(height: Pixels, viewport: Pixels, factor: f32) -> Pixels {
+    let minimum = SQL_MIN_HEIGHT * factor;
+    height.clamp(minimum, (viewport * SQL_MAX_SHARE).max(minimum))
 }
 
 impl Workspace {
@@ -57,7 +56,10 @@ impl Workspace {
                 this.tabs_scroll.scroll_to_item(index);
                 cx.notify();
             }))
-            .child(
+            // Folder Tabs have fixed pixel heights, so their rem-sized labels stop
+            // growing at 125 % zoom instead of overflowing the tabs.
+            .child(crate::zoom::limit_rems(
+                crate::zoom::TAB_REM_LIMIT,
                 TabBar::new("open-file-tabs")
                     .track_scroll(&self.tabs_scroll)
                     .folder()
@@ -89,7 +91,7 @@ impl Workspace {
                     .on_click(cx.listener(|this, index: &usize, window, cx| {
                         this.switch_tab(*index, window, cx);
                     })),
-            )
+            ))
     }
 
     /// Remove or restore display columns together without changing the query or its Arrow batches.
@@ -205,6 +207,7 @@ impl Workspace {
             .px_5()
             .py_2()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .border_b_1()
@@ -222,25 +225,39 @@ impl Workspace {
                         cx.notify();
                     })),
             )
-            .child(div().text_xs().child(tr!("browse.limit")))
             .child(
-                div().w(px(80.)).flex_shrink_0().child(
-                    Input::new(&self.limit)
-                        .id("browse-limit")
-                        .aria_label(tr!("browse.limit"))
-                        .small()
-                        .disabled(sql_mode || blocked),
-                ),
+                // Label and input wrap together.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_xs().child(tr!("browse.limit")))
+                    .child(
+                        div().w(rems(5.0)).flex_shrink_0().child(
+                            Input::new(&self.limit)
+                                .id("browse-limit")
+                                .aria_label(tr!("browse.limit"))
+                                .small()
+                                .disabled(sql_mode || blocked),
+                        ),
+                    ),
             )
-            .child(div().text_xs().child(tr!("browse.offset")))
             .child(
-                div().w(px(80.)).flex_shrink_0().child(
-                    Input::new(&self.offset)
-                        .id("browse-offset")
-                        .aria_label(tr!("browse.offset"))
-                        .small()
-                        .disabled(sql_mode || blocked),
-                ),
+                // Label and input wrap together.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_xs().child(tr!("browse.offset")))
+                    .child(
+                        div().w(rems(5.0)).flex_shrink_0().child(
+                            Input::new(&self.offset)
+                                .id("browse-offset")
+                                .aria_label(tr!("browse.offset"))
+                                .small()
+                                .disabled(sql_mode || blocked),
+                        ),
+                    ),
             )
             .child(
                 Button::new("filter")
@@ -285,30 +302,40 @@ impl Workspace {
                     })),
             )
             .children(self.hidden_columns_button(cx))
-            .child(div().flex_1())
-            .when(tab.source.parquet.is_some(), |toolbar| {
-                toolbar.child(
-                    Button::new("file-info-toggle")
-                        .disabled(blocked)
-                        .small()
-                        .label(if tab.info.open {
-                            tr!("info.hide")
-                        } else {
-                            tr!("info.open")
-                        })
-                        .tooltip(tr!("info.tooltip"))
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_file_info(cx))),
-                )
-            })
+            // Right-aligned on the first row; when a narrow window or a large zoom wraps
+            // the toolbar, the group moves to the next row and stays right-aligned.
             .child(
-                Button::new("sql-toggle")
-                    .small()
-                    .label(if self.sql_open {
-                        tr!("common.browse")
-                    } else {
-                        SharedString::new_static("SQL")
+                div()
+                    .ml_auto()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .when(tab.source.parquet.is_some(), |group| {
+                        group.child(
+                            Button::new("file-info-toggle")
+                                .disabled(blocked)
+                                .small()
+                                .label(if tab.info.open {
+                                    tr!("info.hide")
+                                } else {
+                                    tr!("info.open")
+                                })
+                                .tooltip(tr!("info.tooltip"))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_file_info(cx))),
+                        )
                     })
-                    .on_click(cx.listener(|this, _, window, cx| this.switch_mode(window, cx))),
+                    .child(
+                        Button::new("sql-toggle")
+                            .small()
+                            .label(if self.sql_open {
+                                tr!("common.browse")
+                            } else {
+                                SharedString::new_static("SQL")
+                            })
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.switch_mode(window, cx)),
+                            ),
+                    ),
             )
     }
 
@@ -328,7 +355,7 @@ impl Workspace {
             .relative()
             .px_4()
             .pt_3()
-            .pb(SQL_PANEL_PADDING)
+            .pb(SQL_PANEL_PADDING * crate::zoom::factor(cx))
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().muted)
@@ -338,9 +365,12 @@ impl Workspace {
                     .on_drag_move(cx.listener(
                         |this, event: &DragMoveEvent<super::ResizeSql>, window, cx| {
                             // The pointer holds the panel's bottom edge, below the padding.
-                            let height =
-                                event.event.position.y - event.bounds.top() - SQL_PANEL_PADDING;
-                            this.sql_height = sql_height(height, window.viewport_size().height);
+                            let factor = crate::zoom::factor(cx);
+                            let height = event.event.position.y
+                                - event.bounds.top()
+                                - SQL_PANEL_PADDING * factor;
+                            this.sql_height =
+                                sql_height(height, window.viewport_size().height, factor);
                             cx.notify();
                         },
                     ))
@@ -384,9 +414,9 @@ impl Workspace {
     ) -> impl IntoElement {
         let border = cx.theme().status_bar_border;
         div()
-            .min_h(px(28.))
+            .min_h(rems(1.75))
             .px_5()
-            .py(px(2.))
+            .py(rems(0.125))
             .border_t_1()
             .border_color(border)
             .bg(cx.theme().status_bar)
@@ -418,7 +448,7 @@ impl Workspace {
             .when_some(self.clipboard.message.clone(), |s, message| {
                 s.child(
                     div()
-                        .max_w(px(360.))
+                        .max_w(rems(22.5))
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_xs()
@@ -507,9 +537,10 @@ mod tests {
     /// minimum still wins when the window is too short for the share.
     #[test]
     fn sql_height_clamps_to_button_minimum_and_window_share() {
-        assert_eq!(sql_height(px(10.), px(800.)), SQL_MIN_HEIGHT);
-        assert_eq!(sql_height(px(200.), px(800.)), px(200.));
-        assert_eq!(sql_height(px(700.), px(800.)), px(800.) * SQL_MAX_SHARE);
-        assert_eq!(sql_height(px(300.), px(50.)), SQL_MIN_HEIGHT);
+        assert_eq!(sql_height(px(10.), px(800.), 1.), SQL_MIN_HEIGHT);
+        assert_eq!(sql_height(px(200.), px(800.), 1.), px(200.));
+        assert_eq!(sql_height(px(700.), px(800.), 1.), px(800.) * SQL_MAX_SHARE);
+        assert_eq!(sql_height(px(300.), px(50.), 1.), SQL_MIN_HEIGHT);
+        assert_eq!(sql_height(px(10.), px(800.), 2.), SQL_MIN_HEIGHT * 2.);
     }
 }

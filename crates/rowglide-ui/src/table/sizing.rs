@@ -30,7 +30,9 @@ pub(crate) fn sortable(field: &Field) -> bool {
 
 /// Measure one batch's displayed summaries, including nulls and nested-value counts.
 /// The caller supplies font measurement, allowing background shaping and pure tests.
-/// Widths include cell padding and optional sort indicators, and stay within 64–480 px.
+/// Widths include cell padding and optional sort indicators, and stay within 64–480 px
+/// at actual size; `scale` is the interface zoom factor applied to those layout sizes,
+/// while `measure` already shapes text at the zoomed font size.
 /// Repeated summaries are measured once per column; a capped column stops scanning.
 /// No subsequent batch or full-value serialization participates in sizing. Cancellation
 /// is checked between columns and cells and propagates without publishing partial widths.
@@ -39,8 +41,11 @@ pub(crate) fn measure_columns(
     batch: Option<&RecordBatch>,
     sorting: bool,
     cancel: &Cancellation,
+    scale: f32,
     mut measure: impl FnMut(&str) -> Pixels,
 ) -> Result<Vec<Pixels>, QueryError> {
+    let padding = px(24. * scale);
+    let (minimum, maximum) = (px(64. * scale), px(480. * scale));
     schema
         .fields()
         .iter()
@@ -48,25 +53,25 @@ pub(crate) fn measure_columns(
         .map(|(column, field)| {
             cancel.check()?;
             let sort_width = if sorting && sortable(field) {
-                px(20.)
+                px(20. * scale)
             } else {
                 px(0.)
             };
-            let mut width = measure(&header(field)) + px(24.) + sort_width;
+            let mut width = measure(&header(field)) + padding + sort_width;
             let mut seen = HashSet::new();
             if let Some(array) = batch.and_then(|batch| batch.columns().get(column)) {
                 for row in 0..array.len() {
                     cancel.check()?;
-                    if width >= px(480.) {
+                    if width >= maximum {
                         break;
                     }
                     let label = cells::summary(array, row);
                     if seen.insert(label.clone()) {
-                        width = width.max(measure(&label) + px(24.));
+                        width = width.max(measure(&label) + padding);
                     }
                 }
             }
-            Ok(width.clamp(px(64.), px(480.)))
+            Ok(width.clamp(minimum, maximum))
         })
         .collect()
 }
@@ -93,10 +98,11 @@ mod tests {
             Some(&batch),
             true,
             &Cancellation::default(),
+            1.,
             |text| px(text.chars().count() as f32 * 10.),
         )?;
         assert_eq!(measured, vec![px(274.)]);
-        let empty = measure_columns(&schema, None, true, &Cancellation::default(), |text| {
+        let empty = measure_columns(&schema, None, true, &Cancellation::default(), 1., |text| {
             px(text.chars().count() as f32 * 10.)
         })?;
         assert_eq!(
@@ -115,6 +121,7 @@ mod tests {
                 Some(&long),
                 false,
                 &Cancellation::default(),
+                1.,
                 |text| px(text.len() as f32 * 10.)
             )?,
             vec![px(480.)]
@@ -141,6 +148,7 @@ mod tests {
             Some(&batch),
             false,
             &Cancellation::default(),
+            1.,
             |text| {
                 labels.push(text.to_owned());
                 px(40.)
@@ -157,6 +165,7 @@ mod tests {
                 Some(&batch),
                 true,
                 &Cancellation::default(),
+                1.,
                 |_| {
                     calls += 1;
                     px(1000.)
@@ -168,7 +177,7 @@ mod tests {
         let cancel = Cancellation::default();
         cancel.cancel();
         assert!(matches!(
-            measure_columns(&schema, Some(&batch), false, &cancel, |_| px(40.)),
+            measure_columns(&schema, Some(&batch), false, &cancel, 1., |_| px(40.)),
             Err(QueryError::Cancelled)
         ));
         Ok(())

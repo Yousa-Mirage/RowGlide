@@ -157,6 +157,8 @@ pub(crate) struct Workspace {
     column_picker: Option<columns::ColumnPicker>,
     /// Parquet files larger than this many bytes open through the column picker.
     large_file_bytes: u64,
+    /// Zoom level in percent that the pixel sizes above were last scaled for.
+    zoom_percent: u16,
 }
 
 impl Workspace {
@@ -293,10 +295,14 @@ impl Workspace {
                 }
                 if let TableEvent::ColumnWidthsChanged(widths) = event {
                     this.sizing_task = None;
+                    let default_width = crate::zoom::scale(cx, crate::table::DEFAULT_WIDTH);
                     let full = table.update(cx, |table, _| {
                         let grid = table.delegate_mut();
                         let count = grid.schema()?.fields().len();
-                        let mut full = grid.widths.take().unwrap_or_else(|| vec![px(150.); count]);
+                        let mut full = grid
+                            .widths
+                            .take()
+                            .unwrap_or_else(|| vec![default_width; count]);
                         for (index, width) in widths.iter().enumerate() {
                             if let Some(slot) =
                                 grid.schema_index(index).and_then(|i| full.get_mut(i))
@@ -324,6 +330,7 @@ impl Workspace {
         ]);
         // Follow OS light/dark changes for the full lifetime of this workspace.
         subscriptions.push(theme::observe_system_theme(window));
+        subscriptions.push(cx.observe_global::<crate::zoom::Zoom>(Self::zoom_changed));
 
         let mut this = Self {
             menu_bar: (!cfg!(target_os = "macos")).then(|| component::menu::AppMenuBar::new(cx)),
@@ -362,11 +369,12 @@ impl Workspace {
             error: false,
             sql_open: false,
             file_info: file_info::InfoView::new(window, cx),
-            inspector: inspector::InspectorState::new(px(320.)),
-            file_info_width: px(480.),
-            sql_height: controls::SQL_HEIGHT,
+            inspector: inspector::InspectorState::new(crate::zoom::scale(cx, 320.)),
+            file_info_width: crate::zoom::scale(cx, 480.),
+            sql_height: controls::SQL_HEIGHT * crate::zoom::factor(cx),
             column_picker: None,
             large_file_bytes: columns::LARGE_FILE_BYTES,
+            zoom_percent: crate::zoom::percent_of(cx),
         };
 
         if !this.tabs.is_empty() {
@@ -381,6 +389,44 @@ impl Workspace {
         this.load_recent(cx);
         this.open_paths(files, window, cx);
         this
+    }
+
+    /// Rescale every pixel size the user dragged or that was measured at the previous
+    /// zoom level, so layouts keep their proportions after zooming.
+    ///
+    /// Covers the inspector and detail panel widths, the SQL editor height, the live
+    /// grid's column widths and the widths saved in every tab's Browse and SQL session.
+    /// A pending first-batch measurement used the old font size, so it is restarted.
+    /// The menu is refreshed so its zoom label and enabled items match the new level.
+    fn zoom_changed(&mut self, cx: &mut Context<Self>) {
+        let percent = crate::zoom::percent_of(cx);
+        if percent == self.zoom_percent {
+            return;
+        }
+        let ratio = f32::from(percent) / f32::from(self.zoom_percent);
+        self.zoom_percent = percent;
+        self.inspector.width *= ratio;
+        self.file_info_width *= ratio;
+        self.sql_height *= ratio;
+        let rescale = |widths: &mut Option<Vec<Pixels>>| {
+            for width in widths.iter_mut().flatten() {
+                *width *= ratio;
+            }
+        };
+        for tab in &mut self.tabs {
+            rescale(&mut tab.browse_result.widths);
+            rescale(&mut tab.sql_result.widths);
+        }
+        self.table.update(cx, |table, cx| {
+            rescale(&mut table.delegate_mut().widths);
+            table.refresh(cx);
+        });
+        self.file_info.refresh_layout(cx);
+        if self.sizing_task.take().is_some() {
+            self.size_columns(cx);
+        }
+        self.refresh_file_menu(cx);
+        cx.notify();
     }
 
     /// Synchronize the native menu or reload the in-window bar after file state changes.
@@ -468,7 +514,7 @@ impl Render for Workspace {
             .when_some(self.menu_bar.clone(), |root, bar| {
                 root.child(
                     div()
-                        .h(px(28.))
+                        .h(rems(1.75))
                         .flex_shrink_0()
                         .px_2()
                         .border_b_1()
@@ -498,9 +544,9 @@ impl Render for Workspace {
                 .child(self.render_welcome(cx))
                 .child(
                     div()
-                        .min_h(px(28.))
+                        .min_h(rems(1.75))
                         .px_5()
-                        .py(px(2.))
+                        .py(rems(0.125))
                         .border_t_1()
                         .border_color(cx.theme().status_bar_border)
                         .bg(cx.theme().status_bar)
@@ -561,8 +607,12 @@ impl Render for Workspace {
                 cx.listener(|this, event: &DragMoveEvent<ResizePanel>, _, cx| {
                     let maximum = (event.bounds.size.width * 0.65).max(px(1.));
                     let (width, minimum) = match event.drag(cx) {
-                        ResizePanel::Inspector => (&mut this.inspector.width, px(240.)),
-                        ResizePanel::FileInfo => (&mut this.file_info_width, px(320.)),
+                        ResizePanel::Inspector => {
+                            (&mut this.inspector.width, crate::zoom::scale(cx, 240.))
+                        }
+                        ResizePanel::FileInfo => {
+                            (&mut this.file_info_width, crate::zoom::scale(cx, 320.))
+                        }
                     };
                     *width = (event.bounds.right() - event.event.position.x)
                         .clamp(minimum.min(maximum), maximum);
@@ -575,6 +625,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .text_sm()
                     .child(
                         DataTable::new(&self.table)
                             .accessibility_label(tr!("a11y.data_table"))
@@ -583,7 +634,7 @@ impl Render for Workspace {
                             .scroll_bounce(false)
                             .stripe(false)
                             .bordered(false)
-                            .small(),
+                            .with_size(crate::zoom::table_size(cx)),
                     )
                     .child(
                         // The handle supplies the overflow range; only the horizontal bar stays visible.

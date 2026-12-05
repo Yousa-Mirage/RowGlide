@@ -65,7 +65,9 @@ impl Workspace {
                         this.info_tabs_scroll.scroll_to_item(next);
                         cx.notify();
                     }))
-                    .child(
+                    // Fixed-height underline tabs: cap their label size like the file tabs.
+                    .child(crate::zoom::limit_rems(
+                        crate::zoom::TAB_REM_LIMIT,
                         TabBar::new("file-info-sections")
                             .track_scroll(&self.info_tabs_scroll)
                             .small()
@@ -82,7 +84,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, index: &usize, _, cx| {
                                 this.select_info_section(*index, cx);
                             })),
-                    ),
+                    )),
             );
         if !section {
             return panel
@@ -150,11 +152,12 @@ impl Workspace {
                     .min_h_0()
                     .min_w_0()
                     .overflow_hidden()
+                    .text_sm()
                     .child(
                         DataTable::new(&self.file_info.table)
                             .accessibility_label(tr!("a11y.metadata_table"))
                             .scroll_bounce(false)
-                            .small()
+                            .with_size(crate::zoom::table_size(cx))
                             .stripe(false)
                             .bordered(false),
                     ),
@@ -233,7 +236,7 @@ impl Workspace {
                         .text_sm()
                         .child(
                             div()
-                                .w(px(110.))
+                                .w(rems(6.875))
                                 .flex_shrink_0()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(label),

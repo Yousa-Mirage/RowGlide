@@ -61,6 +61,7 @@ impl Workspace {
         let text_system = cx.text_system().clone();
         let text_font = font(cx.theme().font_family.clone());
         let font_size = cx.theme().font_size * 0.875;
+        let scale = crate::zoom::factor(cx);
         let color = cx.theme().foreground;
         let request = self.request_key();
         let cancel = Cancellation::default();
@@ -79,24 +80,31 @@ impl Workspace {
                 .background_executor()
                 .spawn(async move {
                     let text_system = WindowTextSystem::new(text_system);
-                    measure_columns(&schema, batch.as_ref(), sorting, &worker_cancel, |text| {
-                        text.lines()
-                            .map(|line| {
-                                let run = TextRun {
-                                    len: line.len(),
-                                    font: text_font.clone(),
-                                    color,
-                                    background_color: None,
-                                    underline: None,
-                                    strikethrough: None,
-                                };
-                                text_system
-                                    .shape_line(line.to_owned().into(), font_size, &[run], None)
-                                    .width
-                            })
-                            .max()
-                            .unwrap_or(px(0.))
-                    })
+                    measure_columns(
+                        &schema,
+                        batch.as_ref(),
+                        sorting,
+                        &worker_cancel,
+                        scale,
+                        |text| {
+                            text.lines()
+                                .map(|line| {
+                                    let run = TextRun {
+                                        len: line.len(),
+                                        font: text_font.clone(),
+                                        color,
+                                        background_color: None,
+                                        underline: None,
+                                        strikethrough: None,
+                                    };
+                                    text_system
+                                        .shape_line(line.to_owned().into(), font_size, &[run], None)
+                                        .width
+                                })
+                                .max()
+                                .unwrap_or(px(0.))
+                        },
+                    )
                 })
                 .await
             else {

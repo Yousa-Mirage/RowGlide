@@ -183,6 +183,15 @@ in the user's configuration directory and restored on the next launch. System
 appearance changes update the open window while Follow System is active.
 App-owned surfaces and GPUI Kit controls use the same active semantic theme.
 
+## Zoom
+
+The View menu scales the whole interface — text, controls, tables and panels — from
+50% to 200% (Zoom In, Zoom Out, Actual Size); the current level is shown at the top
+of the menu and saved for the next launch. Panel widths, the SQL editor height and
+column widths keep their proportions when the level changes. File tabs and the File
+info section tabs have fixed heights in GPUI Kit, so their labels stop growing at
+125%. At large levels the toolbar wraps onto a second row.
+
 ## SQL quick reference
 
 The Help menu opens a searchable SQL quick reference for read-only DuckDB
@@ -332,6 +341,7 @@ environment overrides.
 
 - `lib.rs`: public `run` entry, GPUI initialization, theme and window creation.
 - `theme.rs`: system light/dark synchronization and window appearance observer.
+- `zoom.rs`: interface zoom levels, commands, shortcuts and persistence.
 - `workspace/mod.rs`: shared view state, event wiring, and main layout.
 - `workspace/controls.rs`: file tabs, browse toolbar, SQL editor, and status bar.
 - `workspace/query.rs`: query execution, cancellation, and session switching.
@@ -500,6 +510,8 @@ Use **Cmd** on macOS and **Ctrl** on Windows/Linux:
 | Cmd/Ctrl+F | Focus the Browse filter without applying it; does not switch modes |
 | Cmd/Ctrl+Enter | Run the current SQL draft in SQL mode |
 | Cmd/Ctrl+W | Close the active file; the last tab leaves the empty window |
+| Cmd/Ctrl+= (or +) / Cmd/Ctrl+- | Zoom the interface in / out, also while typing |
+| Cmd/Ctrl+0 | Return to actual size (100%) |
 | Arrow keys | Move the main grid's cell selection without wrapping at edges |
 | Enter / Space | Open the selected grid cell in the inspector |
 | Escape | Dismiss a menu first, then one detail panel, then the grid selection |

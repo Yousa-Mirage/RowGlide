@@ -14,7 +14,12 @@
     "language_group": "语言",
     "english": "English",
     "chinese": "中文",
-    "sql_help": "SQL 速查"
+    "sql_help": "SQL 速查",
+    "view": "视图",
+    "zoom_level": "缩放：%{percent}%",
+    "zoom_in": "放大",
+    "zoom_out": "缩小",
+    "actual_size": "实际大小"
   },
   "welcome": {
     "subtitle": "打开文件，轻松探索数据。",

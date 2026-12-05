@@ -21,6 +21,8 @@ pub enum Setting {
     Language,
     /// Light, dark or system appearance policy.
     Theme,
+    /// Interface zoom level in percent, such as `110`.
+    Zoom,
 }
 
 impl Setting {
@@ -29,6 +31,7 @@ impl Setting {
         match self {
             Self::Language => "language",
             Self::Theme => "theme-mode",
+            Self::Zoom => "zoom",
         }
     }
 }

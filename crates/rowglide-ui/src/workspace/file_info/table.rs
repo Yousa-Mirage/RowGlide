@@ -25,10 +25,10 @@ pub(super) struct MetadataGrid {
 
 impl MetadataGrid {
     /// Measure the fixed row-number gutter from the largest row on the schema.
-    fn gutter_width(&self) -> Pixels {
+    fn gutter_width(&self, cx: &App) -> Pixels {
         let rows = self.rows_count_without_app().max(1);
         let digits = rows.ilog10() + 1;
-        px(20. + 9. * digits.max(2) as f32)
+        crate::zoom::scale(cx, 20. + 9. * digits.max(2) as f32)
     }
 
     /// Read the schema row count without requiring a GPUI application handle.
@@ -39,7 +39,7 @@ impl MetadataGrid {
     /// Render the fixed gutter used by both the schema header and its body rows.
     fn number_gutter(&self, label: SharedString, cx: &App) -> Div {
         div()
-            .w(self.gutter_width())
+            .w(self.gutter_width(cx))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -65,6 +65,7 @@ impl MetadataGrid {
         );
         let text_system = WindowTextSystem::new(cx.text_system().clone());
         let mut width = px(0.);
+        let font_size = crate::zoom::scale(cx, 14.);
         for label in labels {
             for line in label.lines() {
                 let run = TextRun {
@@ -75,10 +76,10 @@ impl MetadataGrid {
                     underline: None,
                     strikethrough: None,
                 };
-                // Use the header's 14 px font as a conservative bound for 12 px cells.
+                // Use the header's 14 px font (at actual size) as a conservative bound for 12 px cells.
                 width = width.max(
                     text_system
-                        .shape_line(line.to_owned().into(), px(14.), &[run], None)
+                        .shape_line(line.to_owned().into(), font_size, &[run], None)
                         .width,
                 );
             }
@@ -159,10 +160,12 @@ impl TableDelegate for MetadataGrid {
     /// Fit headers and sampled values within readable width bounds.
     /// Wide relations remain horizontally scrollable; backend order defines pagination.
     fn column(&self, index: usize, cx: &App) -> Column {
+        let scale = |pixels| crate::zoom::scale(cx, pixels);
         Column::new(format!("metadata-{index}"), header(index))
-            .width((self.content_width(index, cx) + px(24.)).clamp(px(64.), px(320.)))
-            .min_width(px(64.))
-            .max_width(px(640.))
+            .width((self.content_width(index, cx) + scale(24.)).clamp(scale(64.), scale(320.)))
+            .min_width(scale(64.))
+            .paddings(crate::zoom::table_cell_padding(cx))
+            .max_width(scale(640.))
             .movable(false)
     }
 

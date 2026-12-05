@@ -187,7 +187,7 @@ impl Workspace {
                 .id(SharedString::from(path.clone()))
                 .px_3()
                 .py_2()
-                .ml(px(depth as f32 * 12.))
+                .ml(rems(depth as f32 * 0.75))
                 .rounded_md()
                 .hover(|s| s.bg(hover_background))
                 .when(has_children, |node| {

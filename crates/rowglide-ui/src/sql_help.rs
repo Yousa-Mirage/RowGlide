@@ -284,7 +284,7 @@ impl Render for SqlHelp {
                     .child(
                         div()
                             .mt_4()
-                            .w(px(360.))
+                            .w(rems(22.5))
                             .child(Input::new(&self.search).id("sql-help-search")),
                     ),
             )
@@ -384,7 +384,7 @@ fn render_entry(
 ) -> impl IntoElement {
     let sql = entry.sql.to_string();
     let copy = sql.clone();
-    let code_height = px(24. * entry.sql.lines().count().max(1) as f32 + 12.);
+    let code_height = rems(1.5 * entry.sql.lines().count().max(1) as f32 + 0.75);
     let code = snippet
         .map(|state| {
             Editor::new(state)

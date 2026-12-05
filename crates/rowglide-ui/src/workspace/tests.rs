@@ -1048,3 +1048,90 @@ fn changed_file_stops_both_modes_of_active_tab(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Zooming rescales dragged panel sizes and saved column widths by the level ratio,
+/// scales table row heights, and returning to actual size restores the originals.
+#[gpui_kit::test]
+fn zoom_rescales_layout_sizes(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        let before = cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            view.update(cx, |view, cx| {
+                view.table.update(cx, |table, _| {
+                    table.delegate_mut().widths = Some(vec![gpui_kit::px(100.); 3]);
+                });
+                view.current_mut().sql_result.widths = Some(vec![gpui_kit::px(80.)]);
+                (view.inspector.width, view.file_info_width, view.sql_height)
+            })
+        })?;
+        // Global observers run when the update's effects flush.
+        cx.update(|cx| crate::zoom::set(200, cx));
+        cx.update_window(handle, |_, window, cx| {
+            let state = view.read(cx);
+            assert_eq!(state.zoom_percent, 200);
+            assert_eq!(state.inspector.width, before.0 * 2.);
+            assert_eq!(state.file_info_width, before.1 * 2.);
+            assert_eq!(state.sql_height, before.2 * 2.);
+            assert_eq!(
+                state.table.read(cx).delegate().widths,
+                Some(vec![gpui_kit::px(200.); 3])
+            );
+            assert_eq!(
+                state.current().sql_result.widths,
+                Some(vec![gpui_kit::px(160.)])
+            );
+            assert_eq!(
+                crate::zoom::table_size(cx),
+                gpui_kit::component::Size::Size(gpui_kit::px(60.))
+            );
+            window.render_frame(cx);
+        })?;
+        cx.update(|cx| crate::zoom::set(crate::zoom::ACTUAL, cx));
+        cx.update(|cx| {
+            let state = view.read(cx);
+            assert_eq!(
+                (
+                    state.inspector.width,
+                    state.file_info_width,
+                    state.sql_height
+                ),
+                before
+            );
+            assert_eq!(
+                state.table.read(cx).delegate().widths,
+                Some(vec![gpui_kit::px(100.); 3])
+            );
+        });
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// The platform zoom shortcuts (Cmd on macOS, Ctrl elsewhere) step through the levels
+/// and reset to actual size, from the grid and from a focused text input.
+#[gpui_kit::test]
+fn zoom_shortcuts_step_and_reset(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update(crate::zoom::init);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("secondary-=", cx);
+            assert_eq!(crate::zoom::percent_of(cx), 110);
+            window.press("secondary-+", cx);
+            assert_eq!(crate::zoom::percent_of(cx), 125);
+            window.press("secondary--", cx);
+            window.press("secondary--", cx);
+            window.press("secondary--", cx);
+            assert_eq!(crate::zoom::percent_of(cx), 90);
+            view.update(cx, |view, cx| {
+                view.limit.read(cx).focus_handle(cx).focus(window, cx)
+            });
+            window.press("secondary-0", cx);
+            assert_eq!(crate::zoom::percent_of(cx), crate::zoom::ACTUAL);
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

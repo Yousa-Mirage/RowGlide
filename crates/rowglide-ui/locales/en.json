@@ -14,7 +14,12 @@
     "language_group": "Language",
     "english": "English",
     "chinese": "中文",
-    "sql_help": "SQL Quick Reference"
+    "sql_help": "SQL Quick Reference",
+    "view": "View",
+    "zoom_level": "Zoom: %{percent}%",
+    "zoom_in": "Zoom In",
+    "zoom_out": "Zoom Out",
+    "actual_size": "Actual Size"
   },
   "welcome": {
     "subtitle": "Explore your data, one file at a time.",

@@ -15,13 +15,14 @@ mod sql_help;
 mod table;
 mod theme;
 mod workspace;
+mod zoom;
 
 use gpui_kit::*;
 use std::{path::PathBuf, sync::Arc};
 
 /// Initialize GPUI Kit with the supplied backend and application-wide SQL result store.
 ///
-/// Theme, language, remembered column choices and recent files persist only through
+/// Theme, language, zoom, remembered column choices and recent files persist only through
 /// the injected `preferences`; this crate never resolves platform directories itself.
 ///
 /// Selects Chinese or English from the system language, synchronizes GPUI Kit,
@@ -47,6 +48,7 @@ pub fn run(
         workspace::init(cx);
         menu::init(cx);
         theme::initialize(cx);
+        zoom::init(cx);
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {

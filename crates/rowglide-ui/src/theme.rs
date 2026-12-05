@@ -71,17 +71,12 @@ impl ThemePreference {
 /// theme also refreshes the Base scrollbar and resize-handle projection and every
 /// open window; no separate view notification is required.
 ///
-/// GPUI Kit 0.9.1's default dark table header is too dim on the table background.
+/// GPUI Kit's default dark table header is too dim on the table background.
 /// Dark mode therefore uses the muted surface plus the normal foreground for the
 /// header; light mode keeps the upstream palette.
 pub(crate) fn sync_system_theme(window: &mut Window, cx: &mut App) {
     Theme::sync_system_appearance(Some(window), cx);
-    if Theme::global(cx).is_dark() {
-        Theme::update(cx, |theme| {
-            theme.table_head = theme.muted;
-            theme.table_head_foreground = theme.foreground;
-        });
-    }
+    finish_theme(cx);
 }
 
 /// Apply the selected policy to the active window and global GPUI Kit theme.
@@ -90,16 +85,19 @@ pub(crate) fn sync_selected_theme(window: &mut Window, cx: &mut App) {
         ThemePreference::System => sync_system_theme(window, cx),
         ThemePreference::Light => {
             Theme::change(gpui_kit::component::ThemeMode::Light, Some(window), cx);
-            refresh_table_tokens(cx);
+            finish_theme(cx);
         }
         ThemePreference::Dark => {
             Theme::change(gpui_kit::component::ThemeMode::Dark, Some(window), cx);
-            refresh_table_tokens(cx);
+            finish_theme(cx);
         }
     }
 }
 
-fn refresh_table_tokens(cx: &mut App) {
+/// Reapply Rowglide's adjustments after loading a light or dark theme: the readable
+/// dark table header and the current interface zoom, which theme loading resets.
+fn finish_theme(cx: &mut App) {
+    crate::zoom::apply(cx);
     if Theme::global(cx).is_dark() {
         Theme::update(cx, |theme| {
             theme.table_head = theme.muted;

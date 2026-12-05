@@ -88,6 +88,12 @@ impl InfoView {
             table.refresh(cx);
         });
     }
+
+    /// Recompute the schema table's measured column widths after the zoom changes,
+    /// keeping its rows and selection.
+    pub(super) fn refresh_layout(&self, cx: &mut Context<Workspace>) {
+        self.table.update(cx, |table, cx| table.refresh(cx));
+    }
 }
 
 impl Drop for InfoView {

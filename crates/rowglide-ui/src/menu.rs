@@ -110,6 +110,16 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
         MenuItem::action(tr!("menu.chinese"), SetLanguage(Language::Chinese))
             .checked(selected_language == Language::Chinese),
     ]);
+    let percent = crate::zoom::percent_of(cx);
+    let view = Menu::new(tr!("menu.view")).items([
+        MenuItem::action(tr!("menu.zoom_level", percent = percent), NoAction).disabled(true),
+        MenuItem::action(tr!("menu.zoom_in"), crate::zoom::ZoomIn)
+            .disabled(crate::zoom::step(percent, true) == percent),
+        MenuItem::action(tr!("menu.zoom_out"), crate::zoom::ZoomOut)
+            .disabled(crate::zoom::step(percent, false) == percent),
+        MenuItem::action(tr!("menu.actual_size"), crate::zoom::ResetZoom)
+            .disabled(percent == crate::zoom::ACTUAL),
+    ]);
     let menus = [
         Menu::new(tr!("menu.file")).items([
             MenuItem::action(tr!("files.open"), OpenFiles),
@@ -119,6 +129,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(tr!("menu.quit"), Quit),
         ]),
+        view,
         themes,
         Menu::new(tr!("menu.help")).items([
             MenuItem::action(tr!("menu.sql_help"), OpenSqlHelp),

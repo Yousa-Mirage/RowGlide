@@ -70,6 +70,9 @@ pub(crate) struct Grid {
     pub(crate) events: Entity<GridEvents>,
 }
 
+/// Width at actual size of a column that has not been measured or resized yet.
+pub(crate) const DEFAULT_WIDTH: f32 = 150.;
+
 /// Lightweight GPUI event entity forwarding sort and copy requests to the workspace.
 ///
 /// Separating the event source from TableState allows the workspace to subscribe
@@ -122,7 +125,7 @@ impl Grid {
     /// Width shared by the fixed row numbers and the horizontal scrollbar's left inset.
     pub(crate) fn gutter_width(&self, cx: &App) -> Pixels {
         let digits = self.rows_count(cx).max(1).ilog10() + 1;
-        px(20. + 9. * digits.max(2) as f32)
+        crate::zoom::scale(cx, 20. + 9. * digits.max(2) as f32)
     }
 
     /// Build a fixed-width gutter outside the horizontally scrolling data cells.
@@ -252,7 +255,7 @@ impl TableDelegate for Grid {
     ///
     /// Nested columns and SQL results disable header sorting. An unavailable index gets
     /// a nonselectable placeholder header while results are being replaced.
-    fn column(&self, index: usize, _: &App) -> Column {
+    fn column(&self, index: usize, cx: &App) -> Column {
         let Some((index, field)) = self.field(index) else {
             return Column::new(format!("unavailable-{index}"), tr!("common.unavailable"))
                 .selectable(false)
@@ -265,9 +268,10 @@ impl TableDelegate for Grid {
                     .as_ref()
                     .and_then(|widths| widths.get(index))
                     .copied()
-                    .unwrap_or(px(150.)),
+                    .unwrap_or_else(|| crate::zoom::scale(cx, DEFAULT_WIDTH)),
             )
-            .min_width(px(64.))
+            .min_width(crate::zoom::scale(cx, 64.))
+            .paddings(crate::zoom::table_cell_padding(cx))
             .movable(false);
 
         // Nested values have no column-header ordering; SQL can extract a scalar.

@@ -174,7 +174,7 @@ impl Workspace {
                 };
                 range
                     .map(|index| {
-                        div().h(px(30.)).child(
+                        div().h(rems(1.875)).child(
                             Checkbox::new(("column-checkbox", index))
                                 .checked(picker.selected[index])
                                 .label(picker.columns[index].clone())
@@ -203,8 +203,8 @@ impl Workspace {
             .bg(cx.theme().background)
             .child(
                 div()
-                    .w(px(620.))
-                    .h(px(540.))
+                    .w(rems(38.75))
+                    .h(rems(33.75))
                     .max_h_full()
                     .flex()
                     .flex_col()

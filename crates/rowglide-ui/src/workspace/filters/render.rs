@@ -52,7 +52,7 @@ impl Workspace {
                     .gap_2()
                     .child(div().text_xs().child(tr!("filters.search")))
                     .child(
-                        div().flex_1().max_w(px(400.)).child(
+                        div().flex_1().max_w(rems(25.0)).child(
                             Input::new(&self.search)
                                 .id("browse-filter")
                                 .aria_label(tr!("a11y.filter"))
@@ -79,8 +79,8 @@ impl Workspace {
                         .gap_2()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(div().w(px(220.)).child(tr!("filters.column")))
-                        .child(div().w(px(144.)).child(tr!("filters.operator")))
+                        .child(div().w(rems(13.75)).child(tr!("filters.column")))
+                        .child(div().w(rems(9.0)).child(tr!("filters.operator")))
                         .child(div().flex_1().child(tr!("filters.value"))),
                 )
             })
@@ -88,7 +88,7 @@ impl Workspace {
                 div()
                     .id("filter-rows")
                     .test_support()
-                    .max_h(px(224.))
+                    .max_h(rems(14.0))
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
@@ -178,7 +178,7 @@ impl Workspace {
                 .id(("filter-column", id))
                 .small()
                 .w_full()
-                .menu_width(px(360.))
+                .menu_width(rems(22.5))
                 .search_placeholder(tr!("filters.column_search"))
                 .accessibility_label(tr!("filters.column"))
                 .disabled(blocked)
@@ -222,7 +222,7 @@ impl Workspace {
                 }
                 menu
             });
-        let mut value = div().flex_1().min_w(px(140.));
+        let mut value = div().flex_1().min_w(rems(8.75));
         if row.op.is_some() {
             if filter_kind(&row.data_type) == Some(FilterKind::Boolean) {
                 let weak = cx.entity().downgrade();
@@ -287,8 +287,8 @@ impl Workspace {
             .items_center()
             .gap_2()
             .flex_wrap()
-            .child(div().w(px(220.)).overflow_hidden().child(columns))
-            .child(div().w(px(144.)).child(operators))
+            .child(div().w(rems(13.75)).overflow_hidden().child(columns))
+            .child(div().w(rems(9.0)).child(operators))
             .child(value)
             .child(
                 Button::new(("remove-filter", id))
@@ -340,7 +340,7 @@ impl Workspace {
                     .border_0()
                     .rounded_none()
                     .p_0()
-                    .w(px(224.))
+                    .w(rems(14.0))
             })
     }
 }

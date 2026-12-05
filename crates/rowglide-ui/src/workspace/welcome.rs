@@ -64,7 +64,7 @@ impl Workspace {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(640.))
+                    .max_w(rems(40.0))
                     .my_auto()
                     .flex_shrink_0()
                     .flex()
@@ -100,7 +100,7 @@ impl Workspace {
                                     .track_focus(&self.open_focus)
                                     .ghost()
                                     .w_full()
-                                    .h(px(44.))
+                                    .h(rems(2.75))
                                     .justify_start()
                                     .icon(IconName::FolderOpen)
                                     .label(tr!("files.open"))
@@ -112,7 +112,7 @@ impl Workspace {
                                 Button::new("open-folder")
                                     .ghost()
                                     .w_full()
-                                    .h(px(44.))
+                                    .h(rems(2.75))
                                     .justify_start()
                                     .icon(IconName::Folder)
                                     .label(tr!("files.open_folder"))
@@ -158,7 +158,7 @@ impl Workspace {
                                     Button::new(("recent-file", index))
                                         .ghost()
                                         .w_full()
-                                        .h(px(56.))
+                                        .h(rems(3.5))
                                         .justify_start()
                                         .accessibility_label(tr!(
                                             "welcome.open_recent",
