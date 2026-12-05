@@ -27,7 +27,7 @@ dirs = "7"
 embed-resource = "3.0.12"
 encoding_rs = "0.8.35"
 flate2 = "1.1"
-duckdb = { version = "=1.20001.0", features = ["bundled", "parquet"] }
+duckdb = { version = "=1.20001.0", features = ["bundled", "json", "parquet"] }
 futures-lite = "2.6"
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-sql"] }
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }

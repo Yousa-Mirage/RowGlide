@@ -84,6 +84,7 @@ impl Backend for ReloadBackend {
                 null_padding: self.padded.load(Ordering::Relaxed),
                 truncated_rows: false,
                 long_lines: false,
+                whole_types: false,
                 ..source
             })
             .collect()
@@ -666,7 +667,8 @@ async fn converted_source_is_not_redetected(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
-/// Only value misfits and non-UTF-8 text are repaired by rereading the source.
+/// CSV and JSON Lines value misfits, non-UTF-8 text, irregular CSV rows and long lines
+/// or records are repaired by rereading the source; broken rows and lines are not.
 #[test]
 fn repairs_match_their_scan_failures() {
     use super::{Repair, repair_for};
@@ -696,6 +698,18 @@ fn repairs_match_their_scan_failures() {
     );
     assert_eq!(
         repair_for(&unreadable(FileProblem::CsvRow { line: 3 })),
+        None
+    );
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::JsonValue { line: 3 })),
+        Some(Repair::Text)
+    );
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::JsonLongLine)),
+        Some(Repair::LongLines)
+    );
+    assert_eq!(
+        repair_for(&unreadable(FileProblem::JsonSyntax { line: 3 })),
         None
     );
     assert_eq!(repair_for(&QueryError::Cancelled), None);

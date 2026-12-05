@@ -54,6 +54,7 @@ impl Backend for MockBackend {
                 null_padding: false,
                 truncated_rows: false,
                 long_lines: false,
+                whole_types: false,
             },
             Source {
                 id: 1,
@@ -70,6 +71,7 @@ impl Backend for MockBackend {
                 null_padding: false,
                 truncated_rows: false,
                 long_lines: false,
+                whole_types: false,
             },
             Source {
                 id: 2,
@@ -86,6 +88,7 @@ impl Backend for MockBackend {
                 null_padding: false,
                 truncated_rows: false,
                 long_lines: false,
+                whole_types: false,
             },
         ]
     }

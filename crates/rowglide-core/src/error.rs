@@ -219,6 +219,23 @@ pub enum FileProblem {
         /// File line reported by the reader.
         line: u64,
     },
+    /// JSON Lines parsing failed at `line` (1-based). The reader continues an unfinished
+    /// value onto the next line, so the broken value may start on an earlier line.
+    JsonSyntax {
+        /// File line reported by the reader.
+        line: u64,
+    },
+    /// A value on JSON Lines `line` does not fit the column type inferred from the
+    /// sampled lines; found after the inference sample. Reinspecting with
+    /// `Backend::text_fallback` infers the types from every line instead.
+    JsonValue {
+        /// File line reported by the reader.
+        line: u64,
+    },
+    /// A JSON Lines record is larger than the reader's object size limit; the reader
+    /// reports no line number for it. Reinspecting with `Backend::read_long_lines`
+    /// raises the limit.
+    JsonLongLine,
 }
 
 impl std::fmt::Display for FileProblem {
@@ -247,6 +264,12 @@ impl std::fmt::Display for FileProblem {
             ),
             Self::CsvLongLine { line } => write!(f, "CSV line {line} is too long"),
             Self::CsvRow { line } => write!(f, "CSV line {line} cannot be parsed"),
+            Self::JsonSyntax { line } => write!(f, "Invalid JSON at JSON Lines line {line}"),
+            Self::JsonValue { line } => write!(
+                f,
+                "JSON Lines line {line} has a value that does not match its column type"
+            ),
+            Self::JsonLongLine => f.write_str("A JSON Lines record is too large"),
         }
     }
 }

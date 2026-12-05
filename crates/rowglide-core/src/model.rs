@@ -20,12 +20,17 @@ pub enum SourceFormat {
     Csv,
     /// Tab-separated text, optionally gzip or zstd compressed; otherwise read like CSV.
     Tsv,
+    /// JSON Lines (newline-delimited JSON, `.jsonl` / `.ndjson`), optionally gzip or
+    /// zstd compressed: one JSON value per line. Column types, including nested STRUCT
+    /// and LIST, are inferred when the file is opened; no footer metadata.
+    JsonLines,
 }
 
 impl SourceFormat {
     /// Detect a supported format from a case-insensitive file name: `.parquet` / `.pq`,
-    /// or `.csv` / `.tsv` optionally followed by `.gz` or `.zst`. Returns `None` for
-    /// other or missing extensions, including compressed Parquet; contents are not read.
+    /// or `.csv` / `.tsv` / `.jsonl` / `.ndjson` optionally followed by `.gz` or `.zst`.
+    /// Returns `None` for other or missing extensions, including compressed Parquet and
+    /// plain `.json`; contents are not read.
     pub fn from_path(path: &Path) -> Option<Self> {
         let name = path.file_name()?.to_str()?.to_ascii_lowercase();
         if name.ends_with(".parquet") || name.ends_with(".pq") {
@@ -39,13 +44,15 @@ impl SourceFormat {
             Some(Self::Csv)
         } else if name.ends_with(".tsv") {
             Some(Self::Tsv)
+        } else if name.ends_with(".jsonl") || name.ends_with(".ndjson") {
+            Some(Self::JsonLines)
         } else {
             None
         }
     }
 
     /// Whether the file name ends in `.gz` or `.zst` (case-insensitive), which the
-    /// delimited-text reader decompresses transparently. Parquet is never compressed
+    /// text readers decompress transparently. Parquet is never compressed
     /// as a whole file.
     pub fn is_compressed(path: &Path) -> bool {
         path.file_name()
@@ -59,12 +66,19 @@ impl SourceFormat {
         matches!(self, Self::Csv | Self::Tsv)
     }
 
+    /// Whether the source is a text file (CSV, TSV or JSON Lines) whose encoding is
+    /// detected, and converted to UTF-8 when needed, before it is read.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Csv | Self::Tsv | Self::JsonLines)
+    }
+
     /// Short, untranslated product name of this format for status and detail views.
     pub fn label(self) -> &'static str {
         match self {
             Self::Parquet => "Parquet",
             Self::Csv => "CSV",
             Self::Tsv => "TSV",
+            Self::JsonLines => "JSON Lines",
         }
     }
 }
@@ -124,6 +138,9 @@ pub struct Source {
     /// rows need it, or by `Backend::read_long_lines`; `false` for Parquet, simulated
     /// sources and files whose lines fit the default limit.
     pub long_lines: bool,
+    /// JSON Lines only: column types are inferred from every line instead of a sample,
+    /// because the file is small or after `Backend::text_fallback`; `false` otherwise.
+    pub whole_types: bool,
 }
 
 /// A character encoding delimited text can be decoded from.
@@ -383,7 +400,7 @@ mod tests {
     use super::SourceFormat;
     use std::path::Path;
 
-    /// Names map case-insensitively to one reader; compressed delimited text is accepted,
+    /// Names map case-insensitively to one reader; compressed text formats are accepted,
     /// compressed Parquet and other or missing extensions are rejected.
     #[test]
     fn source_format_follows_extension() {
@@ -394,6 +411,9 @@ mod tests {
             ("b.csv.GZ", Some(SourceFormat::Csv)),
             ("b.tsv", Some(SourceFormat::Tsv)),
             ("b.TSV.zst", Some(SourceFormat::Tsv)),
+            ("d.jsonl", Some(SourceFormat::JsonLines)),
+            ("d.NDJSON.gz", Some(SourceFormat::JsonLines)),
+            ("d.jsonl.zst", Some(SourceFormat::JsonLines)),
             ("b.parquet.gz", None),
             ("b.gz", None),
             ("b.csv.bz2", None),
@@ -407,5 +427,7 @@ mod tests {
         assert!(!SourceFormat::is_compressed(Path::new("a.csv")));
         assert_eq!(SourceFormat::Csv.to_string(), "CSV");
         assert_eq!(SourceFormat::Tsv.to_string(), "TSV");
+        assert_eq!(SourceFormat::JsonLines.to_string(), "JSON Lines");
+        assert!(SourceFormat::JsonLines.is_text() && !SourceFormat::JsonLines.is_delimited());
     }
 }

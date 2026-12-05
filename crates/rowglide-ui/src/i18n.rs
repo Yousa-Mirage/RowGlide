@@ -175,6 +175,9 @@ fn file_problem(problem: rowglide_core::FileProblem) -> String {
             tr_string!("errors.file.csv_long_line", line = line)
         }
         FileProblem::CsvRow { line } => tr_string!("errors.file.csv_row", line = line),
+        FileProblem::JsonSyntax { line } => tr_string!("errors.file.json_syntax", line = line),
+        FileProblem::JsonValue { line } => tr_string!("errors.file.json_value", line = line),
+        FileProblem::JsonLongLine => tr_string!("errors.file.json_long_line"),
     }
 }
 
@@ -614,6 +617,9 @@ mod tests {
             FileProblem::CsvValue { line: 30_002 },
             FileProblem::CsvLongLine { line: 30_002 },
             FileProblem::CsvRow { line: 30_002 },
+            FileProblem::JsonSyntax { line: 30_002 },
+            FileProblem::JsonValue { line: 30_002 },
+            FileProblem::JsonLongLine,
         ] {
             let text = super::query_error(&QueryError::Unreadable {
                 problem,
@@ -623,13 +629,15 @@ mod tests {
                 !text.starts_with("errors.") && !text.contains("raw"),
                 "{text}"
             );
-            // Row-level CSV problems name the reported line.
+            // Row-level CSV and JSON Lines problems name the reported line.
             if matches!(
                 problem,
                 FileProblem::CsvColumns { .. }
                     | FileProblem::CsvMissingColumns { .. }
                     | FileProblem::CsvValue { .. }
                     | FileProblem::CsvRow { .. }
+                    | FileProblem::JsonSyntax { .. }
+                    | FileProblem::JsonValue { .. }
             ) {
                 assert!(text.contains("30002"), "{text}");
             }

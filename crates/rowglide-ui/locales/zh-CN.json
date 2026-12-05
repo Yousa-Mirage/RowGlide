@@ -47,6 +47,9 @@
   },
   "files": {
     "retyping": "正在查找与推断类型不符的列…",
+    "whole_types_title": "已按全部行推断列类型",
+    "whole_types": "文件后面有值与按前面各行推断的类型不符，现已改为按全部行推断类型。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
+    "whole_types_columns": "文件后面有值与按前面各行推断的类型不符，现已改为按全部行推断类型。类型有变化的列：%{columns}。混有多种取值的列按 JSON 文本读取。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
     "text_columns_title": "部分列已按文本显示",
     "text_columns": "这些列中有值与从文件推断的类型不符，现已按文本读取：%{columns}。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
     "column_separator": "、",
@@ -281,6 +284,9 @@
       "csv_value": "CSV 第 %{line} 行的值与按前面各行推断的列类型不符",
       "csv_long_line": "CSV 第 %{line} 行超过 1 GiB 的行长度上限，可能有未闭合的引号",
       "csv_row": "CSV 第 %{line} 行无法解析，可能有未闭合的引号",
+      "json_syntax": "JSON Lines 第 %{line} 行处的 JSON 无效；前面某行的值没有写完时也会在这里报错",
+      "json_value": "JSON Lines 第 %{line} 行的值与按前面各行推断的列类型不符",
+      "json_long_line": "JSON Lines 中有一条记录超过 1 GiB 的记录大小上限",
       "corrupt_compression": "压缩数据已损坏或不完整"
     },
     "close_file": "无法关闭文件：%{error}",

@@ -131,12 +131,30 @@ sh scripts/bundle-macos.sh
 open target/RowGlide.app
 ```
 
-Use **Open files…** to select local Parquet files (`.parquet` or `.pq`). Files open
+Use **Open files…** to select local Parquet files (`.parquet` or `.pq`), CSV/TSV
+files (`.csv`, `.tsv`) or JSON Lines files (`.jsonl`, `.ndjson`, one JSON value per
+line); text files may be gzip or zstd compressed (`.gz`, `.zst`). Files open
 in folder tabs with independent Browse and SQL sessions. Browse supports text
 Quick Search across text columns, typed Filters, scalar sorting, Limit and Offset. SQL supports a
 single SELECT/WITH query against `current_file`, including aggregates and joins.
 The status bar shows whole-process resident memory (RSS), sampled in the background
 once per second and displayed in MiB/GiB. An unavailable reading appears as `—`.
+
+## JSON Lines
+
+JSON Lines files are read with DuckDB's JSON reader, like CSV: text in another
+encoding is converted to UTF-8 first, the row count is unknown until a query counts
+it, and column types are inferred when the file opens — from every line for files up
+to 16 MiB (4 MiB compressed), otherwise from the first 20,480 lines. Objects become
+STRUCT columns and arrays LIST columns, which open in the nested-value inspector;
+a column whose values mix kinds (numbers and strings, say) is read as JSON text.
+Lines that are not objects are read into a single `json` column.
+
+A broken line reports its line number. When a value further in a large file does
+not fit the inferred type, Rowglide offers to infer the types from every line
+instead; this reads the whole file on every query. Keys that first appear after the
+sampled lines are not added as columns: open such files through SQL with
+`read_json` options, or keep them small enough to be inferred in full.
 
 ## Browse filters
 

@@ -247,6 +247,7 @@ fn produce(
         &file.target,
         file.info.format,
         file.csv.as_ref(),
+        file.json,
         file.columns.as_deref(),
     )?;
     let (sql, params) = sql::build(&query, &file.info.schema, &file.browse_source())?;

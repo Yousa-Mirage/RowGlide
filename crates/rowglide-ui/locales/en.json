@@ -47,6 +47,9 @@
   },
   "files": {
     "retyping": "Looking for columns whose values do not fit their inferred types…",
+    "whole_types_title": "Column types inferred from every line",
+    "whole_types": "A value further in the file did not fit the types inferred from the first lines, so the types are now inferred from every line. Browse filters and sorting were reset; rerun any SQL you were using.",
+    "whole_types_columns": "A value further in the file did not fit the types inferred from the first lines, so the types are now inferred from every line. Changed columns: %{columns}. Columns holding values of several kinds are read as JSON text. Browse filters and sorting were reset; rerun any SQL you were using.",
     "text_columns_title": "Some columns are shown as text",
     "text_columns": "Some values in these columns do not fit the type inferred from the file, so they are now read as text: %{columns}. Browse filters and sorting were reset; rerun any SQL you were using.",
     "column_separator": ", ",
@@ -281,6 +284,9 @@
       "csv_value": "A value on CSV line %{line} does not match the column type inferred from earlier rows",
       "csv_long_line": "CSV line %{line} is longer than the 1 GiB line limit; a quote may be unclosed",
       "csv_row": "CSV line %{line} cannot be parsed; a quote may be unclosed",
+      "json_syntax": "Invalid JSON at line %{line} of the JSON Lines file; a value left unfinished on an earlier line also ends up here",
+      "json_value": "A value on JSON Lines line %{line} does not match the column type inferred from earlier lines",
+      "json_long_line": "A JSON Lines record is larger than the 1 GiB record limit",
       "corrupt_compression": "The compressed data is damaged or incomplete"
     },
     "close_file": "Cannot close file: %{error}",

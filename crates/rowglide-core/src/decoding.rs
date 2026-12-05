@@ -1,4 +1,4 @@
-//! Character-encoding detection and UTF-8 conversion for delimited text files.
+//! Character-encoding detection and UTF-8 conversion for CSV, TSV and JSON Lines text files.
 //!
 //! The query engine reads only UTF-8 text. Files in other encodings are converted once,
 //! when opened or reloaded, into a UTF-8 copy in a leased temporary directory that every
@@ -36,7 +36,7 @@ pub(crate) enum Detection {
     Whole,
 }
 
-/// Open the decompressed byte stream of a delimited file, chosen by file name like the
+/// Open the decompressed byte stream of a text file, chosen by file name like the
 /// engine's reader: `.gz` (any number of members) and `.zst` (any number of frames) are
 /// decompressed, other files are read as they are. Opening failures are classified like
 /// other path failures.

@@ -374,7 +374,7 @@ impl TableDelegate for Grid {
             .is_some_and(|range| range.anchor != (row, col) && range.includes(row, col));
 
         // Fill the positioned table cell, including its padding; inset only the text.
-        let padding = component::Size::Small.table_cell_padding();
+        let padding = crate::zoom::table_cell_padding(cx);
         div()
             .id(SharedString::from(format!("cell-{row}-{col}")))
             .absolute()

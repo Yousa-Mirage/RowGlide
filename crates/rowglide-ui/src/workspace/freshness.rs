@@ -12,7 +12,7 @@ use gpui_kit::component::{
     ActiveTheme, Disableable, Sizable, WindowExt, button::Button, notification::Notification,
 };
 use gpui_kit::*;
-use rowglide_core::{Cancellation, FileProblem, QueryError, Source, SourceEncoding};
+use rowglide_core::{Cancellation, FileProblem, QueryError, Source, SourceEncoding, SourceFormat};
 use std::time::Duration;
 
 /// Explicit source reload lifecycle plus invalidation of background metadata samples.
@@ -171,15 +171,19 @@ impl Workspace {
         let eligible = self.reload.source.is_none()
             && self.active_tab().is_some_and(|tab| {
                 !tab.changed
-                    && tab.source.format.is_delimited()
+                    && tab.source.format.is_text()
                     && match repair {
-                        Repair::Text => true,
+                        Repair::Text => !tab.source.whole_types,
                         Repair::Encoding => tab
                             .source
                             .encoding
                             .is_some_and(|encoding| encoding.encoding.is_utf8()),
-                        Repair::Padding => !tab.source.null_padding,
-                        Repair::Truncation => !tab.source.truncated_rows,
+                        Repair::Padding => {
+                            tab.source.format.is_delimited() && !tab.source.null_padding
+                        }
+                        Repair::Truncation => {
+                            tab.source.format.is_delimited() && !tab.source.truncated_rows
+                        }
                         Repair::LongLines => !tab.source.long_lines,
                     }
             });
@@ -265,6 +269,18 @@ impl Workspace {
                         this.replace_source(index, source, false, window, cx);
                         if newly {
                             show_truncated(&[name], true, window, cx);
+                        }
+                    }
+                    (Ok(source), Reinspect::Repair(Repair::Text, trigger))
+                        if source.format == SourceFormat::JsonLines =>
+                    {
+                        let old = &this.tabs[index].source;
+                        if source.whole_types && !old.whole_types {
+                            let retyped = retyped_columns(&old.schema, &source.schema);
+                            this.replace_source(index, source, true, window, cx);
+                            show_whole_types(&retyped, window, cx);
+                        } else {
+                            this.report_repair_failure(index, trigger, None, cx);
                         }
                     }
                     (Ok(source), Reinspect::Repair(Repair::Text, trigger)) => {
@@ -454,13 +470,14 @@ pub(super) struct RepairRequested(pub(super) Repair);
 
 impl EventEmitter<RepairRequested> for Workspace {}
 
-/// The repair that can fix a scan failing with `error`, if any: a CSV/TSV value that
-/// does not fit its inferred column type, text that is not valid UTF-8, a row with
-/// fewer or more fields than the header, or a line longer than the line limit.
+/// The repair that can fix a scan failing with `error`, if any: a CSV/TSV or JSON
+/// Lines value that does not fit its inferred column type, text that is not valid
+/// UTF-8, a row with fewer or more fields than the header, or a line or record longer
+/// than the limit.
 pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
     match error {
         QueryError::Unreadable {
-            problem: FileProblem::CsvValue { .. },
+            problem: FileProblem::CsvValue { .. } | FileProblem::JsonValue { .. },
             ..
         } => Some(Repair::Text),
         QueryError::Unreadable {
@@ -476,7 +493,7 @@ pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
             ..
         } => Some(Repair::Truncation),
         QueryError::Unreadable {
-            problem: FileProblem::CsvLongLine { .. },
+            problem: FileProblem::CsvLongLine { .. } | FileProblem::JsonLongLine,
             ..
         } => Some(Repair::LongLines),
         _ => None,
@@ -530,6 +547,42 @@ pub(super) fn show_truncated(names: &[String], reset: bool, window: &mut Window,
     window.open_alert_dialog(cx, move |dialog, _, _| {
         dialog
             .title(tr!("files.truncated_title"))
+            .description(message.clone())
+            .ok_text(tr!("files.text_columns_ok"))
+    });
+}
+
+/// Top-level columns of `after` whose type differs from the same-named column of
+/// `before`, in `after`'s order; columns missing from `before` count as changed.
+fn retyped_columns(before: &arrow_schema::Schema, after: &arrow_schema::Schema) -> Vec<String> {
+    after
+        .fields()
+        .iter()
+        .filter(|field| {
+            before
+                .field_with_name(field.name())
+                .map_or(true, |old| old.data_type() != field.data_type())
+        })
+        .map(|field| field.name().clone())
+        .collect()
+}
+
+/// Open a warning dialog saying a JSON Lines file's column types are now inferred from
+/// every line, naming the `retyped` columns when any type changed.
+fn show_whole_types(retyped: &[String], window: &mut Window, cx: &mut App) {
+    let message = if retyped.is_empty() {
+        crate::i18n::tr_string!("files.whole_types")
+    } else {
+        let separator = crate::i18n::tr_string!("files.column_separator");
+        crate::i18n::tr_string!(
+            "files.whole_types_columns",
+            columns = retyped.join(&separator)
+        )
+    };
+    let message = SharedString::from(message);
+    window.open_alert_dialog(cx, move |dialog, _, _| {
+        dialog
+            .title(tr!("files.whole_types_title"))
             .description(message.clone())
             .ok_text(tr!("files.text_columns_ok"))
     });

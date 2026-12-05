@@ -1379,3 +1379,200 @@ fn late_non_utf8_text_is_found_by_whole_file_detection() -> Result<(), Box<dyn E
     assert_eq!(reloaded.encoding.map(|encoding| encoding.encoding), gbk);
     Ok(())
 }
+
+/// Write `{"id": N, "name": "xN"}` lines past the 16 MiB whole-file inference limit,
+/// then `tail`, to `dir/name`. Returns the path and the 1-based line number of
+/// `tail`'s first line.
+fn large_jsonl(
+    dir: &std::path::Path,
+    name: &str,
+    tail: &str,
+) -> Result<(std::path::PathBuf, u64), Box<dyn Error>> {
+    const ROWS: u64 = 600_000;
+    let mut text = String::with_capacity(24 * 1024 * 1024);
+    for i in 0..ROWS {
+        text.push_str(&format!("{{\"id\": {i}, \"name\": \"x{i}\"}}\n"));
+    }
+    assert!(
+        text.len() > 16 * 1024 * 1024,
+        "fixture must exceed the inference limit"
+    );
+    text.push_str(tail);
+    let path = dir.join(name);
+    fs::write(&path, text)?;
+    Ok((path, ROWS + 1))
+}
+
+/// JSON Lines files open with inferred nested types and no footer row count, and
+/// support Browse search, sorting, SQL and compressed input like CSV.
+#[test]
+fn jsonl_nested_types_browse_and_sql() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let lines = concat!(
+        "{\"id\": 2, \"city\": \"Tokyo\", \"tags\": [\"a\", \"b\"], \"geo\": {\"lat\": 35.6}}\n",
+        "{\"id\": 1, \"city\": \"London\", \"tags\": [], \"geo\": {\"lat\": 51.5}}\n",
+        "{\"id\": 3, \"city\": \"London\", \"tags\": null, \"geo\": null}\n",
+    );
+    let path = temp.path().join("people's data.jsonl");
+    fs::write(&path, lines)?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    assert_eq!(source.format, SourceFormat::JsonLines);
+    assert_eq!(source.rows, None);
+    assert!(source.parquet.is_none() && source.whole_types);
+    assert!(matches!(
+        column_type(&source, "id")?,
+        arrow_schema::DataType::Int64
+    ));
+    assert!(matches!(
+        column_type(&source, "tags")?,
+        arrow_schema::DataType::List(_)
+    ));
+    assert!(matches!(
+        column_type(&source, "geo")?,
+        arrow_schema::DataType::Struct(_)
+    ));
+    let cancel = Cancellation::default();
+    let preview = Preview::collect(
+        backend.query(
+            Query::Browse(BrowseQuery {
+                source: source.id,
+                search: "London".into(),
+                sort: Some(Sort {
+                    column: 0,
+                    descending: true,
+                }),
+                ..BrowseQuery::default()
+            }),
+            cancel.clone(),
+        )?,
+        &cancel,
+    )?;
+    assert_eq!(preview.rows, 2);
+    let id = preview.batches[0]
+        .column(0)
+        .as_any()
+        .downcast_ref::<Int64Array>()
+        .ok_or("Expected integer ID")?;
+    assert_eq!((id.value(0), id.value(1)), (3, 1));
+    assert_eq!(
+        sql_row(
+            &backend,
+            &source,
+            "SELECT count(*), max(geo.lat), sum(len(tags)) FROM current_file"
+        )?,
+        ["3", "51.5", "2"]
+    );
+
+    let compressed = temp.path().join("people.ndjson.gz");
+    let mut encoder =
+        flate2::write::GzEncoder::new(fs::File::create(&compressed)?, flate2::Compression::fast());
+    std::io::Write::write_all(&mut encoder, lines.as_bytes())?;
+    encoder.finish()?;
+    let source = backend.open(&compressed, Cancellation::default())?;
+    assert_eq!(source.format, SourceFormat::JsonLines);
+    assert_eq!(
+        sql_row(&backend, &source, "SELECT count(*) FROM current_file")?,
+        ["3"]
+    );
+    Ok(())
+}
+
+/// Broken JSON Lines report their line when opening or scanning; empty files are
+/// rejected; text in another encoding is converted like CSV.
+#[test]
+fn jsonl_problems_name_lines_and_encodings_convert() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let broken = temp.path().join("broken.jsonl");
+    fs::write(&broken, "{\"a\": 1}\n{\"a\": 2\n{\"a\": 3}\n")?;
+    assert_eq!(
+        problem(&backend, &broken),
+        Some(FileProblem::JsonSyntax { line: 3 })
+    );
+    let empty = temp.path().join("empty.jsonl");
+    fs::write(&empty, " \n\n")?;
+    assert_eq!(problem(&backend, &empty), Some(FileProblem::EmptyText));
+
+    // The reader continues the unfinished value past its newline and fails on the
+    // next (here empty) line.
+    let (late, line) = large_jsonl(temp.path(), "late.jsonl", "{\"id\": 1, \"name\"\n")?;
+    let error = scan_error(&backend, &late, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable { problem: FileProblem::JsonSyntax { line: reported }, .. }
+                if *reported == line + 1
+        ),
+        "{error:?}"
+    );
+
+    let gbk = temp.path().join("gbk.jsonl");
+    let (bytes, _, _) = encoding_rs::GBK.encode("{\"城市\": \"北京\"}\n{\"城市\": \"上海\"}\n");
+    fs::write(&gbk, &bytes)?;
+    let source = backend.open(&gbk, Cancellation::default())?;
+    assert!(
+        source
+            .encoding
+            .is_some_and(|encoding| !encoding.encoding.is_utf8())
+    );
+    assert_eq!(
+        sql_row(
+            &backend,
+            &source,
+            "SELECT string_agg(城市, ',') FROM current_file"
+        )?,
+        ["北京,上海"]
+    );
+    Ok(())
+}
+
+/// A value past the inference sample that does not fit its column reports its line;
+/// `text_fallback` then infers the types from every line, widening that column, and a
+/// second call changes nothing. Padding and truncation stay CSV-only.
+#[test]
+fn jsonl_late_values_widen_on_request() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let (path, line) = large_jsonl(
+        temp.path(),
+        "value.jsonl",
+        "{\"id\": \"oops\", \"name\": \"y\"}\n",
+    )?;
+    let error = scan_error(&backend, &path, None)?;
+    assert!(
+        matches!(
+            &error,
+            QueryError::Unreadable { problem: FileProblem::JsonValue { line: reported }, .. }
+                if *reported == line
+        ),
+        "{error:?}"
+    );
+    let source = backend.open(&path, Cancellation::default())?;
+    assert!(!source.whole_types);
+    assert!(matches!(
+        column_type(&source, "id")?,
+        arrow_schema::DataType::Int64
+    ));
+    let widened = backend.text_fallback(source.id, Cancellation::default())?;
+    assert_eq!(widened.id, source.id);
+    assert!(widened.whole_types);
+    assert_eq!(widened.schema_revision, source.schema_revision + 1);
+    assert!(!matches!(
+        column_type(&widened, "id")?,
+        arrow_schema::DataType::Int64
+    ));
+    assert_eq!(
+        sql_row(&backend, &widened, "SELECT count(*) FROM current_file")?,
+        [line.to_string()]
+    );
+    let again = backend.text_fallback(source.id, Cancellation::default())?;
+    assert_eq!(again.schema_revision, widened.schema_revision);
+    assert!(matches!(
+        backend.pad_rows(source.id, Cancellation::default()),
+        Err(QueryError::Request(
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::PadRows)
+        ))
+    ));
+    Ok(())
+}

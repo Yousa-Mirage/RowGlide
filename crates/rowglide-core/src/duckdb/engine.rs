@@ -25,9 +25,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 /// What a registered source reads on every scan.
 #[derive(Clone, Debug)]
 pub(super) enum Target {
-    /// One Parquet file, or one UTF-8 CSV/TSV file, at its canonical path.
+    /// One Parquet file, or one UTF-8 CSV, TSV or JSON Lines file, at its canonical path.
     File(PathBuf),
-    /// A CSV/TSV file in another encoding, scanned through its UTF-8 copy. Changes are
+    /// A text file in another encoding, scanned through its UTF-8 copy. Changes are
     /// still detected on the original; the copy lives while any clone of it does.
     Converted {
         /// Canonical path of the file the user opened.
@@ -87,9 +87,10 @@ impl Target {
         SourceStamp::read(self.files(), directories)
     }
 
-    /// Detect how scans read a delimited file's text, converting it to UTF-8 if needed.
+    /// Detect how scans read a text file, converting it to UTF-8 if needed.
     ///
-    /// Parquet files and datasets pass through with no encoding. For CSV/TSV the
+    /// Parquet files and datasets pass through with no encoding. For CSV, TSV and
+    /// JSON Lines the
     /// encoding is detected (see `decoding::detect`) from the bytes `detection` covers;
     /// files small enough to sniff whole are always detected from every byte. Valid
     /// UTF-8 is read in place; anything else is converted into a UTF-8 copy. A file with
@@ -103,7 +104,7 @@ impl Target {
         cancel: &Cancellation,
     ) -> Result<(Self, Option<SourceEncoding>), QueryError> {
         let path = match self {
-            Self::File(path) if format.is_delimited() => path,
+            Self::File(path) if format.is_text() => path,
             target => return Ok((target, None)),
         };
         let detection = if sniffs_whole(&path) {
@@ -154,8 +155,11 @@ pub(super) struct FileSource {
     /// Selected top-level names for every subsequent scan; None exposes the full file.
     pub(super) columns: Option<Arc<[String]>>,
     /// Delimited text only: how every scan reads the file, fixed when it was inspected.
-    /// `None` for Parquet.
+    /// `None` for Parquet and JSON Lines.
     pub(super) csv: Option<CsvLayout>,
+    /// JSON Lines only: how every scan infers types and how large a record it accepts,
+    /// fixed when the file was inspected. `None` for other formats.
+    pub(super) json: Option<JsonLayout>,
     /// Delimited-text columns forced to VARCHAR after a value did not fit the inferred
     /// type; kept across reloads while the names still exist.
     text_columns: Arc<[String]>,
@@ -210,13 +214,13 @@ impl FileSource {
         }
     }
 
-    /// How scans obtain column types: the fixed inspected types for delimited text.
-    /// Parquet ignores the value.
+    /// How scans obtain column types: the fixed inspected types for delimited text, the
+    /// inspected sample scope for JSON Lines. Parquet ignores the value.
     pub(super) fn typing(&self) -> Typing {
-        if self.csv.is_some() {
-            Typing::Fixed
-        } else {
-            Typing::Sniff { whole: false }
+        match (&self.csv, self.json) {
+            (Some(_), _) => Typing::Fixed,
+            (None, Some(json)) => Typing::Sniff { whole: json.whole },
+            (None, None) => Typing::Sniff { whole: false },
         }
     }
 
@@ -226,19 +230,26 @@ impl FileSource {
         self.csv.as_ref().map_or(Ragged::Strict, |csv| csv.ragged)
     }
 
-    /// Longest line scans accept (see `CsvLayout::lines`); `Default` for Parquet.
+    /// Longest line (CSV/TSV) or record (JSON Lines) scans accept (see
+    /// `CsvLayout::lines` and `JsonLayout::lines`); `Default` for Parquet.
     fn lines(&self) -> Lines {
-        self.csv.as_ref().map_or(Lines::Default, |csv| csv.lines)
+        match (&self.csv, self.json) {
+            (Some(csv), _) => csv.lines,
+            (None, Some(json)) => json.lines,
+            (None, None) => Lines::Default,
+        }
     }
 
     /// How inspecting this source again reads it: with its current text columns,
-    /// encoding detection scope, handling of short and long rows and line limit.
+    /// encoding detection scope, handling of short and long rows, line limit and JSON
+    /// type inference scope.
     fn rereading(&self) -> Reading {
         Reading {
             text: self.text_columns.clone(),
             detection: self.detection,
             ragged: self.ragged(),
             lines: self.lines(),
+            whole_types: self.json.is_some_and(|json| json.whole),
         }
     }
 
@@ -338,7 +349,7 @@ impl Default for DuckDbBackend {
     }
 }
 
-/// How inspection reads a delimited file; Parquet ignores it.
+/// How inspection reads a text file; Parquet ignores it.
 struct Reading {
     /// Columns to read as VARCHAR instead of their inferred type; names missing from
     /// the file are dropped.
@@ -348,37 +359,49 @@ struct Reading {
     /// The least lenient handling of short and long rows to use, even if the sniffed
     /// rows do not need it (see `infer_types`, which may choose a more lenient one).
     ragged: Ragged,
-    /// The lowest line limit to use, raised by `infer_types` when the sniffed rows
-    /// need it.
+    /// The lowest line limit to use, raised by `infer_types` (or, for JSON Lines,
+    /// `read_schema`) when the sniffed rows need it.
     lines: Lines,
+    /// JSON Lines only: infer column types from every line even when the file is too
+    /// large to do so by default (see `sniffs_whole`).
+    whole_types: bool,
 }
 
 impl Reading {
     /// How a newly opened file is read: no text columns, encoding detected from a
     /// sample (or every byte of small files), short and long rows and long lines
-    /// handled only if the sniffed rows need it.
+    /// handled only if the sniffed rows need it, and JSON types inferred from a sample
+    /// (or every line of small files).
     fn opening() -> Self {
         Self {
             text: Arc::from([]),
             detection: Detection::Sample,
             ragged: Ragged::Strict,
             lines: Lines::Default,
+            whole_types: false,
         }
     }
 }
 
 impl DuckDbBackend {
-    /// Registered delimited-text source `source` for `operation`.
+    /// Registered text source `source` (CSV, TSV or JSON Lines; only CSV or TSV when
+    /// `delimited`) for `operation`.
     ///
-    /// Unknown or closed IDs report `SourceUnavailable`; Parquet sources report
+    /// Unknown or closed IDs report `SourceUnavailable`; other formats report
     /// `operation` as unsupported.
-    fn delimited(&self, source: usize, operation: Operation) -> Result<FileSource, QueryError> {
+    fn text_source(
+        &self,
+        source: usize,
+        operation: Operation,
+        delimited: bool,
+    ) -> Result<FileSource, QueryError> {
         let file = self
             .registry()?
             .get(source)
             .and_then(Clone::clone)
             .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
-        if !file.info.format.is_delimited() {
+        let format = file.info.format;
+        if !format.is_text() || (delimited && !format.is_delimited()) {
             return Err(RequestError::Unsupported(operation).into());
         }
         Ok(file)
@@ -407,6 +430,7 @@ impl DuckDbBackend {
             detection,
             ragged,
             lines,
+            whole_types,
         } = reading;
         cancel.check()?;
         let path = if replacing.is_some() {
@@ -431,15 +455,19 @@ impl DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let Inspected { schema, csv, text } =
-            read_schema(conn, &target, format, &text, ragged, lines)?;
+        let Inspected {
+            schema,
+            csv,
+            json,
+            text,
+        } = read_schema(conn, &target, format, &text, ragged, lines, whole_types)?;
         let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
                 let (rows, summary) = parquet::summary(conn, schema.fields().len())?;
                 (Some(rows), Some(summary))
             }
-            SourceFormat::Csv | SourceFormat::Tsv => (None, None),
+            SourceFormat::Csv | SourceFormat::Tsv | SourceFormat::JsonLines => (None, None),
         };
         let schema = if let Some(names) = &columns {
             if names.is_empty() {
@@ -504,7 +532,9 @@ impl DuckDbBackend {
             truncated_rows: csv
                 .as_ref()
                 .is_some_and(|csv| csv.ragged == Ragged::Truncate),
-            long_lines: csv.as_ref().is_some_and(|csv| csv.lines == Lines::Long),
+            long_lines: csv.as_ref().is_some_and(|csv| csv.lines == Lines::Long)
+                || json.is_some_and(|json| json.lines == Lines::Long),
+            whole_types: json.is_some_and(|json| json.whole),
         };
         let file = Some(FileSource {
             info: info.clone(),
@@ -512,6 +542,7 @@ impl DuckDbBackend {
             target,
             columns,
             csv,
+            json,
             text_columns: text,
             detection,
             file_position,
@@ -572,21 +603,28 @@ fn bind_types(conn: &Connection, types: &[String]) -> Result<(), QueryError> {
 /// DuckDB variables rather than SQL interpolation, then defines the view over `reader`
 /// with the `projection` of `columns` (or, when `csv` truncates long rows, of its header
 /// columns; see `visible`). Without `csv`, delimited text infers types from a sample and
-/// rejects short and long rows. Returns errors for non-UTF-8 paths or reader/view setup.
+/// rejects short and long rows. JSON Lines infers types as `json` says (from a sample
+/// without it). Returns errors for non-UTF-8 paths or reader/view setup.
 pub(super) fn register(
     conn: &Connection,
     target: &Target,
     format: SourceFormat,
     csv: Option<&CsvLayout>,
+    json: Option<JsonLayout>,
     columns: Option<&[String]>,
 ) -> Result<(), QueryError> {
     bind_paths(conn, target.files())?;
-    let (typing, ragged, lines) = match csv {
-        Some(csv) => {
+    let (typing, ragged, lines) = match (csv, json) {
+        (Some(csv), _) => {
             bind_types(conn, &csv.types)?;
             (Typing::Fixed, csv.ragged, csv.lines)
         }
-        None => (
+        (None, Some(json)) => (
+            Typing::Sniff { whole: json.whole },
+            Ragged::Strict,
+            json.lines,
+        ),
+        (None, None) => (
             Typing::Sniff { whole: false },
             Ragged::Strict,
             Lines::Default,
@@ -684,7 +722,10 @@ pub(super) enum Typing {
 /// Table function reading the bound `source_paths` list.
 ///
 /// Parquet uses `read_parquet`, with Hive partition columns only for partitioned
-/// datasets. CSV detects its dialect and TSV forces a tab delimiter; both decompress
+/// datasets. JSON Lines uses `read_json` with one value per line, inferring types from
+/// the first `SAMPLE_ROWS` lines (every line for `Typing::Sniff { whole: true }`) and
+/// accepting records up to `MAX_LINE_BYTES` with `Lines::Long`; it decompresses like
+/// CSV and ignores `ragged`. CSV detects its dialect and TSV forces a tab delimiter; both decompress
 /// `.gz` / `.zst` by file name, take their types as `typing` says, treat rows of
 /// another width as `ragged` says and accept lines as long as `lines` allows. Padded
 /// scans run on one thread, because DuckDB's parallel reader rejects padding as soon
@@ -704,6 +745,20 @@ fn reader(
                 .is_some_and(|parts| !parts.partitions.is_empty());
             return format!(
                 "read_parquet(getvariable('source_paths'), hive_partitioning = {hive})"
+            );
+        }
+        SourceFormat::JsonLines => {
+            let sample = match typing {
+                Typing::Sniff { whole: true } => "-1".to_owned(),
+                _ => SAMPLE_ROWS.to_string(),
+            };
+            let records = match lines {
+                Lines::Default => String::new(),
+                Lines::Long => format!(", maximum_object_size = {MAX_LINE_BYTES}"),
+            };
+            return format!(
+                "read_json(getvariable('source_paths'), format = 'newline_delimited', \
+                 sample_size = {sample}{records})"
             );
         }
         SourceFormat::Csv => "",
@@ -782,6 +837,22 @@ pub(super) struct CsvLayout {
     /// otherwise.
     pub(super) header: Option<Arc<[String]>>,
     /// Longest line scans accept.
+    pub(super) lines: Lines,
+}
+
+/// How every scan of a JSON Lines file reads it, decided once by `read_schema`.
+///
+/// DuckDB infers the types again on every scan; the inference is deterministic for an
+/// unchanged file, and changed files are rejected before scanning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct JsonLayout {
+    /// Infer column types from every line rather than the first `SAMPLE_ROWS`: always
+    /// for files small enough (see `sniffs_whole`), and after a value further in did
+    /// not fit the sampled types (see `Backend::text_fallback`). Whole-file inference
+    /// reads the file once more on every scan.
+    pub(super) whole: bool,
+    /// Largest record scans accept: DuckDB's default, or `MAX_LINE_BYTES` once a larger
+    /// record was found.
     pub(super) lines: Lines,
 }
 
@@ -956,7 +1027,7 @@ fn header_fields(
 ) -> Result<usize, duckdb::Error> {
     let delimiter = match format {
         SourceFormat::Tsv => ", delim = '\\t'",
-        SourceFormat::Csv | SourceFormat::Parquet => "",
+        SourceFormat::Csv | SourceFormat::Parquet | SourceFormat::JsonLines => "",
     };
     let count: i64 = conn.query_row(
         &format!(
@@ -1009,8 +1080,10 @@ fn io_problem(error: std::io::Error) -> QueryError {
 struct Inspected {
     /// Arrow schema of the full (unprojected) source.
     schema: arrow_schema::SchemaRef,
-    /// Fixed delimited-text layout for every later scan; `None` for Parquet.
+    /// Fixed delimited-text layout for every later scan; `None` for other formats.
     csv: Option<CsvLayout>,
+    /// JSON Lines layout for every later scan; `None` for other formats.
+    json: Option<JsonLayout>,
     /// Delimited-text columns read as VARCHAR on request, in file order.
     text: Arc<[String]>,
 }
@@ -1019,8 +1092,10 @@ struct Inspected {
 ///
 /// Delimited text first fixes its column types with `infer_types`, reading `text`
 /// columns as VARCHAR and handling short and long rows at least as leniently as
-/// `ragged` and accepting lines at least as long as `lines` allows. Datasets with
-/// several parts must first pass `check_schemas`.
+/// `ragged` and accepting lines at least as long as `lines` allows. JSON Lines infers
+/// its types from every line when `whole_types` is set or the file is small (see
+/// `sniffs_whole`), and retries with `Lines::Long` when a sampled record is larger
+/// than the default limit. Datasets with several parts must first pass `check_schemas`.
 /// Recognized engine failures (not Parquet, encrypted, corrupt footer, non-UTF-8 or
 /// undetectable CSV, permission denied) become `QueryError::Unreadable` with the engine
 /// error kept as `source`, wrapped with the failing part for datasets; other failures,
@@ -1032,8 +1107,9 @@ fn read_schema(
     text: &[String],
     ragged: Ragged,
     lines: Lines,
+    whole_types: bool,
 ) -> Result<Inspected, QueryError> {
-    let read = || -> Result<Inspected, QueryError> {
+    let read = |lines: Lines| -> Result<Inspected, QueryError> {
         let (csv, text) = if format.is_delimited() {
             let FixedTypes { layout, text } =
                 infer_types(conn, target, format, text, ragged, lines)?;
@@ -1041,7 +1117,11 @@ fn read_schema(
         } else {
             (None, Arc::from([]))
         };
-        register(conn, target, format, csv.as_ref(), None)?;
+        let json = (format == SourceFormat::JsonLines).then(|| JsonLayout {
+            whole: whole_types || target.files().iter().all(|file| sniffs_whole(file)),
+            lines,
+        });
+        register(conn, target, format, csv.as_ref(), json, None)?;
         if let Some(parts) = target.parts().filter(|parts| parts.files.len() > 1) {
             check_schemas(conn, parts)?;
         }
@@ -1049,10 +1129,27 @@ fn read_schema(
         Ok(Inspected {
             schema: statement.stream_arrow([])?.get_schema(),
             csv,
+            json,
             text,
         })
     };
-    read().map_err(|error| classify(error, target, format, Stage::Inspect))
+    let result = match read(lines) {
+        Err(error)
+            if format == SourceFormat::JsonLines
+                && lines == Lines::Default
+                && record_too_large(&error) =>
+        {
+            read(Lines::Long)
+        }
+        result => result,
+    };
+    result.map_err(|error| classify(error, target, format, Stage::Inspect))
+}
+
+/// Whether `error` is DuckDB's report of a JSON record larger than
+/// `maximum_object_size`.
+fn record_too_large(error: &QueryError) -> bool {
+    error.to_string().contains("maximum_object_size")
 }
 
 /// Find every registered column whose values do not all convert to the fixed types.
@@ -1284,6 +1381,9 @@ fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<Fil
             FileProblem::CsvRow { line }
         });
     }
+    if format == SourceFormat::JsonLines {
+        return json_problem(message);
+    }
     match format {
         SourceFormat::Parquet if first.contains("is encrypted") => Some(FileProblem::Encrypted),
         SourceFormat::Parquet
@@ -1313,6 +1413,36 @@ fn file_problem(message: &str, format: SourceFormat, stage: Stage) -> Option<Fil
         }
         _ => None,
     }
+}
+
+/// Classify a DuckDB JSON reader diagnostic: a record over `maximum_object_size`,
+/// invalid UTF-8, malformed JSON on a line, or a value that does not fit the inferred
+/// type on a line. Other text returns `None`.
+fn json_problem(message: &str) -> Option<FileProblem> {
+    if message.contains("maximum_object_size") {
+        return Some(FileProblem::JsonLongLine);
+    }
+    if message.contains("invalid UTF-8 encoding") {
+        return Some(FileProblem::NotUtf8);
+    }
+    let line = json_line(message)?;
+    if message.contains("Malformed JSON") {
+        Some(FileProblem::JsonSyntax { line })
+    } else {
+        Some(FileProblem::JsonValue { line })
+    }
+}
+
+/// Extract the 1-based line number from a DuckDB JSON diagnostic's "line N" or
+/// "record N".
+fn json_line(message: &str) -> Option<u64> {
+    ["in line ", "in record "].iter().find_map(|label| {
+        let (_, rest) = message.split_once(label)?;
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        rest[..end].parse().ok()
+    })
 }
 
 /// Whether a CSV column-count diagnostic reports fewer fields than expected, from its
@@ -1433,8 +1563,16 @@ impl Backend for DuckDbBackend {
         let session = self.database.connect()?;
         let conn = &session.conn;
         let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
-        let schema =
-            read_schema(conn, &target, format, &[], Ragged::Strict, Lines::Default)?.schema;
+        let schema = read_schema(
+            conn,
+            &target,
+            format,
+            &[],
+            Ragged::Strict,
+            Lines::Default,
+            false,
+        )?
+        .schema;
         cancel.check()?;
         Ok(schema.fields().iter().map(|f| f.name().clone()).collect())
     }
@@ -1478,7 +1616,9 @@ impl Backend for DuckDbBackend {
     }
 
     /// Scan a CSV/TSV source for columns whose values do not fit the inferred types and,
-    /// if any are found, reinspect it with those columns read as text.
+    /// if any are found, reinspect it with those columns read as text. A JSON Lines
+    /// source is instead reinspected with types inferred from every line (unless they
+    /// already are, which returns the current descriptor unchanged).
     ///
     /// The scan holds one engine slot and reads the whole file at least once (see
     /// `failing_columns`); the reinspection then commits like `reload`, keeping the ID
@@ -1487,7 +1627,19 @@ impl Backend for DuckDbBackend {
     /// Parquet sources report `Operation::TextFallback` as unsupported; changed files
     /// report `SourceChanged`.
     fn text_fallback(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.delimited(source, Operation::TextFallback)?;
+        let file = self.text_source(source, Operation::TextFallback, false)?;
+        if let Some(json) = file.json {
+            // JSON Lines has no per-column override: infer the types from every line,
+            // which widens each column to fit all of its values.
+            if json.whole {
+                return Ok(file.info);
+            }
+            let reading = Reading {
+                whole_types: true,
+                ..file.rereading()
+            };
+            return self.inspect(&file.path, cancel, Some(source), file.columns, reading);
+        }
         let found = {
             let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
             file.ensure_current()?;
@@ -1515,7 +1667,7 @@ impl Backend for DuckDbBackend {
     /// Conversion to UTF-8, when needed, runs before the engine gate is taken. Parquet
     /// sources report `Operation::DetectEncoding` as unsupported.
     fn redetect_encoding(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.delimited(source, Operation::DetectEncoding)?;
+        let file = self.text_source(source, Operation::DetectEncoding, false)?;
         let reading = Reading {
             detection: Detection::Whole,
             ..file.rereading()
@@ -1530,7 +1682,7 @@ impl Backend for DuckDbBackend {
     /// scans run on one thread (see `reader`). Parquet sources report
     /// `Operation::TruncateRows` as unsupported.
     fn truncate_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.delimited(source, Operation::TruncateRows)?;
+        let file = self.text_source(source, Operation::TruncateRows, true)?;
         let reading = Reading {
             ragged: Ragged::Truncate,
             ..file.rereading()
@@ -1544,7 +1696,7 @@ impl Backend for DuckDbBackend {
     /// padding, and scans run on one thread (see `reader`). Parquet sources report
     /// `Operation::PadRows` as unsupported.
     fn pad_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.delimited(source, Operation::PadRows)?;
+        let file = self.text_source(source, Operation::PadRows, true)?;
         let current = file.rereading();
         let reading = Reading {
             ragged: current.ragged.max(Ragged::Pad),
@@ -1559,7 +1711,7 @@ impl Backend for DuckDbBackend {
     /// reinspections keep the raised limit, and scans use larger buffers (see `Lines`).
     /// Parquet sources report `Operation::ReadLongLines` as unsupported.
     fn read_long_lines(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.delimited(source, Operation::ReadLongLines)?;
+        let file = self.text_source(source, Operation::ReadLongLines, false)?;
         let reading = Reading {
             lines: Lines::Long,
             ..file.rereading()
@@ -1832,6 +1984,42 @@ mod tests {
         );
         assert_eq!(
             csv("Conversion Error: Could not convert string 'a' to INT32"),
+            None
+        );
+    }
+
+    /// DuckDB JSON reader diagnostics map to JSON Lines problems with their line; a
+    /// data value mentioning UTF-8 is not mistaken for an encoding problem, and SQL
+    /// mistakes stay raw.
+    #[test]
+    fn json_diagnostics_map_to_problems() {
+        let json = |message| file_problem(message, SourceFormat::JsonLines, Stage::Scan);
+        assert_eq!(
+            json(
+                "Invalid Input Error: Malformed JSON in file \"/d/a.jsonl\", at byte 8 in line 3: unexpected character. "
+            ),
+            Some(FileProblem::JsonSyntax { line: 3 })
+        );
+        assert_eq!(
+            json(
+                "Invalid Input Error: JSON transform error in file \"/d/a.jsonl\", in line 30001: Failed to cast value to numerical: \"utf8\"\nTry increasing 'sample_size', reducing 'maximum_depth'"
+            ),
+            Some(FileProblem::JsonValue { line: 30_001 })
+        );
+        assert_eq!(
+            json(
+                "Invalid Input Error: Malformed JSON in file \"/d/a.jsonl\", at byte 16 in line 30002: invalid UTF-8 encoding in string. "
+            ),
+            Some(FileProblem::NotUtf8)
+        );
+        assert_eq!(
+            json(
+                "Invalid Input Error: \"maximum_object_size\" of 16777216 bytes exceeded while reading file \"/d/a.jsonl\""
+            ),
+            Some(FileProblem::JsonLongLine)
+        );
+        assert_eq!(
+            json("Binder Error: Referenced column \"x\" not found in FROM clause!"),
             None
         );
     }

@@ -249,6 +249,7 @@ mod tests {
             null_padding: false,
             truncated_rows: false,
             long_lines: false,
+            whole_types: false,
         };
         assert_eq!(
             source_counts(&source).as_deref(),
