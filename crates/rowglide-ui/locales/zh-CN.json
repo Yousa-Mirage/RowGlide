@@ -79,6 +79,7 @@
   "browse": {
     "limit": "每页行数",
     "offset": "偏移量",
+    "load_all": "加载全部",
     "invalid": "每页行数必须为正整数；偏移量必须为非负整数",
     "empty": "0 行 · 偏移量 %{offset}",
     "range": "第 %{start}–%{end} 行 · %{rows} 行%{ending}",

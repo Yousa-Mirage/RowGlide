@@ -529,6 +529,47 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// Load all replaces a deep, short draft range with one page covering every source row.
+#[gpui_kit::test]
+async fn load_all_loads_every_row_in_one_page(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestAppContextExt;
+    let outcome = async {
+        let (window, view) = fixture(cx)?;
+        let total = cx.update(|cx| view.read(cx).current().source.rows);
+        assert_eq!(total, Some(50000));
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.limit
+                    .update(cx, |state, cx| state.set_value("10", window, cx));
+                view.offset
+                    .update(cx, |state, cx| state.set_value("700", window, cx));
+                view.load_all(window, cx);
+                assert!(view.busy());
+                assert_eq!(view.query.limit, Some(50000));
+                assert_eq!(view.query.offset, 0);
+            });
+        })?;
+        cx.wait_for(window, std::time::Duration::from_secs(10), |_, cx| {
+            !view.read(cx).busy()
+        })
+        .await;
+        cx.update(|cx| {
+            let view = view.read(cx);
+            assert!(!view.error, "{}", view.status);
+            assert_eq!(view.limit.read(cx).value().as_ref(), "50000");
+            assert_eq!(view.offset.read(cx).value().as_ref(), "0");
+            let page = view.current().browse_result.page;
+            assert_eq!(
+                page.map(|page| (page.rows, page.has_next)),
+                Some((50000, false))
+            );
+        });
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Cancellation and backend errors retain the last page and its applied predicates.
 #[gpui_kit::test]
 async fn browse_failure_and_cancel_retain_results(cx: &mut TestAppContext) {

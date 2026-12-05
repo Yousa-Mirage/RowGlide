@@ -205,6 +205,30 @@ impl Workspace {
         }
     }
 
+    /// Load the whole filtered and sorted result as one page from offset zero.
+    ///
+    /// Writes the [`BrowsePage::all`] range into the Limit and Offset inputs, using the
+    /// source's exact row count when known, then applies the drafts like Apply: current
+    /// search and filter drafts are validated and kept, sorting is preserved, and an
+    /// invalid draft leaves the previous result in place. The page has no byte budget,
+    /// so memory grows with the number and width of the rows. Ignored in SQL mode.
+    pub(super) fn load_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.mode != TabMode::Browse || tab.changed {
+            return;
+        }
+        let page = BrowsePage::all(tab.source.rows);
+        self.limit.update(cx, |state, cx| {
+            state.set_value(page.limit().to_string(), window, cx)
+        });
+        self.offset.update(cx, |state, cx| {
+            state.set_value(page.offset().to_string(), window, cx)
+        });
+        self.apply_filter(window, cx);
+    }
+
     /// Check whether Previous or Next is available for the currently displayed session.
     ///
     /// `next` selects the direction. The tab checks busy state, unapplied controls and

@@ -79,6 +79,7 @@
   "browse": {
     "limit": "Limit",
     "offset": "Offset",
+    "load_all": "Load all",
     "invalid": "Limit must be a positive whole number; Offset must be a non-negative whole number",
     "empty": "0 rows · Offset %{offset}",
     "range": "Rows %{start}–%{end} · %{rows} rows%{ending}",

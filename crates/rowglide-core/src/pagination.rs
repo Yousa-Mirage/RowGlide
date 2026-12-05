@@ -57,6 +57,21 @@ impl BrowsePage {
         Ok(Self { limit, offset })
     }
 
+    /// Select every row of the filtered and sorted result as one page from offset zero.
+    ///
+    /// `source_rows` is the source's exact row count when known without a scan, such
+    /// as a Parquet footer total; filtering only removes rows, so it bounds every
+    /// filtered result. Without it the page uses the largest limit whose lookahead row
+    /// still fits a signed 64-bit integer. An empty source still gets a limit of one,
+    /// because a limit must be positive. No byte budget applies, as for any page.
+    pub fn all(source_rows: Option<usize>) -> Self {
+        let largest = usize::try_from(i64::MAX - 1).unwrap_or(usize::MAX - 1);
+        Self {
+            limit: source_rows.map_or(largest, |rows| rows.clamp(1, largest)),
+            offset: 0,
+        }
+    }
+
     /// Return the maximum number of rows displayed on this page, excluding lookahead.
     pub fn limit(self) -> usize {
         self.limit
@@ -222,6 +237,20 @@ mod tests {
         assert_eq!(page.next_page()?.offset(), 2500);
         let last = BrowsePage::new(1, i64::MAX as usize - 2)?;
         assert!(last.next_page().is_err());
+        Ok(())
+    }
+
+    /// Load all uses a known source count, keeps a positive limit for empty sources,
+    /// and otherwise takes the largest limit that is still a valid range.
+    #[test]
+    fn load_all_page_covers_the_whole_result() -> Result<(), QueryError> {
+        assert_eq!(BrowsePage::all(Some(231_471)), BrowsePage::new(231_471, 0)?);
+        assert_eq!(BrowsePage::all(Some(0)).limit(), 1);
+        let unknown = BrowsePage::all(None);
+        assert_eq!(unknown.offset(), 0);
+        assert_eq!(BrowsePage::new(unknown.limit(), 0)?, unknown);
+        assert!(BrowsePage::new(unknown.limit() + 1, 0).is_err());
+        assert_eq!(BrowsePage::all(Some(usize::MAX)), unknown);
         Ok(())
     }
 

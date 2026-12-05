@@ -190,10 +190,11 @@ impl Workspace {
         )
     }
 
-    /// Build the compact Browse filter, Limit/Offset, Apply/Reset and SQL toggle row.
+    /// Build the compact Browse filter, Limit/Offset, Apply/Load all/Reset and SQL toggle row.
     ///
     /// SQL mode disables Browse inputs and actions. Apply validates drafts before
-    /// querying; Reset restores the default first page. Toggling modes restores the
+    /// querying; Load all does the same after setting the range to
+    /// [`BrowsePage::all`]; Reset restores the default first page. Toggling modes restores the
     /// other mode's independent state without automatically executing SQL. `tab` is
     /// the active tab, resolved once by the caller.
     pub(super) fn render_toolbar(
@@ -253,6 +254,15 @@ impl Workspace {
                     .disabled(sql_mode || blocked)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.apply_filter(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("load-all")
+                    .small()
+                    .label(tr!("browse.load_all"))
+                    .disabled(sql_mode || blocked)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.load_all(window, cx);
                     })),
             )
             .child(
