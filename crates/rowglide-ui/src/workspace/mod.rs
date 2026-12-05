@@ -54,6 +54,17 @@ impl Render for ResizePanel {
     }
 }
 
+/// Drag payload of the divider under the SQL editor, which resizes the editor's height.
+#[derive(Clone)]
+struct ResizeSql;
+
+impl Render for ResizeSql {
+    /// The divider provides drag feedback without a floating preview.
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 /// Owns the active GUI controls and coordinates independent per-file sessions.
 ///
 /// Tabs retain Browse/SQL queries, drafts and inactive results; the table owns the
@@ -137,6 +148,9 @@ pub(crate) struct Workspace {
     inspector: inspector::InspectorState,
     /// Preferred metadata panel width, retained across sections, files and panel closure.
     file_info_width: Pixels,
+    /// SQL editor height set by dragging the panel's bottom edge; shared by every tab
+    /// and retained across Browse/SQL switches.
+    sql_height: Pixels,
     /// Large-file projection dialog awaiting user confirmation.
     column_picker: Option<columns::ColumnPicker>,
     /// Parquet files larger than this many bytes open through the column picker.
@@ -348,6 +362,7 @@ impl Workspace {
             file_info: file_info::InfoView::new(window, cx),
             inspector: inspector::InspectorState::new(px(320.)),
             file_info_width: px(480.),
+            sql_height: controls::SQL_HEIGHT,
             column_picker: None,
             large_file_bytes: columns::LARGE_FILE_BYTES,
         };

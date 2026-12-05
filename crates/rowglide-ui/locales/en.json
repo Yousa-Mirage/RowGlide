@@ -206,7 +206,6 @@
     "help_search": "Search SQL examples",
     "help_copy": "Copy SQL",
     "help_examples": "%{count} examples",
-    "help": "Query current_file with one read-only statement such as SELECT, WITH, PIVOT or SUMMARIZE. All returned rows are loaded; Cancel stops execution.",
     "loading": "%{rows} rows loaded · Loading…",
     "complete": "%{rows} rows · Complete · %{elapsed}",
     "cancelled": "%{rows} rows loaded · Cancelled · Partial result · %{elapsed}",

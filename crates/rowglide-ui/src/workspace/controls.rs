@@ -8,11 +8,33 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Editor, Input},
     menu::{DropdownMenu, PopupMenuItem},
+    resizable::{HandleEdge, resize_handle},
     tab::{Tab, TabBar},
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rowglide_core::{BrowsePage, BrowseQuery};
+
+/// SQL editor height before the user first drags the panel's bottom edge.
+pub(super) const SQL_HEIGHT: Pixels = px(95.);
+/// Smallest SQL editor height, a little taller than the floating small Run query button
+/// (24 px). gpui-kit's code editor always lays out at least two rows (2 × 19.5 px at the
+/// 13 px mono size) plus 8 px vertical padding and its border, so a shorter box would let
+/// the line-number gutter spill below the editor.
+const SQL_MIN_HEIGHT: Pixels = px(58.);
+/// Largest share of the window height the SQL editor may take, leaving room for results.
+const SQL_MAX_SHARE: f32 = 0.6;
+/// Padding between the SQL editor and the panel's draggable bottom edge.
+const SQL_PANEL_PADDING: Pixels = px(12.);
+
+/// Clamp a dragged SQL editor `height` between [`SQL_MIN_HEIGHT`] and
+/// [`SQL_MAX_SHARE`] of the window's `viewport` height; the minimum wins in a tiny window.
+fn sql_height(height: Pixels, viewport: Pixels) -> Pixels {
+    height.clamp(
+        SQL_MIN_HEIGHT,
+        (viewport * SQL_MAX_SHARE).max(SQL_MIN_HEIGHT),
+    )
+}
 
 impl Workspace {
     /// Build Folder Tabs for registered sources and select the active file.
@@ -285,58 +307,62 @@ impl Workspace {
             )
     }
 
-    /// Build the compact SQL panel: the editor, then one row with the hint and the
-    /// explicit Run query action.
+    /// Build the compact SQL panel: the editor with the explicit Run query action
+    /// floating over its bottom-right corner, above a draggable bottom edge.
     ///
-    /// The hint names the `current_file` relation and accurately describes the current
-    /// continuous result loading; it is truncated with an ellipsis when the row is too
-    /// narrow, and the button keeps its size. Browse pagination controls do not govern
-    /// SQL. `tab` is the active tab.
+    /// Dragging the edge sets the shared editor height, clamped by [`sql_height`]. The
+    /// button follows the editor in focus order and keeps its size; long text on the
+    /// editor's last visible lines can pass beneath it. Browse pagination controls do
+    /// not govern SQL. `tab` is the active tab.
     pub(super) fn render_sql(
         &self,
         tab: &super::state::TabState,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
+            .relative()
             .px_4()
-            .py_3()
+            .pt_3()
+            .pb(SQL_PANEL_PADDING)
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().muted)
             .child(
-                div().key_context("RowglideSql").child(
-                    Editor::new(&self.sql)
-                        .aria_label(tr!("a11y.sql_editor"))
-                        .h(px(95.)),
-                ),
-            )
-            .child(
                 div()
-                    .mt_2()
-                    .flex()
-                    .items_center()
-                    .gap_3()
+                    .relative()
+                    .on_drag_move(cx.listener(
+                        |this, event: &DragMoveEvent<super::ResizeSql>, window, cx| {
+                            // The pointer holds the panel's bottom edge, below the padding.
+                            let height =
+                                event.event.position.y - event.bounds.top() - SQL_PANEL_PADDING;
+                            this.sql_height = sql_height(height, window.viewport_size().height);
+                            cx.notify();
+                        },
+                    ))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .whitespace_nowrap()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(tr!("sql.help")),
+                        div().key_context("RowglideSql").child(
+                            Editor::new(&self.sql)
+                                .aria_label(tr!("a11y.sql_editor"))
+                                .h(self.sql_height),
+                        ),
                     )
                     .child(
-                        Button::new("run")
-                            .disabled(tab.changed)
-                            .small()
-                            .primary()
-                            .label(tr!("sql.run"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_sql(window, cx);
-                            })),
+                        div().absolute().right_3().bottom_2().child(
+                            Button::new("run")
+                                .disabled(tab.changed)
+                                .small()
+                                .primary()
+                                .label(tr!("sql.run"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.run_sql(window, cx);
+                                })),
+                        ),
                     ),
+            )
+            .child(
+                resize_handle("sql-divider", Axis::Vertical)
+                    .inside(HandleEdge::Trailing)
+                    .on_drag(super::ResizeSql, |drag, _, _, cx| cx.new(|_| drag.clone())),
             )
     }
 
@@ -464,5 +490,21 @@ impl Workspace {
                 )
             })
             .child(self.render_memory(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SQL_MAX_SHARE, SQL_MIN_HEIGHT, sql_height};
+    use gpui_kit::px;
+
+    /// Dragged heights stop at the button-sized minimum and at 60% of the window, and the
+    /// minimum still wins when the window is too short for the share.
+    #[test]
+    fn sql_height_clamps_to_button_minimum_and_window_share() {
+        assert_eq!(sql_height(px(10.), px(800.)), SQL_MIN_HEIGHT);
+        assert_eq!(sql_height(px(200.), px(800.)), px(200.));
+        assert_eq!(sql_height(px(700.), px(800.)), px(800.) * SQL_MAX_SHARE);
+        assert_eq!(sql_height(px(300.), px(50.)), SQL_MIN_HEIGHT);
     }
 }

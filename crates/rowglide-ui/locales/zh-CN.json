@@ -206,7 +206,6 @@
     "help_search": "搜索 SQL 示例",
     "help_copy": "复制 SQL",
     "help_examples": "%{count} 个示例",
-    "help": "用一条只读语句（如 SELECT、WITH、PIVOT 或 SUMMARIZE）查询 current_file。加载所有返回行；点击“取消”可停止执行。",
     "loading": "已加载 %{rows} 行 · 加载中…",
     "complete": "%{rows} 行 · 已完成 · %{elapsed}",
     "cancelled": "已加载 %{rows} 行 · 已取消 · 部分结果 · %{elapsed}",
