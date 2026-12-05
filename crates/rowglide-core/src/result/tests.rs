@@ -31,10 +31,8 @@ impl Backend for PausedBackend {
         _: Query,
         cancel: Cancellation,
     ) -> Result<Box<dyn crate::BatchCursor>, QueryError> {
-        let batch = RecordBatch::try_from_iter([(
-            "id",
-            Arc::new(Int64Array::from(vec![42])) as arrow_array::ArrayRef,
-        )])?;
+        let batch =
+            RecordBatch::try_from_iter([("id", Arc::new(Int64Array::from(vec![42])) as ArrayRef)])?;
         Ok(Box::new(PausedCursor {
             schema: batch.schema(),
             batch: Some(batch),
@@ -83,6 +81,14 @@ fn rows_are_available_before_completion() -> Result<(), QueryError> {
     result.cancel();
     assert_eq!(result.snapshot().phase, ResultPhase::Cancelled);
     assert!(result.row(0).is_some());
+    // A single cell shares the cached column; columns past the schema are absent.
+    let (column, local) = result
+        .cell(0, 0)
+        .ok_or_else(|| disk::error("Missing cell"))?;
+    assert!(Arc::ptr_eq(&column, batch.column(0)));
+    assert_eq!(local, 0);
+    assert!(result.cell(0, 1).is_none());
+    assert!(result.cell(1, 0).is_none());
     Ok(())
 }
 

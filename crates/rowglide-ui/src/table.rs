@@ -10,7 +10,7 @@ use crate::clipboard::{
     CopyTarget, copy_menu,
     range::{CellRange, RangeCopy},
 };
-use arrow_array::RecordBatch;
+use arrow_array::{ArrayRef, RecordBatch};
 use arrow_schema::SchemaRef;
 use gpui_kit::component::{
     ActiveTheme,
@@ -156,6 +156,18 @@ impl Grid {
         }
     }
 
+    /// Resolve one retained cell to its column array and batch-local row, or request a
+    /// missing SQL batch asynchronously. `column` is a schema index. Only that column's
+    /// `Arc` is cloned, so per-cell rendering cost does not grow with the column count.
+    pub(crate) fn cell(&self, row: usize, column: usize) -> Option<(ArrayRef, usize)> {
+        if let Some(result) = &self.sql_result {
+            result.cell(row, column)
+        } else {
+            let (batch, local) = self.preview.as_ref()?.row(row)?;
+            Some((batch.columns().get(column)?.clone(), local))
+        }
+    }
+
     /// Capture a full typed value, rejecting stale coordinates after a result replacement.
     pub(crate) fn copy_target(&self, row: usize, col: usize) -> Option<CopyTarget> {
         let col = self.schema_index(col)?;
@@ -163,8 +175,8 @@ impl Grid {
             (row < self.sql_snapshot.as_ref()?.rows)
                 .then(|| CopyTarget::Sql(result.clone(), row, col))
         } else {
-            self.row(row)
-                .map(|(batch, local)| CopyTarget::Cell(batch.column(col).clone(), local))
+            self.cell(row, col)
+                .map(|(array, local)| CopyTarget::Cell(array, local))
         }
     }
 
@@ -335,8 +347,8 @@ impl TableDelegate for Grid {
             return div().into_any_element();
         };
         let value = self
-            .row(row)
-            .map(|(b, r)| cells::summary(b.column(source), r))
+            .cell(row, source)
+            .map(|(array, local)| cells::summary(&array, local))
             .unwrap_or_else(|| {
                 if self.sql_result.is_some() {
                     tr_string!("common.loading")
@@ -462,8 +474,8 @@ impl TableDelegate for Grid {
     /// `cells::summary`; this is not a full-value serialization.
     fn cell_label(&self, row: usize, col: usize, _: &App) -> Option<SharedString> {
         let col = self.schema_index(col)?;
-        self.row(row)
-            .map(|(b, r)| cells::summary(b.column(col), r).into())
+        self.cell(row, col)
+            .map(|(array, local)| cells::summary(&array, local).into())
     }
 
     /// Render the centered empty-state hint for Browse or SQL mode.

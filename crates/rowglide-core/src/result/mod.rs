@@ -13,7 +13,7 @@ pub use budget::{CacheLimits, CacheUsage};
 pub use store::ResultStore;
 
 use crate::{Backend, Cancellation, Query, QueryError};
-use arrow_array::RecordBatch;
+use arrow_array::{ArrayRef, RecordBatch};
 use arrow_schema::SchemaRef;
 use std::{
     collections::HashMap,
@@ -310,7 +310,27 @@ impl QueryResult {
     /// Obtain a shared cached batch and batch-local row, or enqueue its asynchronous read.
     /// Never reads disk during rendering. The bounded queue deduplicates pending batches;
     /// a later render retries if the queue is full. Returned arrays may outlive eviction.
+    ///
+    /// Cloning the batch clones one `Arc` per column; per-cell rendering of wide results
+    /// should use `Self::cell` instead.
     pub fn row(&self, row: usize) -> Option<(RecordBatch, usize)> {
+        self.with_row(row, |batch, local| (batch.clone(), local))
+    }
+
+    /// Obtain one column of a cached row's batch and the batch-local row, cloning only
+    /// that column's `Arc`. `None` when the row is not cached (its read is enqueued as
+    /// in `Self::row`) or `column` is outside the schema.
+    pub fn cell(&self, row: usize, column: usize) -> Option<(ArrayRef, usize)> {
+        self.with_row(row, |batch, local| {
+            Some((batch.columns().get(column)?.clone(), local))
+        })
+        .flatten()
+    }
+
+    /// Apply `read` to the cached batch holding `row` and the batch-local row under the
+    /// state lock, or enqueue the batch's asynchronous read and return `None`. Marks the
+    /// result and the batch as recently used. `read` must not block.
+    fn with_row<T>(&self, row: usize, read: impl FnOnce(&RecordBatch, usize) -> T) -> Option<T> {
         self.shared
             .touched
             .store(self.shared.store.tick(), Ordering::Relaxed);
@@ -325,7 +345,7 @@ impl QueryResult {
         }
         if let Some(entry) = state.cache.get_mut(&index) {
             entry.touched = self.shared.store.tick();
-            return Some((entry.batch.clone(), row - segment.start));
+            return Some(read(&entry.batch, row - segment.start));
         }
         if segment.persisted && state.read_error.is_none() {
             if let Some(pending) = state.pending.get_mut(&index) {
