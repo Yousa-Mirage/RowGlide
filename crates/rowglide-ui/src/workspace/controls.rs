@@ -41,60 +41,55 @@ impl Workspace {
     ///
     /// Clicking another tab restores its session. Each close button uses the stable
     /// source ID and stops propagation so closing does not also select a shifted tab.
+    /// gpui-kit gives each tab its own focus and moves it with the arrow keys; the
+    /// wrapper tracks `tabs_focus` (so it contains the focused tab) and selects the file
+    /// the key moves to in the capture phase, before gpui-kit moves focus there too.
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        TabBar::new("open-file-tabs")
-            .track_scroll(&self.tabs_scroll)
-            .folder()
-            .selected_index(self.active_tab)
-            .children(self.tabs.iter().enumerate().map(|(index, tab)| {
-                let source = tab.source.id;
-                Tab::new()
-                    .label(if tab.changed {
-                        tr_string!("files.changed_tab", name = tab.source.name)
-                    } else {
-                        tab.source.name.clone()
-                    })
-                    .when(index == self.active_tab, |tab| {
-                        tab.track_focus(&self.tabs_focus).tab_stop(true)
-                    })
-                    .focus_visible(|style| style.border_1().border_color(cx.theme().ring))
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        if !this.tabs_focus.is_focused(window)
-                            || event.keystroke.modifiers.modified()
-                        {
-                            return;
-                        }
-                        if let Some(index) = super::actions::tab_destination(
-                            &event.keystroke.key,
-                            this.active_tab,
-                            this.tabs.len(),
-                        ) {
-                            this.switch_tab(index, window, cx);
-                            this.tabs_scroll.scroll_to_item(index);
-                            cx.notify();
-                            this.tabs_focus.focus(window, cx);
-                            cx.stop_propagation();
-                        }
+        div()
+            .track_focus(&self.tabs_focus)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let Some(index) =
+                    super::actions::capture_tab_key(event, this.active_tab, this.tabs.len(), cx)
+                else {
+                    return;
+                };
+                this.switch_tab(index, window, cx);
+                this.tabs_scroll.scroll_to_item(index);
+                cx.notify();
+            }))
+            .child(
+                TabBar::new("open-file-tabs")
+                    .track_scroll(&self.tabs_scroll)
+                    .folder()
+                    .selected_index(self.active_tab)
+                    .children(self.tabs.iter().map(|tab| {
+                        let source = tab.source.id;
+                        Tab::new()
+                            .label(if tab.changed {
+                                tr_string!("files.changed_tab", name = tab.source.name)
+                            } else {
+                                tab.source.name.clone()
+                            })
+                            .focus_visible(|style| style.border_1().border_color(cx.theme().ring))
+                            .suffix(
+                                Button::new(("close-file-tab", source))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::Close)
+                                    .tab_stop(false)
+                                    .accessibility_label(tr!("files.close", name = tab.source.name))
+                                    .tooltip(tr!("files.close", name = tab.source.name))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(source, window, cx);
+                                        this.focus_content(window, cx);
+                                    })),
+                            )
                     }))
-                    .suffix(
-                        Button::new(("close-file-tab", source))
-                            .xsmall()
-                            .ghost()
-                            .icon(IconName::Close)
-                            .tab_stop(false)
-                            .accessibility_label(tr!("files.close", name = tab.source.name))
-                            .tooltip(tr!("files.close", name = tab.source.name))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(source, window, cx);
-                                this.focus_content(window, cx);
-                            })),
-                    )
-            }))
-            .on_click(cx.listener(|this, index: &usize, window, cx| {
-                this.switch_tab(*index, window, cx);
-                this.tabs_focus.focus(window, cx);
-            }))
+                    .on_click(cx.listener(|this, index: &usize, window, cx| {
+                        this.switch_tab(*index, window, cx);
+                    })),
+            )
     }
 
     /// Remove or restore display columns together without changing the query or its Arrow batches.

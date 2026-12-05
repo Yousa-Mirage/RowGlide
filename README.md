@@ -257,7 +257,7 @@ This is a local SQL viewer,
 not a sandbox for untrusted SQL. Extensions are bundled for Parquet; automatic
 extension downloading is disabled.
 
-The Rust DuckDB dependency is pinned to `1.20000.1` with bundled native code and
+The Rust DuckDB dependency is pinned to `1.20001.0` with bundled native code and
 Parquet support; Arrow uses version 60. Building requires a C++ toolchain and the
 first build takes longer. The deterministic mock backend remains available for
 tests but is no longer the application's default.

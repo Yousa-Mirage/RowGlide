@@ -173,7 +173,8 @@ pub(crate) fn detect(
     cancel: &crate::Cancellation,
 ) -> Result<Detected, QueryError> {
     let mut validator = Utf8Validator::default();
-    let mut detector = chardetng::EncodingDetector::new();
+    // Local files cannot run scripts, so ISO-2022-JP stays a candidate as in chardetng 0.1.
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Allow);
     let mut first = true;
     let mut bom = None;
     let mut content = false;
@@ -214,7 +215,7 @@ pub(crate) fn detect(
     let encoding = if bom.is_some() || validator.mostly_valid() {
         TextEncoding::UTF_8
     } else {
-        TextEncoding::new(detector.guess(None, false))
+        TextEncoding::new(detector.guess(None, chardetng::Utf8Detection::Deny))
     };
     Ok(Detected {
         encoding,

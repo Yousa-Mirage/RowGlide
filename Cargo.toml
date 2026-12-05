@@ -12,12 +12,12 @@ publish = false
 rowglide-core = { path = "crates/rowglide-core" }
 rowglide-ui = { path = "crates/rowglide-ui" }
 
-chardetng = "0.1.17"
+chardetng = "1.0.0"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 arrow-array = { version = "60", features = ["chrono-tz"] }
 arrow-cast = "60"
 arrow-ipc = "60"
-ruzstd = "0.8"
+ruzstd = "0.9.1"
 parquet = { version = "60", default-features = false, features = ["arrow"] }
 arrow-schema = "60"
 anyhow = "1"
@@ -27,9 +27,10 @@ dirs = "7"
 embed-resource = "3.0.12"
 encoding_rs = "0.8.35"
 flate2 = "1.1"
-duckdb = { version = "=1.20000.1", features = ["bundled", "parquet"] }
+duckdb = { version = "=1.20001.0", features = ["bundled", "parquet"] }
 futures-lite = "2.6"
-gpui-kit = { version = "=0.9.1", features = ["tree-sitter-sql"] }
+gpui-kit = { version = "=0.12.0", features = ["tree-sitter-sql"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lsp-types = "0.97"
 serde_json = "1"
 rust-i18n = "4.2.4"

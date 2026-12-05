@@ -9,10 +9,10 @@ use super::{
     state::{BrowseDraft, FilterDraft},
 };
 use crate::i18n::{tr, tr_string};
-use chrono::NaiveDate;
 use gpui_kit::component::calendar::{CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
+use jiff::civil;
 use rowglide_core::{CompareOp, FilterCondition, FilterKind, filter_kind, filter_operators};
 
 /// Active row input and its subscription; dropping it releases all editor listeners.
@@ -42,7 +42,7 @@ struct DayPicker {
 #[derive(Debug, PartialEq, Eq)]
 enum Leading {
     /// `YYYY-MM-DD`: a valid day that the calendar selects.
-    Day(NaiveDate),
+    Day(civil::Date),
     /// `YYYY-MM` without a valid day: the month the calendar shows, nothing selected.
     Month(i32, u8),
 }
@@ -450,10 +450,14 @@ fn leading_date(text: &str) -> Option<Leading> {
         .then(|| number(5..7))
         .flatten()
         .filter(|month| (1..=12).contains(month))?;
-    let day = dash(7)
-        .then(|| number(8..10))
-        .flatten()
-        .and_then(|day| NaiveDate::from_ymd_opt(year, month, day));
+    let day = dash(7).then(|| number(8..10)).flatten().and_then(|day| {
+        civil::Date::new(
+            i16::try_from(year).ok()?,
+            i8::try_from(month).ok()?,
+            i8::try_from(day).ok()?,
+        )
+        .ok()
+    });
     match day {
         Some(day) => Some(Leading::Day(day)),
         None => u8::try_from(month)
@@ -464,11 +468,11 @@ fn leading_date(text: &str) -> Option<Leading> {
 
 /// Replace the literal's leading `YYYY-MM-DD` with `day`, keeping whatever follows it
 /// (such as a timestamp's time of day). Without a leading day the result is `day` alone.
-fn with_day(text: &str, day: NaiveDate) -> String {
+fn with_day(text: &str, day: civil::Date) -> String {
     let trimmed = text.trim_start();
     let rest = match leading_date(trimmed) {
         Some(Leading::Day(_)) => trimmed.get(10..).unwrap_or_default(),
         _ => "",
     };
-    format!("{}{rest}", day.format("%Y-%m-%d"))
+    format!("{}{rest}", day.strftime("%Y-%m-%d"))
 }

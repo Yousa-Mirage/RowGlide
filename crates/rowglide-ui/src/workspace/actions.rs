@@ -351,6 +351,32 @@ impl Workspace {
     }
 }
 
+/// Choose the tab an unmodified Left, Right, Home or End selects, before gpui-kit's
+/// tab list sees the key in its bubble phase.
+///
+/// Call from a capture-phase key listener around a `TabBar`. gpui-kit only moves focus
+/// between tabs (wrapping at either end) and leaves selection to Enter or Space; Rowglide
+/// selects as focus moves and clamps at the ends. Returns the new index for the caller to
+/// select, letting gpui-kit move focus to the same tab. When the key would not change the
+/// selection (an end was reached) the event is stopped so focus does not wrap away from the
+/// selected tab. Modified and unrelated keys, and empty groups, return `None` untouched.
+pub(super) fn capture_tab_key(
+    event: &KeyDownEvent,
+    current: usize,
+    count: usize,
+    cx: &mut App,
+) -> Option<usize> {
+    if event.keystroke.modifiers.modified() {
+        return None;
+    }
+    let next = tab_destination(&event.keystroke.key, current, count)?;
+    if next == current {
+        cx.stop_propagation();
+        return None;
+    }
+    Some(next)
+}
+
 /// Return the next active tab for unmodified navigation keys, clamping at either end.
 /// Empty groups and unrelated keys have no destination.
 pub(super) fn tab_destination(key: &str, current: usize, count: usize) -> Option<usize> {

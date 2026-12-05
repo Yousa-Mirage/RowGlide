@@ -11,7 +11,6 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     table::DataTable,
 };
-use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 impl Workspace {
@@ -52,56 +51,38 @@ impl Workspace {
                     .child(tab.source.name.clone()),
             )
             .child(
-                TabBar::new("file-info-sections")
-                    .track_scroll(&self.info_tabs_scroll)
-                    .small()
-                    .underline()
-                    .px_3()
-                    .selected_index(index)
-                    .children(
-                        [tr!("info.overview"), tr!("info.schema")]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(tab_index, name)| {
-                                Tab::new()
-                                    .label(name)
-                                    .px_2()
-                                    .when(tab_index == index, |tab| {
-                                        tab.track_focus(&self.info_tabs_focus).tab_stop(true)
-                                    })
-                                    .focus_visible(|style| {
+                // gpui-kit moves focus between the section tabs; the capture listener
+                // selects the section first, as the file tabs do.
+                div()
+                    .track_focus(&self.info_tabs_focus)
+                    .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        let Some(next) =
+                            crate::workspace::actions::capture_tab_key(event, index, 2, cx)
+                        else {
+                            return;
+                        };
+                        this.select_info_section(next, cx);
+                        this.info_tabs_scroll.scroll_to_item(next);
+                        cx.notify();
+                    }))
+                    .child(
+                        TabBar::new("file-info-sections")
+                            .track_scroll(&self.info_tabs_scroll)
+                            .small()
+                            .underline()
+                            .px_3()
+                            .selected_index(index)
+                            .children([tr!("info.overview"), tr!("info.schema")].into_iter().map(
+                                |name| {
+                                    Tab::new().label(name).px_2().focus_visible(|style| {
                                         style.border_1().border_color(cx.theme().ring)
                                     })
-                                    .on_key_down(cx.listener(
-                                        move |this, event: &KeyDownEvent, window, cx| {
-                                            if !this.info_tabs_focus.is_focused(window)
-                                                || event.keystroke.modifiers.modified()
-                                            {
-                                                return;
-                                            }
-                                            if let Some(next) =
-                                                crate::workspace::actions::tab_destination(
-                                                    &event.keystroke.key,
-                                                    index,
-                                                    2,
-                                                )
-                                            {
-                                                if next != index {
-                                                    this.select_info_section(next, cx);
-                                                }
-                                                this.info_tabs_scroll.scroll_to_item(next);
-                                                cx.notify();
-                                                this.info_tabs_focus.focus(window, cx);
-                                                cx.stop_propagation();
-                                            }
-                                        },
-                                    ))
-                            }),
-                    )
-                    .on_click(cx.listener(|this, index: &usize, window, cx| {
-                        this.select_info_section(*index, cx);
-                        this.info_tabs_focus.focus(window, cx);
-                    })),
+                                },
+                            ))
+                            .on_click(cx.listener(|this, index: &usize, _, cx| {
+                                this.select_info_section(*index, cx);
+                            })),
+                    ),
             );
         if !section {
             return panel

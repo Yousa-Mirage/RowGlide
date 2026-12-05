@@ -92,13 +92,15 @@ pub(crate) struct Workspace {
     table: Entity<TableState<Grid>>,
     /// Stable focus target for opening files, including the empty workspace.
     open_focus: FocusHandle,
-    /// One keyboard entry point shared by the currently active file tab.
+    /// Tracked by the file-tab wrapper, so it contains focus whenever a file tab (each
+    /// focused by gpui-kit's own handle) or the wrapper itself is focused. Not a tab stop.
     tabs_focus: FocusHandle,
     /// Horizontal file-tab scroll position, used to reveal keyboard selections.
     tabs_scroll: ScrollHandle,
     /// Horizontal metadata-tab scroll position for narrow detail panels.
     info_tabs_scroll: ScrollHandle,
-    /// One keyboard entry point for the active metadata section.
+    /// Tracked by the metadata section tab wrapper; contains focus while a section tab is
+    /// focused. Not a tab stop.
     info_tabs_focus: FocusHandle,
     /// Editable Browse text filter control.
     search: Entity<InputState>,
@@ -337,10 +339,10 @@ impl Workspace {
             results,
             table,
             open_focus: cx.focus_handle().tab_stop(true),
-            tabs_focus: cx.focus_handle().tab_stop(true),
+            tabs_focus: cx.focus_handle(),
             tabs_scroll: ScrollHandle::new(),
             info_tabs_scroll: ScrollHandle::new(),
-            info_tabs_focus: cx.focus_handle().tab_stop(true),
+            info_tabs_focus: cx.focus_handle(),
             search,
             filter_editors: Vec::new(),
             next_filter_id: 0,

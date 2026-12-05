@@ -179,9 +179,9 @@ fn temporal_columns_accept_period_literals(cx: &mut TestAppContext) {
 #[test]
 fn day_picker_reads_and_replaces_leading_dates() {
     use super::{Leading, leading_date, with_day};
-    use chrono::NaiveDate;
+    use jiff::civil;
     let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
-        let day = NaiveDate::from_ymd_opt(2024, 3, 15).ok_or("date")?;
+        let day = civil::Date::new(2024, 3, 15).map_err(|_| "date")?;
         assert_eq!(leading_date(" 2024-03-15 10:00"), Some(Leading::Day(day)));
         assert_eq!(leading_date("2024-02-30"), Some(Leading::Month(2024, 2)));
         assert_eq!(leading_date("2024-03"), Some(Leading::Month(2024, 3)));
@@ -211,8 +211,8 @@ fn day_picker_reads_and_replaces_leading_dates() {
 #[gpui_kit::test]
 fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
     use arrow_schema::{DataType, Field, Schema, TimeUnit};
-    use chrono::NaiveDate;
     use gpui_kit::component::calendar::Date;
+    use jiff::civil;
     let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
         let (handle, view) = fixture(cx)?;
         let id = cx.update_window(handle, |_, window, cx| {
@@ -249,7 +249,7 @@ fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
             assert_eq!(calendar.date(), Date::Single(None));
             Ok::<_, &str>(picker.calendar.clone())
         })??;
-        let day = NaiveDate::from_ymd_opt(2024, 3, 15).ok_or("date")?;
+        let day = civil::Date::new(2024, 3, 15).map_err(|_| "date")?;
         cx.update_window(handle, |_, _, cx| {
             calendar.update(cx, |calendar, cx| calendar.activate_date(day, cx));
         })?;
@@ -280,7 +280,7 @@ fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
                 });
                 this.set_day_picker(id, true, cx);
                 let picker = this.filter_editors[0].picker.as_ref().ok_or("picker")?;
-                let selected = NaiveDate::from_ymd_opt(2024, 1, 31).ok_or("date")?;
+                let selected = civil::Date::new(2024, 1, 31).map_err(|_| "date")?;
                 assert_eq!(
                     picker.calendar.read(cx).date(),
                     Date::Single(Some(selected))
@@ -288,7 +288,7 @@ fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
                 Ok::<_, &str>(picker.calendar.clone())
             })
         })??;
-        let next = NaiveDate::from_ymd_opt(2024, 2, 1).ok_or("date")?;
+        let next = civil::Date::new(2024, 2, 1).map_err(|_| "date")?;
         cx.update_window(handle, |_, _, cx| {
             calendar.update(cx, |calendar, cx| calendar.activate_date(next, cx));
         })?;

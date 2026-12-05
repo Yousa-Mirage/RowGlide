@@ -37,6 +37,11 @@ pub(super) fn fixture(
     .map_err(Into::into)
 }
 
+/// Element ID gpui-kit gives the body cell at zero-based `row` and `column`.
+fn cell(row: u64, column: u64) -> gpui_kit::ElementId {
+    ("table-cell", (row << 32) | column).into()
+}
+
 /// Arrow keys select cells; Enter opens the selected value; Escape closes one layer at a time.
 #[gpui_kit::test]
 fn grid_navigation_and_inspector(cx: &mut TestAppContext) {
@@ -226,7 +231,7 @@ fn tab_group_and_toolbar_focus(cx: &mut TestAppContext) {
             window.within("open-file-tabs").click(0usize, cx);
             window.press("right", cx);
             assert_eq!(view.read(cx).active_tab, 1);
-            assert!(view.read(cx).tabs_focus.is_focused(window));
+            assert!(view.read(cx).tabs_focus.contains_focused(window, cx));
             window.press("home", cx);
             assert_eq!(view.read(cx).active_tab, 0);
             window.press("tab", cx);
@@ -338,7 +343,7 @@ async fn escape_dismisses_menu_before_inspector(cx: &mut TestAppContext) {
             window.press("down", cx);
             window.press("enter", cx);
             window.click_with_options(
-                "table-cell-0:0",
+                cell(0, 0),
                 ClickOptions::new().with_button(gpui_kit::MouseButton::Right),
                 cx,
             );
@@ -387,7 +392,7 @@ fn file_info_keyboard_and_dismissal(cx: &mut TestAppContext) {
             assert!(view.read(cx).current().info.open);
             window.within("file-info-sections").click(0usize, cx);
             window.press("right", cx);
-            assert!(view.read(cx).info_tabs_focus.is_focused(window));
+            assert!(view.read(cx).info_tabs_focus.contains_focused(window, cx));
             window.press("home", cx);
             window.press("escape", cx);
             assert!(!view.read(cx).current().info.open);
@@ -821,9 +826,7 @@ async fn multiselect_header_actions(cx: &mut TestAppContext) {
             );
         })?;
         // Right-clicking a data cell in a selected column keeps both nonadjacent columns.
-        cx.update_window(handle, |_, window, cx| {
-            window.right_click("table-cell-0:2", cx)
-        })?;
+        cx.update_window(handle, |_, window, cx| window.right_click(cell(0, 2), cx))?;
         cx.wait_for(handle, std::time::Duration::from_secs(1), |window, _| {
             window.try_find_by_label(&tr!("copy.json")).is_some()
         })
@@ -923,11 +926,11 @@ async fn rectangular_cell_copy(cx: &mut TestAppContext) {
             cx.update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 if drag {
-                    window.drag_to("table-cell-1:1", "table-cell-0:0", cx);
+                    window.drag_to(cell(1, 1), cell(0, 0), cx);
                 } else {
-                    window.click("table-cell-0:0", cx);
+                    window.click(cell(0, 0), cx);
                     window.click_with_modifiers(
-                        "table-cell-1:1",
+                        cell(1, 1),
                         Modifiers {
                             shift: true,
                             ..Default::default()
@@ -945,7 +948,7 @@ async fn rectangular_cell_copy(cx: &mut TestAppContext) {
                     range.is_some_and(|r| r.includes(0, 1) && r.includes(1, 0)),
                     "drag={drag}"
                 );
-                window.right_click("table-cell-0:1", cx);
+                window.right_click(cell(0, 1), cx);
                 assert!(
                     view.read(cx)
                         .table

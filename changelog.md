@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 依赖升级到最新版本：gpui-kit 0.12.0、DuckDB Rust 1.20001.0、Arrow/Parquet 60.2、chardetng 1.0、ruzstd 0.9 等。gpui-kit 0.12 的标签页改为“方向键移动焦点、回车选中”，Rowglide 保留原有行为：方向键、Home、End 直接切换文件和文件详情分区，到两端不循环。
 - 新增应用图标：竖笔由四行组成的 R。macOS 安装包和 Windows 可执行文件都带上图标，源文件为 `assets/logo/rowglide.svg`，`just icons` 可重新生成。
 - Browse 单页和引擎批次不再有 16 MiB 上限，宽表的整页数据可以完整加载；页面内存随 Limit 和行宽增长。
 - 宽表滚动更流畅：表格每渲染一个单元格只取该列数据，不再复制整行批次的全部列引用。6,043 列的 Parquet 滚动时界面线程的渲染开销降为原来的约十分之一。
