@@ -37,7 +37,7 @@ another program is actively writing them.
 ## Download builds
 
 Tagged versions are published on the repository's **Releases** page with one
-archive per platform and a `SHA256SUMS.txt` file.
+file per platform and a `SHA256SUMS.txt` file.
 
 The **Build binaries** GitHub Actions workflow builds every pushed `v*` tag, which
 must match the workspace version in `Cargo.toml`. When all four builds succeed,
@@ -46,24 +46,28 @@ it creates the GitHub Release for that tag, using the tag's section of
 Run workflow**, which only produces workflow artifacts. Ordinary branch pushes do
 not trigger it.
 
-Workflow artifacts are retained for 30 days; each contains the platform archive:
+Workflow artifacts are retained for 30 days; each contains the platform file:
 
-| Platform | Artifact | Contents |
+| Platform | File | Contents |
 | --- | --- | --- |
-| Linux x64 | `rowglide-x86_64-unknown-linux-gnu` | `.tar.gz` with `rowglide` |
-| Windows x64 | `rowglide-x86_64-pc-windows-msvc` | `.zip` with `rowglide.exe` |
-| macOS Apple Silicon | `rowglide-aarch64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
-| macOS Intel | `rowglide-x86_64-apple-darwin` | `.tar.gz` with `RowGlide.app` |
+| Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` | `rowglide` executable |
+| Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` | the executable itself |
+| macOS Apple Silicon | `rowglide-aarch64-apple-darwin.dmg` | `RowGlide.app` |
+| macOS Intel | `rowglide-x86_64-apple-darwin.dmg` | `RowGlide.app` |
 
-Extract the archive before running (a workflow artifact first needs its outer ZIP
-extracted). Unix archives retain executable permissions. Each package includes
-the license, this README, and `build-info.json` identifying the source commit and
+A workflow artifact first needs its outer ZIP extracted. The Windows executable
+runs directly. On macOS, open the disk image and drag `RowGlide.app` onto the
+Applications link beside it; the image also holds the license, and the app
+carries `build-info.json` in `Contents/Resources`. The Linux archive retains
+executable permissions and includes the license, this README, and
+`build-info.json`. Build information identifies the source commit and
 tag/branch. Builds use stable Rust, `Cargo.lock`, and the release profile.
 
 These builds have no installers, developer signing or macOS notarization. The
 macOS app is ad-hoc signed, so Gatekeeper blocks its first launch: open it from
 **System Settings → Privacy & Security → Open Anyway**, or remove the download
-quarantine with `xattr -dr com.apple.quarantine RowGlide.app`. Linux builds
+quarantine with `xattr -dr com.apple.quarantine /Applications/RowGlide.app`.
+Windows SmartScreen may warn about the unsigned executable. Linux builds
 target Ubuntu 24.04 and need compatible system libraries and graphics drivers;
 they are not self-contained AppImages. Windows may require the Microsoft Visual
 C++ Redistributable for x64. Cross-platform startup still needs manual validation.

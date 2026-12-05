@@ -89,7 +89,7 @@ jobs:
       - name: Package
         run: python scripts/package-build.py --target '${{ matrix.target }}'
 
-      - name: Upload binary archive
+      - name: Upload package
         uses: actions/upload-artifact@v7
         with:
           name: rowglide-${{ matrix.target }}
@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download binary archives
+      - name: Download packages
         uses: actions/download-artifact@v8
         with:
           pattern: rowglide-*

@@ -8,8 +8,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import tomllib
-import zipfile
 from pathlib import Path
 
 TARGETS = (
@@ -18,6 +18,27 @@ TARGETS = (
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
 )
+
+# hdiutil occasionally fails on CI runners with "Resource busy" while the image is
+# still attached elsewhere; a short retry is the usual remedy.
+DMG_ATTEMPTS = 3
+
+
+def build_info(version: str, target: str) -> str:
+    """Return the JSON provenance record naming the version, target and CI run."""
+    return (
+        json.dumps(
+            {
+                "version": version,
+                "target": target,
+                "commit": os.environ.get("GITHUB_SHA"),
+                "ref": os.environ.get("GITHUB_REF"),
+                "run_id": os.environ.get("GITHUB_RUN_ID"),
+            },
+            indent=2,
+        )
+        + "\n"
+    )
 
 
 def sign_bundle(app: Path) -> None:
@@ -34,13 +55,70 @@ def sign_bundle(app: Path) -> None:
     )
 
 
-def package(root: Path, target: str) -> Path:
-    """Archive a built executable and provenance; fail if required files are absent.
+def write_bundle(root: Path, binary: Path, contents: Path, version: str, target: str) -> None:
+    """Assemble `RowGlide.app/Contents` from the built executable and committed icon.
 
-    macOS gets an ad-hoc signed, unnotarized app bundle with the committed icon; the
-    Windows executable already embeds its icon through build.rs. Tar archives preserve
-    executable permissions on Unix; Windows gets a ZIP. Temporary staging is removed
-    even after failures.
+    `contents` must not exist yet. The bundle carries `build-info.json` in its
+    resources, so provenance travels with the app inside the disk image.
+    """
+    (contents / "MacOS").mkdir(parents=True)
+    resources = contents / "Resources"
+    resources.mkdir()
+    shutil.copy2(root / "assets" / "icons" / "RowGlide.icns", resources / "RowGlide.icns")
+    (resources / "build-info.json").write_text(build_info(version, target), encoding="utf-8")
+    with (contents / "Info.plist").open("wb") as stream:
+        plistlib.dump(
+            {
+                "CFBundleName": "RowGlide",
+                "CFBundleDisplayName": "RowGlide",
+                "CFBundleIdentifier": "dev.rowglide.app",
+                "CFBundleExecutable": "rowglide",
+                "CFBundlePackageType": "APPL",
+                "CFBundleIconFile": "RowGlide",
+                "CFBundleVersion": version,
+                "CFBundleShortVersionString": version,
+                "NSHighResolutionCapable": True,
+            },
+            stream,
+        )
+    executable = contents / "MacOS" / "rowglide"
+    shutil.copy2(binary, executable)
+    executable.chmod(0o755)
+
+
+def create_dmg(source: Path, volume: str, image: Path) -> None:
+    """Compress the `source` folder into a read-only disk image; requires macOS.
+
+    Replaces an existing `image`. Retries transient hdiutil failures and raises
+    `CalledProcessError` once every attempt has failed.
+    """
+    command = [
+        "hdiutil", "create",
+        "-volname", volume,
+        "-srcfolder", str(source),
+        "-fs", "HFS+",
+        "-format", "UDZO",
+        "-ov", str(image),
+    ]
+    for attempt in range(1, DMG_ATTEMPTS + 1):
+        try:
+            subprocess.run(command, check=True)
+            return
+        except subprocess.CalledProcessError:
+            if attempt == DMG_ATTEMPTS:
+                raise
+            time.sleep(5)
+
+
+def package(root: Path, target: str) -> Path:
+    """Package a built executable for download; fail if required files are absent.
+
+    Windows ships the bare `rowglide.exe` (its icon is embedded by build.rs) renamed
+    for the target. macOS ships a disk image holding the ad-hoc signed, unnotarized
+    `RowGlide.app`, an Applications link for drag installation and the license.
+    Linux ships a tar archive, which preserves executable permissions, with the
+    license, README and build information. Temporary staging is removed even after
+    failures. Returns the path of the written file.
     """
     windows = target.endswith("windows-msvc")
     macos = target.endswith("apple-darwin")
@@ -52,66 +130,33 @@ def package(root: Path, target: str) -> Path:
     output = root / "target" / "ci-artifacts"
     output.mkdir(parents=True, exist_ok=True)
 
+    if windows:
+        artifact = output / f"{name}.exe"
+        shutil.copy2(binary, artifact)
+        return artifact
+
     with tempfile.TemporaryDirectory(prefix="rowglide-package-") as temporary:
         staging = Path(temporary) / name
         staging.mkdir()
-        destination = staging / executable
+        shutil.copy2(root / "LICENSE", staging / "LICENSE")
         if macos:
-            contents = staging / "RowGlide.app" / "Contents"
-            (contents / "MacOS").mkdir(parents=True)
-            (contents / "Resources").mkdir()
-            shutil.copy2(
-                root / "assets" / "icons" / "RowGlide.icns",
-                contents / "Resources" / "RowGlide.icns",
-            )
-            destination = contents / "MacOS" / executable
-            with (contents / "Info.plist").open("wb") as stream:
-                plistlib.dump(
-                    {
-                        "CFBundleName": "RowGlide",
-                        "CFBundleDisplayName": "RowGlide",
-                        "CFBundleIdentifier": "dev.rowglide.app",
-                        "CFBundleExecutable": "rowglide",
-                        "CFBundlePackageType": "APPL",
-                        "CFBundleIconFile": "RowGlide",
-                        "CFBundleVersion": version,
-                        "CFBundleShortVersionString": version,
-                        "NSHighResolutionCapable": True,
-                    },
-                    stream,
-                )
-        shutil.copy2(binary, destination)
-        if not windows:
-            destination.chmod(0o755)
-        if macos:
-            sign_bundle(staging / "RowGlide.app")
-        for document in ("LICENSE", "README.md"):
-            shutil.copy2(root / document, staging / document)
-        (staging / "build-info.json").write_text(
-            json.dumps(
-                {
-                    "version": version,
-                    "target": target,
-                    "commit": os.environ.get("GITHUB_SHA"),
-                    "ref": os.environ.get("GITHUB_REF"),
-                    "run_id": os.environ.get("GITHUB_RUN_ID"),
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
+            app = staging / "RowGlide.app"
+            write_bundle(root, binary, app / "Contents", version, target)
+            sign_bundle(app)
+            (staging / "Applications").symlink_to("/Applications")
+            artifact = output / f"{name}.dmg"
+            create_dmg(staging, f"RowGlide {version}", artifact)
+            return artifact
 
-        archive = output / f"{name}.{'zip' if windows else 'tar.gz'}"
-        if windows:
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as stream:
-                for path in sorted(staging.rglob("*")):
-                    if path.is_file():
-                        stream.write(path, path.relative_to(staging.parent))
-        else:
-            with tarfile.open(archive, "w:gz") as stream:
-                stream.add(staging, arcname=name)
-    return archive
+        destination = staging / executable
+        shutil.copy2(binary, destination)
+        destination.chmod(0o755)
+        shutil.copy2(root / "README.md", staging / "README.md")
+        (staging / "build-info.json").write_text(build_info(version, target), encoding="utf-8")
+        artifact = output / f"{name}.tar.gz"
+        with tarfile.open(artifact, "w:gz") as stream:
+            stream.add(staging, arcname=name)
+        return artifact
 
 
 def main() -> None:

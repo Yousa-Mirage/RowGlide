@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 发布文件调整：Windows 直接提供 `rowglide-x86_64-pc-windows-msvc.exe`，不再打包成 zip；macOS 改为 `.dmg` 磁盘映像，打开后把 `RowGlide.app` 拖到旁边的“应用程序”即可安装，构建信息放在应用包的 `Contents/Resources/build-info.json`。Linux 仍为 `.tar.gz`。
 - 依赖升级到最新版本：gpui-kit 0.12.0、DuckDB Rust 1.20001.0、Arrow/Parquet 60.2、chardetng 1.0、ruzstd 0.9 等。gpui-kit 0.12 的标签页改为“方向键移动焦点、回车选中”，Rowglide 保留原有行为：方向键、Home、End 直接切换文件和文件详情分区，到两端不循环。
 - 新增应用图标：竖笔由四行组成的 R。macOS 安装包和 Windows 可执行文件都带上图标，源文件为 `assets/logo/rowglide.svg`，`just icons` 可重新生成。
 - Browse 单页和引擎批次不再有 16 MiB 上限，宽表的整页数据可以完整加载；页面内存随 Limit 和行宽增长。
