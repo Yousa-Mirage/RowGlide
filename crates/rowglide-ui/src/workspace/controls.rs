@@ -285,32 +285,47 @@ impl Workspace {
             )
     }
 
-    /// Build the SQL editor panel and explicit Run query action.
+    /// Build the compact SQL panel: the editor, then one row with the hint and the
+    /// explicit Run query action.
     ///
     /// The hint names the `current_file` relation and accurately describes the current
-    /// continuous result loading. Browse pagination controls do not govern SQL. `tab`
-    /// is the active tab.
+    /// continuous result loading; it is truncated with an ellipsis when the row is too
+    /// narrow, and the button keeps its size. Browse pagination controls do not govern
+    /// SQL. `tab` is the active tab.
     pub(super) fn render_sql(
         &self,
         tab: &super::state::TabState,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
-            .p_4()
+            .px_4()
+            .py_3()
             .border_b_1()
             .border_color(cx.theme().border)
             .bg(cx.theme().muted)
             .child(
+                div().key_context("RowglideSql").child(
+                    Editor::new(&self.sql)
+                        .aria_label(tr!("a11y.sql_editor"))
+                        .h(px(95.)),
+                ),
+            )
+            .child(
                 div()
+                    .mt_2()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .mb_3()
+                    .gap_3()
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("SQL · current_file"),
+                            .child(tr!("sql.help")),
                     )
                     .child(
                         Button::new("run")
@@ -322,20 +337,6 @@ impl Workspace {
                                 this.run_sql(window, cx);
                             })),
                     ),
-            )
-            .child(
-                div().key_context("RowglideSql").child(
-                    Editor::new(&self.sql)
-                        .aria_label(tr!("a11y.sql_editor"))
-                        .h(px(95.)),
-                ),
-            )
-            .child(
-                div()
-                    .mt_2()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr!("sql.help")),
             )
     }
 

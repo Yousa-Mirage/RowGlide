@@ -312,7 +312,13 @@ fn editor_traversal_and_input_escape(cx: &mut TestAppContext) {
             view.read(cx).sql.focus_handle(cx).focus(window, cx);
             window.press("tab", cx);
             assert!(view.read(cx).sql.focus_handle(cx).is_focused(window));
+            // Tab opens completion, so Shift-Tab is the way out of the editor. Run query
+            // follows the editor and precedes the result table in focus order.
             window.press("escape", cx);
+            window.press("shift-tab", cx);
+            assert!(!view.read(cx).sql.focus_handle(cx).is_focused(window));
+            assert_eq!(window.find("run").focused(), Some(false));
+            view.read(cx).table.focus_handle(cx).focus(window, cx);
             window.press("shift-tab", cx);
             assert_eq!(window.find("run").focused(), Some(true));
         })?;
