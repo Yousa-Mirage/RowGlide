@@ -301,8 +301,8 @@ a place to store source files. Recovery ignores unrelated names and symbolic lin
 Old unmarked files in the system temporary directory are not automatically deleted.
 
 Each query uses a temporary in-memory connection, at most four execution threads,
-a DuckDB memory limit of half the total RAM (at least 512 MiB; 2 GiB when RAM
-detection fails), and a private temporary spill directory capped at 2 GB. CSV/TSV
+a DuckDB memory limit of three quarters of the total RAM (at least 512 MiB; 2 GiB
+when RAM detection fails), and a private temporary spill directory capped at 2 GB. CSV/TSV
 files read with long lines use read buffers just above 1 GiB, so very large such
 files need a few GiB of engine memory. These engine limits are not process-wide
 memory guarantees. A shared gate

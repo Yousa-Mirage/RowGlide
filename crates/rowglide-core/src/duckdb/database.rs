@@ -36,14 +36,14 @@ pub struct EngineLimits {
 }
 
 impl EngineLimits {
-    /// Use half of the detected RAM, at least 512 MiB.
+    /// Use three quarters of the detected RAM, at least 512 MiB.
     ///
     /// `None` or zero (RAM detection failed) uses 2 GiB, enough for long-line scans.
     pub fn for_total_memory(total: Option<u64>) -> Self {
         let memory_bytes = total
             .filter(|bytes| *bytes > 0)
             .map_or(FALLBACK_ENGINE_MEMORY, |bytes| {
-                (bytes / 2).max(MIN_ENGINE_MEMORY)
+                (bytes / 4 * 3).max(MIN_ENGINE_MEMORY)
             });
         Self { memory_bytes }
     }
@@ -159,11 +159,13 @@ mod tests {
     use super::{Database, EngineLimits};
     use crate::QueryError;
 
-    /// The engine budget is half of RAM with a floor, and a fallback when RAM is unknown.
+    /// The engine budget is three quarters of RAM with a floor, and a fallback when RAM
+    /// is unknown.
     #[test]
     fn engine_memory_scales_with_ram() {
         let memory = |total| EngineLimits::for_total_memory(total).memory_bytes;
-        assert_eq!(memory(Some(16 << 30)), 8 << 30);
+        assert_eq!(memory(Some(16 << 30)), 12 << 30);
+        assert_eq!(memory(Some(1 << 30)), 768 << 20);
         assert_eq!(memory(Some(512 << 20)), 512 << 20);
         assert_eq!(memory(Some(0)), 2 << 30);
         assert_eq!(memory(None), 2 << 30);
