@@ -17,6 +17,9 @@ pub(crate) const LEVELS: [u16; 11] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 17
 /// Actual size in percent, used when no valid level is saved.
 pub(crate) const ACTUAL: u16 = 100;
 
+/// Common levels the View menu lists for direct selection, a subset of [`LEVELS`].
+pub(crate) const PRESETS: [u16; 8] = [75, 90, 100, 110, 125, 150, 175, 200];
+
 /// GPUI Kit's default interface font size at 100 %.
 const BASE_FONT: f32 = 16.;
 
@@ -38,6 +41,14 @@ pub(crate) struct ZoomOut;
 #[action(namespace = rowglide, no_json)]
 pub(crate) struct ResetZoom;
 
+/// Switch the interface to one level in percent, as listed by the View menu.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = rowglide, no_json)]
+pub(crate) struct SetZoom(
+    /// Requested level; values outside [`LEVELS`] snap to the nearest one.
+    pub(crate) u16,
+);
+
 /// Application-global zoom level shared by the theme, menus and workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Zoom {
@@ -47,7 +58,8 @@ pub(crate) struct Zoom {
 
 impl Global for Zoom {}
 
-/// Load the saved level, register the zoom commands and their shortcuts.
+/// Load the saved level, register the zoom commands (including [`SetZoom`] for the
+/// View menu's preset levels) and their shortcuts.
 ///
 /// Cmd on macOS and Ctrl elsewhere, with `=` or `+` to zoom in, `-` to zoom out and
 /// `0` for actual size. The bindings have no key context, so they work while text
@@ -62,6 +74,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &ZoomIn, cx| set(step(percent_of(cx), true), cx));
     cx.on_action(|_: &ZoomOut, cx| set(step(percent_of(cx), false), cx));
     cx.on_action(|_: &ResetZoom, cx| set(ACTUAL, cx));
+    cx.on_action(|action: &SetZoom, cx| set(action.0, cx));
     let keys: [&'static str; 4] = if cfg!(target_os = "macos") {
         ["cmd-=", "cmd-+", "cmd--", "cmd-0"]
     } else {
@@ -257,7 +270,7 @@ impl Element for RemLimit {
 
 #[cfg(test)]
 mod tests {
-    use super::{ACTUAL, LEVELS, nearest, step};
+    use super::{ACTUAL, LEVELS, PRESETS, nearest, step};
 
     /// Steps walk the level list in both directions and stop at its ends; values
     /// between levels move to the next level in the requested direction.
@@ -284,5 +297,13 @@ mod tests {
         assert_eq!(nearest(999), 200);
         assert_eq!(nearest(112), 110);
         assert_eq!(nearest(118), 125);
+    }
+
+    /// Every preset the View menu lists is a supported level, so choosing it is exact.
+    #[test]
+    fn presets_are_levels() {
+        assert!(PRESETS.iter().all(|preset| LEVELS.contains(preset)));
+        assert!(PRESETS.contains(&ACTUAL));
+        assert!(PRESETS.windows(2).all(|pair| pair[0] < pair[1]));
     }
 }

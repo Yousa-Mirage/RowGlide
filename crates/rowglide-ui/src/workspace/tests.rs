@@ -1109,9 +1109,10 @@ fn zoom_rescales_layout_sizes(cx: &mut TestAppContext) {
 }
 
 /// The platform zoom shortcuts (Cmd on macOS, Ctrl elsewhere) step through the levels
-/// and reset to actual size, from the grid and from a focused text input.
+/// and reset to actual size, from the grid and from a focused text input; the View
+/// menu's preset action sets a level directly.
 #[gpui_kit::test]
-fn zoom_shortcuts_step_and_reset(cx: &mut TestAppContext) {
+fn zoom_shortcuts_and_presets_set_level(cx: &mut TestAppContext) {
     let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
         let (handle, view) = fixture(cx)?;
         cx.update(crate::zoom::init);
@@ -1131,6 +1132,11 @@ fn zoom_shortcuts_step_and_reset(cx: &mut TestAppContext) {
             window.press("secondary-0", cx);
             assert_eq!(crate::zoom::percent_of(cx), crate::zoom::ACTUAL);
         })?;
+        // The View menu's preset items jump straight to their level.
+        cx.dispatch_action(handle, crate::zoom::SetZoom(175));
+        assert_eq!(cx.update(|cx| crate::zoom::percent_of(cx)), 175);
+        cx.dispatch_action(handle, crate::zoom::SetZoom(75));
+        assert_eq!(cx.update(|cx| crate::zoom::percent_of(cx)), 75);
         Ok(())
     })();
     assert!(outcome.is_ok(), "{outcome:?}");

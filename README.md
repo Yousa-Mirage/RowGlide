@@ -204,8 +204,9 @@ App-owned surfaces and GPUI Kit controls use the same active semantic theme.
 ## Zoom
 
 The View menu scales the whole interface — text, controls, tables and panels — from
-50% to 200% (Zoom In, Zoom Out, Actual Size); the current level is shown at the top
-of the menu and saved for the next launch. Panel widths, the SQL editor height and
+50% to 200% (Zoom In, Zoom Out, Actual Size), or jumps straight to a common level
+(75%, 90%, 100%, 110%, 125%, 150%, 175% or 200%, with the current one checked); the
+current level is shown at the top of the menu and saved for the next launch. Panel widths, the SQL editor height and
 column widths keep their proportions when the level changes. File tabs and the File
 info section tabs have fixed heights in GPUI Kit, so their labels stop growing at
 125%. At large levels the toolbar wraps onto a second row.

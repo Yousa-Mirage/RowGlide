@@ -111,7 +111,7 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             .checked(selected_language == Language::Chinese),
     ]);
     let percent = crate::zoom::percent_of(cx);
-    let view = Menu::new(tr!("menu.view")).items([
+    let commands = [
         MenuItem::action(tr!("menu.zoom_level", percent = percent), NoAction).disabled(true),
         MenuItem::action(tr!("menu.zoom_in"), crate::zoom::ZoomIn)
             .disabled(crate::zoom::step(percent, true) == percent),
@@ -119,7 +119,13 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             .disabled(crate::zoom::step(percent, false) == percent),
         MenuItem::action(tr!("menu.actual_size"), crate::zoom::ResetZoom)
             .disabled(percent == crate::zoom::ACTUAL),
-    ]);
+        MenuItem::separator(),
+    ];
+    // `Menu::items` replaces earlier items, so the presets join the commands first.
+    let presets = crate::zoom::PRESETS.map(|level| {
+        MenuItem::action(format!("{level}%"), crate::zoom::SetZoom(level)).checked(level == percent)
+    });
+    let view = Menu::new(tr!("menu.view")).items(commands.into_iter().chain(presets));
     let menus = [
         Menu::new(tr!("menu.file")).items([
             MenuItem::action(tr!("files.open"), OpenFiles),
