@@ -6739,7 +6739,7 @@ dependencies = [
 
 [[package]]
 name = "rowglide-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argh",
  "embed-resource",
@@ -6752,7 +6752,7 @@ dependencies = [
 
 [[package]]
 name = "rowglide-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arrow-array",
  "arrow-cast",
@@ -6782,7 +6782,7 @@ dependencies = [
 
 [[package]]
 name = "rowglide-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "arrow-array",
