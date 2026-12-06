@@ -26,8 +26,9 @@ pub enum Operation {
     DetectEncoding,
     /// Rereading a delimited-text file with short rows padded with NULL.
     PadRows,
-    /// Rereading a delimited-text file with rows longer than the header truncated.
-    TruncateRows,
+    /// Rereading a delimited-text file with the fields of rows longer than the header
+    /// kept in extra columns.
+    WidenRows,
     /// Rereading a delimited-text file with lines longer than the default limit allowed.
     ReadLongLines,
 }
@@ -115,6 +116,13 @@ pub enum LimitError {
     /// Too many cache reads are already waiting.
     #[error("Too many pending cache reads; retry later")]
     PendingReads,
+    /// A delimited-text row has more than `fields` fields, too many to keep as columns;
+    /// usually a wrong delimiter or a damaged file.
+    #[error("A row has more than {fields} fields")]
+    CsvFields {
+        /// Most columns a delimited file may have.
+        fields: usize,
+    },
     /// A dataset folder holds more than `parts` Parquet files; nothing is truncated.
     #[error("Folder contains more than {parts} Parquet files")]
     DatasetParts {
@@ -196,7 +204,8 @@ pub enum FileProblem {
     EmptyText,
     /// CSV row `line` (1-based, counting the header) has more fields than the detected
     /// columns, or a column count the reader did not report; found after the inference
-    /// sample. Reinspecting with `Backend::truncate_rows` drops the extra fields.
+    /// sample. Reinspecting with `Backend::widen_rows` keeps the extra fields in extra
+    /// columns.
     CsvColumns {
         /// File line reported by the reader.
         line: u64,

@@ -5,8 +5,8 @@ use super::{
     freshness::SourceStamp,
     parquet,
     reader::{
-        CsvLayout, FixedTypes, JsonLayout, Lines, Ragged, Typing, bind_paths, bind_types,
-        infer_types, projection, reader, register, sniffs_whole, visible,
+        CsvLayout, FixedTypes, JsonLayout, Lines, Ragged, Typing, bind_names, bind_paths,
+        bind_types, infer_types, projection, reader, register, sniffs_whole, widest_row,
     },
     sql, stream,
 };
@@ -208,7 +208,7 @@ impl FileSource {
         sql::BrowseSource {
             relation: format!(
                 "SELECT {} FROM {}",
-                projection(visible(self.columns.as_deref(), self.csv.as_ref())),
+                projection(self.columns.as_deref()),
                 reader(
                     &self.target,
                     self.info.format,
@@ -248,13 +248,20 @@ impl FileSource {
     }
 
     /// How inspecting this source again reads it: with its current text columns,
-    /// encoding detection scope, handling of short and long rows, line limit and JSON
-    /// type inference scope.
+    /// encoding detection scope, handling of short and long rows (including how many
+    /// columns a widened layout keeps), line limit and JSON type inference scope. The
+    /// file is not marked as scanned for its widest row, since it may have changed.
     fn rereading(&self) -> Reading {
         Reading {
             text: self.text_columns.clone(),
             detection: self.detection,
             ragged: self.ragged(),
+            fields: self
+                .csv
+                .as_ref()
+                .and_then(|csv| csv.names.as_ref())
+                .map_or(0, |names| names.len()),
+            scanned: false,
             lines: self.lines(),
             whole_types: self.json.is_some_and(|json| json.whole),
         }
@@ -373,6 +380,12 @@ struct Reading {
     /// The least lenient handling of short and long rows to use, even if the sniffed
     /// rows do not need it (see `infer_types`, which may choose a more lenient one).
     ragged: Ragged,
+    /// `Ragged::Widen` only: the fewest columns to read, as found by `widest_row` or
+    /// kept from the previous layout; 0 lets the sniffed rows decide.
+    fields: usize,
+    /// Whether `fields` comes from a whole-file `widest_row` scan of the current file,
+    /// reported as `Source::widest_row_scanned`.
+    scanned: bool,
     /// The lowest line limit to use, raised by `infer_types` (or, for JSON Lines,
     /// `read_schema`) when the sniffed rows need it.
     lines: Lines,
@@ -391,6 +404,8 @@ impl Reading {
             text: Arc::from([]),
             detection: Detection::Sample,
             ragged: Ragged::Strict,
+            fields: 0,
+            scanned: false,
             lines: Lines::Default,
             whole_types: false,
         }
@@ -443,6 +458,8 @@ impl DuckDbBackend {
             text,
             detection,
             ragged,
+            fields,
+            scanned,
             lines,
             whole_types,
         } = reading;
@@ -474,7 +491,15 @@ impl DuckDbBackend {
             csv,
             json,
             text,
-        } = read_schema(conn, &target, format, &text, ragged, lines, whole_types)?;
+        } = read_schema(
+            conn,
+            &target,
+            format,
+            &text,
+            (ragged, fields),
+            lines,
+            whole_types,
+        )?;
         let file_position = orders_by_file_position(format, &schema);
         let (rows, parquet) = match format {
             SourceFormat::Parquet => {
@@ -543,9 +568,8 @@ impl DuckDbBackend {
             text_columns: text.to_vec(),
             encoding,
             null_padding: csv.as_ref().is_some_and(|csv| csv.ragged != Ragged::Strict),
-            truncated_rows: csv
-                .as_ref()
-                .is_some_and(|csv| csv.ragged == Ragged::Truncate),
+            extra_columns: csv.as_ref().map_or(0, |csv| csv.extra),
+            widest_row_scanned: scanned && csv.is_some(),
             long_lines: csv.as_ref().is_some_and(|csv| csv.lines == Lines::Long)
                 || json.is_some_and(|json| json.lines == Lines::Long),
             whole_types: json.is_some_and(|json| json.whole),
@@ -631,8 +655,9 @@ struct Inspected {
 /// Register `target` as `current_file` and read its schema without fetching rows.
 ///
 /// Delimited text first fixes its column types with `infer_types`, reading `text`
-/// columns as VARCHAR and handling short and long rows at least as leniently as
-/// `ragged` and accepting lines at least as long as `lines` allows. JSON Lines infers
+/// columns as VARCHAR, handling short and long rows at least as leniently as the
+/// `Ragged` of `rows` (widening to at least its field count) and accepting lines at
+/// least as long as `lines` allows. JSON Lines infers
 /// its types from every line when `whole_types` is set or the file is small (see
 /// `sniffs_whole`), and retries with `Lines::Long` when a sampled record is larger
 /// than the default limit. Datasets with several parts must first pass `check_schemas`.
@@ -645,14 +670,15 @@ fn read_schema(
     target: &Target,
     format: SourceFormat,
     text: &[String],
-    ragged: Ragged,
+    rows: (Ragged, usize),
     lines: Lines,
     whole_types: bool,
 ) -> Result<Inspected, QueryError> {
+    let (ragged, fields) = rows;
     let read = |lines: Lines| -> Result<Inspected, QueryError> {
         let (csv, text) = if format.is_delimited() {
             let FixedTypes { layout, text } =
-                infer_types(conn, target, format, text, ragged, lines)?;
+                infer_types(conn, target, format, text, ragged, fields, lines)?;
             (Some(layout), text)
         } else {
             (None, Arc::from([]))
@@ -713,6 +739,9 @@ fn failing_columns(
         bind_paths(conn, file.target.files())?;
         let mut types = csv.types.to_vec();
         bind_types(conn, &types)?;
+        if let Some(names) = &csv.names {
+            bind_names(conn, names)?;
+        }
         let names = {
             let mut statement = conn.prepare(&format!(
                 "SELECT column_name FROM (DESCRIBE SELECT * FROM {})",
@@ -724,7 +753,7 @@ fn failing_columns(
         };
         let pass = format!(
             "SELECT count(COLUMNS(*)) FROM (SELECT {} FROM {})",
-            projection(visible(file.columns.as_deref(), Some(csv))),
+            projection(file.columns.as_deref()),
             reader(&file.target, format, Typing::Rejects, csv.ragged, csv.lines)
         );
         let mut found = Vec::new();
@@ -1108,7 +1137,7 @@ impl Backend for DuckDbBackend {
             &target,
             format,
             &[],
-            Ragged::Strict,
+            (Ragged::Strict, 0),
             Lines::Default,
             false,
         )?
@@ -1215,17 +1244,41 @@ impl Backend for DuckDbBackend {
         self.inspect(&file.path, cancel, Some(source), file.columns, reading)
     }
 
-    /// Reinspect a CSV/TSV source with rows longer than the header cut to the header's
-    /// columns (and short rows padded with NULL), committing like `reload` (same ID,
-    /// schema revision bumped, text columns and encoding detection kept). Types are
-    /// inferred again from a padded sniff; later reinspections keep truncating, and
-    /// scans run on one thread (see `reader`). Parquet sources report
-    /// `Operation::TruncateRows` as unsupported.
-    fn truncate_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        let file = self.text_source(source, Operation::TruncateRows, true)?;
+    /// Scan a CSV/TSV source for its widest row under the engine gate (see
+    /// `widest_row`), then reinspect it with every field past the header kept in extra
+    /// VARCHAR columns (and short rows padded with NULL), committing like `reload` (same
+    /// ID, schema revision bumped, text columns and encoding detection kept). Types are
+    /// inferred again from a padded sniff; later reinspections keep at least as many
+    /// columns, and scans run on one thread (see `reader`). The scan reads the whole
+    /// file once or twice and fails with `SourceChanged` if the file changes meanwhile.
+    /// Parquet sources report `Operation::WidenRows` as unsupported.
+    fn widen_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        let file = self.text_source(source, Operation::WidenRows, true)?;
+        let current = file.rereading();
+        let fields = {
+            let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
+            file.ensure_current()?;
+            let session = self.database.connect()?;
+            let conn = &session.conn;
+            let _interrupt = stream::Interrupt::new(conn, cancel.clone())?;
+            let columns = file.csv.as_ref().map_or(0, |csv| csv.types.len());
+            let fields = widest_row(
+                conn,
+                &file.target,
+                file.info.format,
+                current.lines,
+                columns,
+                &cancel,
+            )
+            .map_err(|error| classify(error, &file.target, file.info.format, Stage::Scan))?;
+            file.ensure_current()?;
+            fields
+        };
         let reading = Reading {
-            ragged: Ragged::Truncate,
-            ..file.rereading()
+            ragged: Ragged::Widen,
+            fields: fields.max(current.fields),
+            scanned: true,
+            ..current
         };
         self.inspect(&file.path, cancel, Some(source), file.columns, reading)
     }

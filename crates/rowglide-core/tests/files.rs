@@ -880,11 +880,12 @@ fn late_short_rows_are_padded_on_request() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Rows with more fields than the header are cut to the header's columns. In the
-/// sniffed rows they would otherwise collapse the file into one column; here they sit
-/// next to a quoted field spanning lines and a short row, which is padded.
+/// Fields past the header are kept in extra text columns named like DuckDB's own
+/// (`column3`, `column4`). In the sniffed rows such rows would otherwise collapse the
+/// file into one column; here they sit next to a quoted field spanning lines and a
+/// short row, which is padded. Reloads and text fallbacks keep the extra columns.
 #[test]
-fn long_rows_are_truncated_to_the_header() -> Result<(), Box<dyn Error>> {
+fn long_rows_keep_their_extra_fields() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let backend = DuckDbBackend::default();
     let long = temp.path().join("long.csv");
@@ -893,7 +894,8 @@ fn long_rows_are_truncated_to_the_header() -> Result<(), Box<dyn Error>> {
         "id,name,score\n1,x,2.5\n2,\"y\nq\",3.5,extra,more\n3,z,4.5\n4,w\n",
     )?;
     let source = backend.open(&long, Cancellation::default())?;
-    assert!(source.truncated_rows);
+    assert_eq!(source.extra_columns, 2);
+    assert!(!source.widest_row_scanned);
     assert!(source.null_padding);
     let names = source
         .schema
@@ -901,87 +903,118 @@ fn long_rows_are_truncated_to_the_header() -> Result<(), Box<dyn Error>> {
         .iter()
         .map(|field| field.name().as_str())
         .collect::<Vec<_>>();
-    assert_eq!(names, ["id", "name", "score"]);
+    assert_eq!(names, ["id", "name", "score", "column3", "column4"]);
     assert_eq!(
         column_type(&source, "score")?,
         arrow_schema::DataType::Float64
     );
     assert_eq!(
+        column_type(&source, "column3")?,
+        arrow_schema::DataType::Utf8
+    );
+    assert_eq!(
         browse_lines(&backend, &source, "")?,
-        ["1|x|2.5", "2|y\nq|3.5", "3|z|4.5", "4|w|"]
+        ["1|x|2.5||", "2|y\nq|3.5|extra|more", "3|z|4.5||", "4|w|||"]
     );
     assert_eq!(
         sql_row(
             &backend,
             &source,
-            "SELECT count(*), sum(score) FROM current_file"
+            "SELECT count(*), sum(score), string_agg(column4, '') FROM current_file"
         )?,
-        ["4", "10.5"]
+        ["4", "10.5", "more"]
     );
     let reloaded = backend.reload(source.id, Cancellation::default())?;
-    assert!(reloaded.truncated_rows);
-    assert_eq!(reloaded.schema.fields().len(), 3);
+    assert_eq!(reloaded.extra_columns, 2);
+    assert_eq!(reloaded.schema.fields().len(), 5);
     let text = backend.text_fallback(source.id, Cancellation::default())?;
-    assert!(text.truncated_rows);
+    assert_eq!(text.extra_columns, 2);
+    Ok(())
+}
+
+/// A row with more than 16,384 fields is too wide to keep as columns: widening fails
+/// with `LimitError::CsvFields` instead of building a huge layout.
+#[test]
+fn rows_too_wide_to_widen_fail_explicitly() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let backend = DuckDbBackend::default();
+    let rows = (0..30_000).map(|i| format!("{i},x\n")).collect::<String>();
+    let path = temp.path().join("wide.csv");
+    fs::write(&path, format!("id,name\n{rows}{}v\n", "v,".repeat(16_384)))?;
+    let source = backend.open(&path, Cancellation::default())?;
+    let result = backend.widen_rows(source.id, Cancellation::default());
+    assert!(
+        matches!(
+            result,
+            Err(QueryError::Limit(rowglide_core::LimitError::CsvFields {
+                fields: 16_384
+            }))
+        ),
+        "{result:?}"
+    );
     Ok(())
 }
 
 /// A delimiter ending every line gives the header an empty last field, which DuckDB
-/// names like a generated column. That column belongs to the header: it is neither
-/// truncated nor reported, with or without short rows; only fields past it are.
+/// names like a generated column. That column belongs to the header: it is not an extra
+/// column, with or without short rows; only fields past it are.
 #[test]
-fn trailing_delimiters_are_not_truncated() -> Result<(), Box<dyn Error>> {
+fn trailing_delimiters_are_not_extra_fields() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let backend = DuckDbBackend::default();
-    for (name, text, padded, truncated, lines) in [
+    for (name, text, padded, extra, lines) in [
         (
             "trailing.csv",
             "a,b,\n1,2,\n3,4,\n",
             false,
-            false,
+            0,
             &["1|2|", "3|4|"][..],
         ),
         (
             "short.csv",
             "a,b,\n1,2,\n3\n",
             true,
-            false,
+            0,
             &["1|2|", "3||"][..],
         ),
         (
             "long.csv",
             "a,b,\n1,2,x\n3,4,y,z\n5,6,w\n7,8,\n",
             true,
-            true,
-            &["1|2|x", "3|4|y", "5|6|w", "7|8|"][..],
+            1,
+            &["1|2|x|", "3|4|y|z", "5|6|w|", "7|8||"][..],
         ),
-        ("tabs.tsv", "a\tb\t\n1\t2\t\n", false, false, &["1|2|"][..]),
+        ("tabs.tsv", "a\tb\t\n1\t2\t\n", false, 0, &["1|2|"][..]),
     ] {
         let path = temp.path().join(name);
         fs::write(&path, text)?;
         let source = backend.open(&path, Cancellation::default())?;
         assert_eq!(source.null_padding, padded, "{name}");
-        assert_eq!(source.truncated_rows, truncated, "{name}");
-        assert_eq!(source.schema.fields().len(), 3, "{name}");
+        assert_eq!(source.extra_columns, extra, "{name}");
+        assert_eq!(source.schema.fields().len(), 3 + extra, "{name}");
         assert_eq!(browse_lines(&backend, &source, "")?, lines, "{name}");
     }
     Ok(())
 }
 
-/// A long row after the inference sample fails scans as `CsvColumns`; `truncate_rows`
-/// rereads the file with the extra fields dropped, keeping its ID, and reloads keep
-/// truncating. Parquet cannot be truncated.
+/// A long row after the inference sample fails scans as `CsvColumns`; `widen_rows`
+/// finds the widest row of the whole file, past the first wide one and also in a file
+/// whose sniffed rows already had an extra field, and rereads it with every field
+/// kept, keeping its ID. Reloads keep the columns. Parquet cannot be widened.
 #[test]
-fn late_long_rows_are_truncated_on_request() -> Result<(), Box<dyn Error>> {
+fn late_long_rows_are_widened_on_request() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let backend = DuckDbBackend::default();
     let rows = (0..30_000)
         .map(|i| format!("{i},x{i}\n"))
         .collect::<String>();
     let path = temp.path().join("late.csv");
-    fs::write(&path, format!("id,name\n{rows}30000,y,extra\n30001,z\n"))?;
+    fs::write(
+        &path,
+        format!("id,name\n{rows}30000,y,extra\n30001,z\n30002,w,a,b,c\n"),
+    )?;
     let source = backend.open(&path, Cancellation::default())?;
-    assert!(!source.truncated_rows);
+    assert_eq!(source.extra_columns, 0);
     assert!(!source.null_padding);
     let error = scan_error(&backend, &path, None)?;
     assert!(
@@ -994,23 +1027,45 @@ fn late_long_rows_are_truncated_on_request() -> Result<(), Box<dyn Error>> {
         ),
         "{error:?}"
     );
-    let truncated = backend.truncate_rows(source.id, Cancellation::default())?;
-    assert_eq!(truncated.id, source.id);
-    assert_eq!(truncated.schema_revision, source.schema_revision + 1);
-    assert!(truncated.truncated_rows);
-    assert_eq!(truncated.schema.fields().len(), 2);
+    let widened = backend.widen_rows(source.id, Cancellation::default())?;
+    assert_eq!(widened.id, source.id);
+    assert_eq!(widened.schema_revision, source.schema_revision + 1);
+    assert_eq!(widened.extra_columns, 3);
+    assert!(widened.widest_row_scanned);
+    assert_eq!(widened.schema.fields().len(), 5);
     assert_eq!(
         sql_row(
             &backend,
-            &truncated,
-            "SELECT count(*), max(id), string_agg(name, '' ORDER BY id) FILTER (WHERE id >= 29999) FROM current_file"
+            &widened,
+            "SELECT count(*), max(id), string_agg(concat_ws('/', name, column2, column3, column4), ' ' ORDER BY id) FILTER (WHERE id >= 29999) FROM current_file"
         )?,
-        ["30002", "30001", "x29999yz"]
+        ["30003", "30002", "x29999 y/extra z w/a/b/c"]
     );
-    assert!(
-        backend
-            .reload(source.id, Cancellation::default())?
-            .truncated_rows
+    let reloaded = backend.reload(source.id, Cancellation::default())?;
+    assert_eq!(reloaded.extra_columns, 3);
+    assert!(!reloaded.widest_row_scanned);
+
+    // Sniffed rows with one extra field, and a later row with three.
+    let early = temp.path().join("early.csv");
+    fs::write(&early, format!("id,name\n0,a,b\n{rows}30000,y,1,2,3\n"))?;
+    let source = backend.open(&early, Cancellation::default())?;
+    assert_eq!(source.extra_columns, 1);
+    assert!(matches!(
+        scan_error(&backend, &early, None)?,
+        QueryError::Unreadable {
+            problem: FileProblem::CsvColumns { .. },
+            ..
+        }
+    ));
+    let widened = backend.widen_rows(source.id, Cancellation::default())?;
+    assert_eq!(widened.extra_columns, 3);
+    assert_eq!(
+        sql_row(
+            &backend,
+            &widened,
+            "SELECT count(*), string_agg(concat_ws('/', column2, column3, column4), ' ' ORDER BY id) FROM current_file WHERE column2 IS NOT NULL"
+        )?,
+        ["2", "b 1/2/3"]
     );
 
     let parquet = temp.path().join("plain.parquet");
@@ -1020,9 +1075,9 @@ fn late_long_rows_are_truncated_on_request() -> Result<(), Box<dyn Error>> {
     )?;
     let parquet = backend.open(&parquet, Cancellation::default())?;
     assert!(matches!(
-        backend.truncate_rows(parquet.id, Cancellation::default()),
+        backend.widen_rows(parquet.id, Cancellation::default()),
         Err(QueryError::Request(
-            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::TruncateRows)
+            rowglide_core::RequestError::Unsupported(rowglide_core::Operation::WidenRows)
         ))
     ));
     Ok(())
@@ -1529,7 +1584,7 @@ fn jsonl_problems_name_lines_and_encodings_convert() -> Result<(), Box<dyn Error
 
 /// A value past the inference sample that does not fit its column reports its line;
 /// `text_fallback` then infers the types from every line, widening that column, and a
-/// second call changes nothing. Padding and truncation stay CSV-only.
+/// second call changes nothing. Padding and extra columns stay CSV-only.
 #[test]
 fn jsonl_late_values_widen_on_request() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;

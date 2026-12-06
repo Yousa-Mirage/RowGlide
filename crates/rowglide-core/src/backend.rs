@@ -175,7 +175,7 @@ pub trait Backend: Send + Sync {
     /// missing trailing columns, keeping its ID like `reload`.
     ///
     /// The returned `Source::null_padding` is true. Types are inferred again; text
-    /// columns, the encoding detection scope and truncation of long rows are kept, and
+    /// columns, the encoding detection scope and extra columns for long rows are kept, and
     /// later reloads keep padding. Padded scans read the file on one thread. Blocking: sniffs the file off
     /// the GUI thread. Backends without delimited text return `Operation::PadRows` as
     /// unsupported.
@@ -183,17 +183,19 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::PadRows).into())
     }
 
-    /// After a scan reported `FileProblem::CsvColumns`, reinspect a CSV/TSV source with
-    /// fields past the header dropped from longer rows (and short rows padded with
-    /// NULL), keeping its ID like `reload`.
+    /// After a scan reported `FileProblem::CsvColumns`, find the widest row of a CSV/TSV
+    /// source and reinspect it with every field past the header kept in extra text
+    /// columns (and short rows padded with NULL), keeping its ID like `reload`.
     ///
-    /// The returned `Source::truncated_rows` and `Source::null_padding` are true. Types
-    /// are inferred again; text columns and the encoding detection scope are kept, and
-    /// later reloads keep truncating. Truncating scans read the file on one thread.
-    /// Blocking: sniffs the file off the GUI thread. Backends without delimited text
-    /// return `Operation::TruncateRows` as unsupported.
-    fn truncate_rows(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
-        Err(crate::RequestError::Unsupported(Operation::TruncateRows).into())
+    /// The returned `Source::extra_columns` holds the extra columns, and
+    /// `Source::widest_row_scanned` and `Source::null_padding` are true. Types are
+    /// inferred again; text columns and the encoding detection scope are kept, and later
+    /// reloads keep at least as many columns. Widened scans read the file on one thread.
+    /// Blocking: reads the whole file once or twice off the GUI thread; cancellable.
+    /// Rows with more than 16,384 fields fail with `LimitError::CsvFields`. Backends
+    /// without delimited text return `Operation::WidenRows` as unsupported.
+    fn widen_rows(&self, _source: usize, _cancel: Cancellation) -> Result<Source, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::WidenRows).into())
     }
 
     /// After a scan reported `FileProblem::CsvLongLine`, reinspect a CSV/TSV source with

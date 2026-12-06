@@ -127,11 +127,16 @@ pub struct Source {
     /// inspection when the sampled rows need it, or by `Backend::pad_rows`; `false` for
     /// Parquet, simulated sources and files whose sampled rows are all complete.
     pub null_padding: bool,
-    /// Delimited text only: rows with more fields than the header are read with the
-    /// extra fields dropped; implies `null_padding`. Set at inspection when the sniffed
-    /// rows include such rows, or by `Backend::truncate_rows`; `false` for Parquet,
-    /// simulated sources and files whose sniffed rows are no longer than the header.
-    pub truncated_rows: bool,
+    /// Delimited text only: how many trailing columns, past the header's, hold the
+    /// extra fields of rows longer than the header (as text, NULL in shorter rows);
+    /// nonzero implies `null_padding`. Set at inspection from the sniffed rows, or by
+    /// `Backend::widen_rows` from the widest row of the whole file; 0 for Parquet,
+    /// simulated sources and files whose rows are no longer than the header.
+    pub extra_columns: usize,
+    /// Delimited text only: `Backend::widen_rows` scanned the whole file for its widest
+    /// row before this inspection, so every row fits the columns. Reloads clear it,
+    /// since the file may have changed; `false` for other sources.
+    pub widest_row_scanned: bool,
     /// Delimited text only: scans accept lines (records) up to 1 GiB instead of the
     /// engine's default limit of about 2 MB, with buffers sized to match, which makes
     /// scans of large files slower and less parallel. Set at inspection when the sniffed

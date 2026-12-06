@@ -153,13 +153,15 @@ impl Workspace {
     /// text; `Repair::Encoding` detects the encoding again from every byte after text
     /// past the opening sample turned out not to be UTF-8; `Repair::Padding` reads rows
     /// with fewer fields than the header with NULL in the missing columns;
-    /// `Repair::Truncation` drops fields past the header from longer rows;
+    /// `Repair::Widen` scans the whole file for its widest row and keeps fields past the
+    /// header in extra columns;
     /// `Repair::LongLines` raises the line limit. Each runs through the reload
     /// lifecycle; on success the tab is rebuilt (keeping its mode and SQL draft), a fresh
     /// Browse page loads and, for repairs that change what the data shows, a warning
     /// dialog explains the change. When nothing changes, or the active tab is not an
     /// unchanged delimited source that is free to reinspect (for encodings: one read as
-    /// UTF-8; for padding, truncation or long lines: one not doing so yet), the scan
+    /// UTF-8; for padding or long lines: one not doing so yet; for extra columns: one not
+    /// yet scanned for its widest row), the scan
     /// failure from `trigger` is reported as before.
     pub(super) fn repair(
         &mut self,
@@ -181,8 +183,8 @@ impl Workspace {
                         Repair::Padding => {
                             tab.source.format.is_delimited() && !tab.source.null_padding
                         }
-                        Repair::Truncation => {
-                            tab.source.format.is_delimited() && !tab.source.truncated_rows
+                        Repair::Widen => {
+                            tab.source.format.is_delimited() && !tab.source.widest_row_scanned
                         }
                         Repair::LongLines => !tab.source.long_lines,
                     }
@@ -219,8 +221,8 @@ impl Workspace {
             Redetect,
             /// `Backend::pad_rows`.
             Pad,
-            /// `Backend::truncate_rows`.
-            Truncate,
+            /// `Backend::widen_rows`.
+            Widen,
             /// `Backend::read_long_lines`.
             LongLines,
         }
@@ -229,7 +231,7 @@ impl Workspace {
             Reinspect::Repair(Repair::Text, _) => (Call::Text, Some("files.retyping")),
             Reinspect::Repair(Repair::Encoding, _) => (Call::Redetect, Some("files.redetecting")),
             Reinspect::Repair(Repair::Padding, _) => (Call::Pad, Some("files.padding")),
-            Reinspect::Repair(Repair::Truncation, _) => (Call::Truncate, Some("files.truncating")),
+            Reinspect::Repair(Repair::Widen, _) => (Call::Widen, Some("files.widening")),
             Reinspect::Repair(Repair::LongLines, _) => (Call::LongLines, Some("files.long_lines")),
         };
         self.reload.source = Some(source);
@@ -247,7 +249,7 @@ impl Workspace {
                         Call::Text => backend.text_fallback(source, worker_cancel),
                         Call::Redetect => backend.redetect_encoding(source, worker_cancel),
                         Call::Pad => backend.pad_rows(source, worker_cancel),
-                        Call::Truncate => backend.truncate_rows(source, worker_cancel),
+                        Call::Widen => backend.widen_rows(source, worker_cancel),
                         Call::LongLines => backend.read_long_lines(source, worker_cancel),
                     }
                 })
@@ -263,12 +265,11 @@ impl Workspace {
                 };
                 match (result, cause) {
                     (Ok(source), Reinspect::Reload) => {
-                        let newly =
-                            source.truncated_rows && !this.tabs[index].source.truncated_rows;
+                        let added = source.extra_columns > this.tabs[index].source.extra_columns;
                         let name = source.name.clone();
                         this.replace_source(index, source, false, window, cx);
-                        if newly {
-                            show_truncated(&[name], true, window, cx);
+                        if added {
+                            show_extra_columns(&[name], true, window, cx);
                         }
                     }
                     (Ok(source), Reinspect::Repair(Repair::Text, trigger))
@@ -316,11 +317,11 @@ impl Workspace {
                             this.report_repair_failure(index, trigger, None, cx);
                         }
                     }
-                    (Ok(source), Reinspect::Repair(Repair::Truncation, trigger)) => {
-                        if source.truncated_rows && !this.tabs[index].source.truncated_rows {
+                    (Ok(source), Reinspect::Repair(Repair::Widen, trigger)) => {
+                        if source.extra_columns > this.tabs[index].source.extra_columns {
                             let name = source.name.clone();
                             this.replace_source(index, source, true, window, cx);
-                            show_truncated(&[name], true, window, cx);
+                            show_extra_columns(&[name], true, window, cx);
                         } else {
                             this.report_repair_failure(index, trigger, None, cx);
                         }
@@ -451,8 +452,9 @@ pub(super) enum Repair {
     Encoding,
     /// A row had fewer fields than the header: pad short rows with NULL.
     Padding,
-    /// A row had more fields than the header: drop the fields past the header.
-    Truncation,
+    /// A row had more fields than the current columns: find the widest row and keep
+    /// every field past the header in extra columns.
+    Widen,
     /// A line was longer than the default line limit: raise the limit.
     LongLines,
 }
@@ -491,7 +493,7 @@ pub(super) fn repair_for(error: &QueryError) -> Option<Repair> {
         QueryError::Unreadable {
             problem: FileProblem::CsvColumns { .. },
             ..
-        } => Some(Repair::Truncation),
+        } => Some(Repair::Widen),
         QueryError::Unreadable {
             problem: FileProblem::CsvLongLine { .. } | FileProblem::JsonLongLine,
             ..
@@ -532,13 +534,14 @@ fn show_padding(window: &mut Window, cx: &mut App) {
     });
 }
 
-/// Open a warning dialog saying rows of the sources named `names` had more fields than
-/// the header and the extra values were dropped. Shown once per opening, reload or
-/// repair that started truncating; `reset` adds that Browse filters and sorting
-/// started over, as they do after a reload or repair.
-pub(super) fn show_truncated(names: &[String], reset: bool, window: &mut Window, cx: &mut App) {
+/// Open a dialog saying rows of the sources named `names` have more fields than the
+/// header and the extra fields are shown in added columns after the header's. Shown
+/// once per opening, reload or repair that added such columns; `reset` adds that
+/// Browse filters and sorting started over, as they do after a reload or repair.
+pub(super) fn show_extra_columns(names: &[String], reset: bool, window: &mut Window, cx: &mut App) {
     let separator = crate::i18n::tr_string!("files.column_separator");
-    let mut message = crate::i18n::tr_string!("files.truncated", names = names.join(&separator));
+    let mut message =
+        crate::i18n::tr_string!("files.extra_columns", names = names.join(&separator));
     if reset {
         message.push(' ');
         message.push_str(&crate::i18n::tr_string!("files.view_reset"));
@@ -546,7 +549,7 @@ pub(super) fn show_truncated(names: &[String], reset: bool, window: &mut Window,
     let message = SharedString::from(message);
     window.open_alert_dialog(cx, move |dialog, _, _| {
         dialog
-            .title(tr!("files.truncated_title"))
+            .title(tr!("files.extra_columns_title"))
             .description(message.clone())
             .ok_text(tr!("files.text_columns_ok"))
     });

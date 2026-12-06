@@ -285,8 +285,8 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         RequestError::Unsupported(Operation::PadRows) => {
             tr_string!("errors.request.pad_rows_unsupported")
         }
-        RequestError::Unsupported(Operation::TruncateRows) => {
-            tr_string!("errors.request.truncate_rows_unsupported")
+        RequestError::Unsupported(Operation::WidenRows) => {
+            tr_string!("errors.request.widen_rows_unsupported")
         }
         RequestError::Unsupported(Operation::ReadLongLines) => {
             tr_string!("errors.request.read_long_lines_unsupported")
@@ -322,6 +322,7 @@ fn limit_error(error: &rowglide_core::LimitError) -> String {
         }
         LimitError::DiskCache => tr_string!("errors.limit.disk_cache"),
         LimitError::TextCopyDisk => tr_string!("errors.limit.text_copy_disk"),
+        LimitError::CsvFields { fields } => tr_string!("errors.limit.csv_fields", fields = fields),
         LimitError::PendingReads => tr_string!("errors.limit.pending_reads"),
         LimitError::DatasetParts { parts } => {
             tr_string!("errors.limit.dataset_parts", parts = parts)
@@ -569,7 +570,7 @@ mod tests {
             RequestError::Unsupported(Operation::TextFallback),
             RequestError::Unsupported(Operation::DetectEncoding),
             RequestError::Unsupported(Operation::PadRows),
-            RequestError::Unsupported(Operation::TruncateRows),
+            RequestError::Unsupported(Operation::WidenRows),
             RequestError::Unsupported(Operation::ReadLongLines),
             RequestError::NotAFile,
             RequestError::UnsupportedFormat,
@@ -593,6 +594,7 @@ mod tests {
             LimitError::BatchIndex { batches: 65536 },
             LimitError::DiskCache,
             LimitError::TextCopyDisk,
+            LimitError::CsvFields { fields: 16_384 },
             LimitError::PendingReads,
         ]
         .map(QueryError::from);

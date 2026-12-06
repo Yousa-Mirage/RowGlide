@@ -45,10 +45,10 @@ struct ReloadBackend {
     /// Number of row paddings requested.
     paddings: AtomicUsize,
     /// True makes every query fail as a row with more fields than the header, until
-    /// long rows are truncated.
+    /// long rows are widened.
     long_rows: AtomicBool,
-    /// Number of row truncations requested.
-    truncations: AtomicUsize,
+    /// Number of row widenings requested.
+    widenings: AtomicUsize,
     /// True makes every query fail as a line longer than the line limit, until long
     /// lines are allowed.
     long_line: AtomicBool,
@@ -82,7 +82,8 @@ impl Backend for ReloadBackend {
                     lossy: false,
                 }),
                 null_padding: self.padded.load(Ordering::Relaxed),
-                truncated_rows: false,
+                extra_columns: 0,
+                widest_row_scanned: false,
                 long_lines: false,
                 whole_types: false,
                 ..source
@@ -147,14 +148,16 @@ impl Backend for ReloadBackend {
         Ok(file)
     }
 
-    /// Count the request, stop `long_rows` failures and report the source as truncating
-    /// (and padding). Fails like `reload` when `fail` is set.
-    fn truncate_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
-        self.truncations.fetch_add(1, Ordering::Relaxed);
+    /// Count the request, stop `long_rows` failures and report the source as scanned
+    /// for its widest row, with one extra column (and padding). Fails like `reload`
+    /// when `fail` is set.
+    fn widen_rows(&self, source: usize, cancel: Cancellation) -> Result<Source, QueryError> {
+        self.widenings.fetch_add(1, Ordering::Relaxed);
         let mut file = self.reload(source, cancel)?;
         self.long_rows.store(false, Ordering::Relaxed);
         file.null_padding = true;
-        file.truncated_rows = true;
+        file.extra_columns = 1;
+        file.widest_row_scanned = true;
         Ok(file)
     }
 
@@ -540,10 +543,10 @@ async fn browse_short_rows_are_padded(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
-/// A Browse page meeting a row with extra fields rereads the source with long rows
-/// truncated, loads the page and warns about the dropped values in a dialog.
+/// A Browse page meeting a row with extra fields rereads the source with extra columns
+/// for them, loads the page and explains the new columns in a dialog.
 #[gpui_kit::test]
-async fn browse_long_rows_are_truncated(cx: &mut TestAppContext) {
+async fn browse_long_rows_are_widened(cx: &mut TestAppContext) {
     let outcome = async {
         let fixture = fixture_with(
             cx,
@@ -553,11 +556,11 @@ async fn browse_long_rows_are_truncated(cx: &mut TestAppContext) {
             },
         )?;
         cx.wait_for(fixture.window, Duration::from_secs(5), |_, cx| {
-            fixture.view.read(cx).current().source.truncated_rows
+            fixture.view.read(cx).current().source.extra_columns > 0
         })
         .await;
         settle(cx, &fixture).await;
-        assert_eq!(fixture.backend.truncations.load(Ordering::Relaxed), 1);
+        assert_eq!(fixture.backend.widenings.load(Ordering::Relaxed), 1);
         cx.update_window(fixture.window, |_, window, cx| {
             let view = fixture.view.read(cx);
             assert!(!view.error, "{}", view.status);
@@ -690,7 +693,7 @@ fn repairs_match_their_scan_failures() {
     );
     assert_eq!(
         repair_for(&unreadable(FileProblem::CsvColumns { line: 3 })),
-        Some(Repair::Truncation)
+        Some(Repair::Widen)
     );
     assert_eq!(
         repair_for(&unreadable(FileProblem::CsvLongLine { line: 3 })),

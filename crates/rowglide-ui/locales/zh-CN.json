@@ -75,10 +75,10 @@
     "padding": "正在重新读取文件，把缺少的列读为空值…",
     "padded_title": "部分行缺少列",
     "padded": "部分行的列数少于表头，缺少的列现在显示为 NULL。浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
-    "truncating": "正在重新读取文件，丢弃超出表头的字段…",
+    "widening": "正在扫描整个文件，为多出的字段添加列…",
     "long_lines": "正在重新读取文件，允许超长行…",
-    "truncated_title": "部分行的字段多于表头",
-    "truncated": "%{names} 中有些行的字段多于表头，多出的值已丢弃，只显示表头中的列。",
+    "extra_columns_title": "部分行的字段多于表头",
+    "extra_columns": "%{names} 中有些行的字段多于表头，多出的字段放在表头之后新增的 column… 列中，其他行这些列为空值。",
     "view_reset": "浏览的筛选和排序已重置；正在使用 SQL 时请重新运行。",
     "redetecting": "正在读取整个文件检测编码…",
     "encoding_found_title": "已按 %{encoding} 读取文件",
@@ -319,7 +319,7 @@
       "row_unavailable": "该结果行不可用",
       "detect_encoding_unsupported": "此文件不能检测编码",
       "pad_rows_unsupported": "此文件不能把缺少的列读为空值",
-      "truncate_rows_unsupported": "此文件不能丢弃多出的字段",
+      "widen_rows_unsupported": "此文件不能为多出的字段添加列",
       "read_long_lines_unsupported": "此文件不能放宽行长度上限"
     },
     "limit": {
@@ -330,6 +330,7 @@
       "batch_index": "结果超过 %{batches} 个批次，请缩小查询范围或添加 LIMIT",
       "disk_cache": "SQL 结果超出磁盘缓存预算，请关闭结果或缩小查询范围",
       "text_copy_disk": "文件的 UTF-8 临时副本超出剩余的磁盘缓存预算，请关闭 SQL 结果或调高 ROWGLIDE_DISK_LIMIT_GIB",
+      "csv_fields": "有一行的字段超过 %{fields} 个，无法全部作为列读取；可能是分隔符不对或文件已损坏",
       "pending_reads": "等待中的缓存读取过多，请稍后重试"
     },
     "engine": "查询引擎错误：%{error}",

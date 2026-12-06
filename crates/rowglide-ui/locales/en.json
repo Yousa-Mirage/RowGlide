@@ -75,10 +75,10 @@
     "padding": "Rereading the file with missing columns as empty values…",
     "padded_title": "Some rows have missing columns",
     "padded": "Some rows have fewer columns than the header. Their missing columns are now shown as NULL. Browse filters and sorting were reset; rerun any SQL you were using.",
-    "truncating": "Rereading the file with extra fields past the header dropped…",
+    "widening": "Scanning the whole file to add columns for extra fields…",
     "long_lines": "Rereading the file with long lines allowed…",
-    "truncated_title": "Some rows have more fields than the header",
-    "truncated": "Some rows in %{names} have more fields than the header. The extra values were dropped and only the header's columns are shown.",
+    "extra_columns_title": "Some rows have more fields than the header",
+    "extra_columns": "Some rows in %{names} have more fields than the header. The extra fields are shown in added column… columns after the header's; other rows have no value there.",
     "view_reset": "Browse filters and sorting were reset; rerun any SQL you were using.",
     "redetecting": "Detecting the file encoding from every byte…",
     "encoding_found_title": "File read as %{encoding}",
@@ -319,7 +319,7 @@
       "row_unavailable": "This result row is unavailable",
       "detect_encoding_unsupported": "The encoding of this file cannot be detected",
       "pad_rows_unsupported": "Missing columns cannot be filled in for this file",
-      "truncate_rows_unsupported": "Extra fields cannot be dropped for this file",
+      "widen_rows_unsupported": "Extra columns cannot be added for this file",
       "read_long_lines_unsupported": "Long lines cannot be allowed for this file"
     },
     "limit": {
@@ -330,6 +330,7 @@
       "batch_index": "The result exceeds %{batches} batches; narrow the query or add LIMIT",
       "disk_cache": "SQL results exceed the disk cache budget; close results or narrow the query",
       "text_copy_disk": "The UTF-8 copy of this file does not fit in the remaining disk cache budget; close SQL results or raise ROWGLIDE_DISK_LIMIT_GIB",
+      "csv_fields": "A row has more than %{fields} fields, too many to read as columns; the delimiter may be wrong or the file damaged",
       "pending_reads": "Too many cache reads are pending; try again shortly"
     },
     "engine": "Query engine error: %{error}",

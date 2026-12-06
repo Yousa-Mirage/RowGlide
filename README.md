@@ -161,8 +161,11 @@ with headers or as a JSON object of column arrays. Copies are limited to 16 MiB.
   Lines infers types from every line.
 - **Encoding**: detected automatically. Non-UTF-8 files such as GBK are converted to
   a temporary UTF-8 copy; the original file is never changed.
-- **Irregular rows**: rows with fewer fields than the header are padded with NULL,
-  and fields beyond the header are dropped; Rowglide tells you when it does either.
+- **Irregular rows**: rows with fewer fields than the header are padded with NULL.
+  Fields beyond the header are kept in extra text columns (`column3`, `column4`, …)
+  added after the header's; when a wider row turns up later in a large file, Rowglide
+  scans the whole file once for its widest row and adds the columns it needs. Nothing
+  is dropped, and Rowglide tells you when it pads or adds columns.
   Lines longer than DuckDB's default limit are accepted up to 1 GiB.
 - **JSON Lines**: objects become structs and arrays become lists; columns that mix
   kinds of values are read as JSON text. Keys that first appear after the sampled

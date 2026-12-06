@@ -247,7 +247,8 @@ mod tests {
             text_columns: Vec::new(),
             encoding: None,
             null_padding: false,
-            truncated_rows: false,
+            extra_columns: 0,
+            widest_row_scanned: false,
             long_lines: false,
             whole_types: false,
         };
