@@ -1141,3 +1141,121 @@ fn zoom_shortcuts_and_presets_set_level(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Release feed answering with a fixed outcome, so update checks never use the network.
+struct FixedFeed(fn() -> Result<rowglide_core::Release, rowglide_core::UpdateError>);
+
+impl rowglide_core::ReleaseFeed for FixedFeed {
+    /// Return the fixed outcome.
+    fn latest(&self) -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
+        (self.0)()
+    }
+}
+
+/// A release far newer than any build of this crate.
+fn newer_release() -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
+    Ok(rowglide_core::Release {
+        version: rowglide_core::Version::parse("999.0.0")?,
+        name: "RowGlide v999.0.0".into(),
+        page: "https://github.com/Yousa-Mirage/RowGlide/releases/tag/v999.0.0".into(),
+        notes: "- Notes".into(),
+    })
+}
+
+/// A release equal to the running build.
+fn same_release() -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
+    Ok(rowglide_core::Release {
+        version: rowglide_core::Version::parse(env!("CARGO_PKG_VERSION"))?,
+        name: "current".into(),
+        page: "https://github.com/Yousa-Mirage/RowGlide/releases/tag/current".into(),
+        notes: String::new(),
+    })
+}
+
+/// A lookup that timed out.
+fn failed_lookup() -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
+    Err(rowglide_core::UpdateError::Timeout)
+}
+
+/// Whether a check started with `start` in a fresh workspace ends with a dialog open.
+fn check_shows_dialog(
+    feed: fn() -> Result<rowglide_core::Release, rowglide_core::UpdateError>,
+    manual: bool,
+    cx: &mut TestAppContext,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    use gpui_kit::component::WindowExt;
+    let (handle, _) = fixture(cx)?;
+    cx.update(|cx| crate::updates::init(Arc::new(FixedFeed(feed)), cx));
+    if manual {
+        cx.dispatch_action(handle, crate::updates::CheckForUpdates);
+    } else {
+        cx.update_window(handle, |_, window, cx| {
+            crate::updates::check(false, window, cx)
+        })?;
+    }
+    cx.run_until_parked();
+    let shown = cx.update_window(handle, |_, window, cx| window.has_active_dialog(cx))?;
+    // Close the window so the next scenario's manual check reports in its own window.
+    cx.update_window(handle, |_, window, _| window.remove_window())?;
+    cx.run_until_parked();
+    Ok(shown)
+}
+
+/// A newer release is always shown; "up to date" and failures only after a manual
+/// check, so an automatic check at startup stays quiet unless there is an update.
+#[gpui_kit::test]
+fn update_checks_report_by_outcome_and_trigger(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        for (case, (feed, manual, shown)) in [
+            (newer_release as fn() -> _, true, true),
+            (newer_release, false, true),
+            (same_release, true, true),
+            (same_release, false, false),
+            (failed_lookup, true, true),
+            (failed_lookup, false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(check_shows_dialog(feed, manual, cx)?, shown, "case {case}");
+        }
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// The startup-check menu item toggles the choice, persists it and is reloaded; it
+/// starts off without a saved choice.
+#[gpui_kit::test]
+fn startup_check_choice_persists(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let preferences = Arc::new(rowglide_core::Preferences::at(directory.path().into()));
+        let (handle, _) = fixture(cx)?;
+        cx.update(|cx| {
+            crate::preferences::install(preferences.clone(), cx);
+            crate::updates::init(Arc::new(FixedFeed(failed_lookup)), cx);
+        });
+        assert!(!cx.update(|cx| crate::updates::automatic(cx)));
+        cx.dispatch_action(handle, crate::updates::ToggleAutomaticCheck);
+        assert!(cx.update(|cx| crate::updates::automatic(cx)));
+        assert_eq!(
+            preferences
+                .read(rowglide_core::Setting::UpdateCheck)
+                .as_deref(),
+            Some("on")
+        );
+        cx.update(|cx| crate::updates::init(Arc::new(FixedFeed(failed_lookup)), cx));
+        assert!(cx.update(|cx| crate::updates::automatic(cx)));
+        cx.dispatch_action(handle, crate::updates::ToggleAutomaticCheck);
+        assert!(!cx.update(|cx| crate::updates::automatic(cx)));
+        assert_eq!(
+            preferences
+                .read(rowglide_core::Setting::UpdateCheck)
+                .as_deref(),
+            Some("off")
+        );
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

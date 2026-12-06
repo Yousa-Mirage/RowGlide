@@ -41,6 +41,7 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.54.1", default-features = false, features = ["sync", "macros"] }
 tokio-util = { version = "0.7.20", default-features = false }
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [workspace.lints.clippy]
 expect_used = "deny"

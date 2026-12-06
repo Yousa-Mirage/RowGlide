@@ -19,7 +19,9 @@
     "zoom_level": "缩放：%{percent}%",
     "zoom_in": "放大",
     "zoom_out": "缩小",
-    "actual_size": "实际大小"
+    "actual_size": "实际大小",
+    "check_updates": "检查更新…",
+    "check_at_startup": "启动时检查更新"
   },
   "welcome": {
     "subtitle": "打开文件，轻松探索数据。",
@@ -436,6 +438,24 @@
       "fraction": "不超过列精度的小数秒",
       "zoned_fraction": "最多精确到微秒的带时区时间",
       "timestamp_range": "此列可表示范围内的时间"
+    }
+  },
+  "updates": {
+    "checking": "正在检查更新…",
+    "available_title": "%{name} 已发布",
+    "available": "当前使用 RowGlide %{current}。可前往发布页面下载 %{latest}。",
+    "open_page": "打开发布页面",
+    "later": "稍后",
+    "up_to_date_title": "已是最新版本",
+    "up_to_date": "当前使用 RowGlide %{current}，最新发布版本为 %{latest}。",
+    "failed_title": "无法检查更新",
+    "errors": {
+      "network": "无法连接发布服务器。请检查网络连接或代理设置后重试。",
+      "timeout": "发布服务器在 10 秒内没有响应，请稍后重试。",
+      "rate_limited": "GitHub 限制了当前网络的检查频率，请一小时后再试。",
+      "no_release": "RowGlide 尚未发布任何版本。",
+      "status": "发布服务器返回 HTTP 状态 %{status}，请稍后重试。",
+      "response": "发布服务器返回了无法识别的内容。"
     }
   }
 }

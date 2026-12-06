@@ -19,7 +19,9 @@
     "zoom_level": "Zoom: %{percent}%",
     "zoom_in": "Zoom In",
     "zoom_out": "Zoom Out",
-    "actual_size": "Actual Size"
+    "actual_size": "Actual Size",
+    "check_updates": "Check for Updates…",
+    "check_at_startup": "Check for Updates at Startup"
   },
   "welcome": {
     "subtitle": "Explore your data, one file at a time.",
@@ -436,6 +438,24 @@
       "fraction": "no more fractional seconds than the column stores",
       "zoned_fraction": "a zoned time with at most microsecond precision",
       "timestamp_range": "a time within the column range"
+    }
+  },
+  "updates": {
+    "checking": "Checking for updates…",
+    "available_title": "%{name} is available",
+    "available": "You are using RowGlide %{current}. Version %{latest} can be downloaded from its release page.",
+    "open_page": "Open Release Page",
+    "later": "Later",
+    "up_to_date_title": "RowGlide is up to date",
+    "up_to_date": "You are using RowGlide %{current}; the latest release is %{latest}.",
+    "failed_title": "Cannot check for updates",
+    "errors": {
+      "network": "The release server could not be reached. Check the network connection or proxy settings and try again.",
+      "timeout": "The release server did not respond within 10 seconds. Try again later.",
+      "rate_limited": "GitHub limits how often this network can check. Try again in an hour.",
+      "no_release": "No RowGlide release has been published yet.",
+      "status": "The release server answered with HTTP status %{status}. Try again later.",
+      "response": "The release server sent an unexpected response."
     }
   }
 }

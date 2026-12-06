@@ -196,6 +196,19 @@ check, so avoid opening files that another program is still writing.
 
 All three choices are saved for the next launch.
 
+## Updates
+
+**Help → Check for Updates…** asks GitHub for the latest published release
+(prereleases are skipped) and compares it with the running version. If a newer one
+exists, RowGlide shows its notes and offers to open the release page; you download
+and install it yourself. Nothing is downloaded or replaced automatically.
+
+**Help → Check for Updates at Startup** repeats the check each time RowGlide starts.
+It is off until you turn it on; the startup check stays quiet unless a newer release
+exists. The request goes to `api.github.com` with a generic user agent and no data
+about you or your files; it honors the `HTTPS_PROXY` / `NO_PROXY` environment
+variables and gives up after 10 seconds.
+
 ## Keyboard shortcuts
 
 **Cmd** on macOS, **Ctrl** on Windows and Linux.

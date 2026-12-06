@@ -14,6 +14,7 @@ mod sql_completion;
 mod sql_help;
 mod table;
 mod theme;
+mod updates;
 mod workspace;
 mod zoom;
 
@@ -33,10 +34,15 @@ use std::{path::PathBuf, sync::Arc};
 /// before quitting. Startup files are inspected after controls are created using
 /// the same background path as the file picker; an empty list leaves the normal
 /// initial view unchanged.
+///
+/// `releases` answers the Help menu's update check; when the user enabled the startup
+/// check, it is also asked once after the window opens. Its outcome only offers the
+/// release page; nothing is downloaded.
 pub fn run(
     backend: Arc<dyn rowglide_core::Backend>,
     results: Arc<rowglide_core::ResultStore>,
     preferences: Arc<rowglide_core::Preferences>,
+    releases: Arc<dyn rowglide_core::ReleaseFeed>,
     files: Vec<PathBuf>,
 ) {
     application().with_assets(assets::Assets).run(move |cx| {
@@ -44,6 +50,7 @@ pub fn run(
         let recent = preferences.recent_files().map(Arc::new);
         preferences::install(preferences, cx);
         i18n::initialize(cx);
+        updates::init(releases, cx);
         init(cx);
         workspace::init(cx);
         menu::init(cx);
@@ -75,7 +82,12 @@ pub fn run(
             // Apply the OS appearance before constructing the view so the first
             // frame already uses the correct light or dark palette.
             theme::sync_selected_theme(window, cx);
-            cx.new(|cx| workspace::Workspace::new(backend, results, files, recent, window, cx))
+            let view =
+                cx.new(|cx| workspace::Workspace::new(backend, results, files, recent, window, cx));
+            if updates::automatic(cx) {
+                updates::check(false, window, cx);
+            }
+            view
         }) {
             eprintln!("{}", i18n::tr!("errors.open_window", error = error));
             cx.quit();

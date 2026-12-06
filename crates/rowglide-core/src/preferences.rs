@@ -23,6 +23,8 @@ pub enum Setting {
     Theme,
     /// Interface zoom level in percent, such as `110`.
     Zoom,
+    /// Whether to look for a newer release at startup: `on`, otherwise off.
+    UpdateCheck,
 }
 
 impl Setting {
@@ -32,6 +34,7 @@ impl Setting {
             Self::Language => "language",
             Self::Theme => "theme-mode",
             Self::Zoom => "zoom",
+            Self::UpdateCheck => "check-updates",
         }
     }
 }

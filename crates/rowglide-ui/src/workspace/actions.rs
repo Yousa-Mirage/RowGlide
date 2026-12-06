@@ -194,6 +194,12 @@ impl Workspace {
             .on_action(cx.listener(|_, _: &OpenSqlHelp, window, cx| {
                 crate::sql_help::open(window, cx);
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::updates::ToggleAutomaticCheck, _, cx| {
+                    crate::updates::toggle_automatic(cx);
+                    this.refresh_file_menu(cx);
+                }),
+            )
             .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.dismiss(window, cx)))
             .on_action(cx.listener(|this, _: &CopyCell, window, cx| {
                 this.copy_selected(CopyFormat::Value, window, cx)

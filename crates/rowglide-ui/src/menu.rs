@@ -140,6 +140,13 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
         Menu::new(tr!("menu.help")).items([
             MenuItem::action(tr!("menu.sql_help"), OpenSqlHelp),
             MenuItem::action("GitHub", OpenRepository),
+            MenuItem::separator(),
+            MenuItem::action(tr!("menu.check_updates"), crate::updates::CheckForUpdates),
+            MenuItem::action(
+                tr!("menu.check_at_startup"),
+                crate::updates::ToggleAutomaticCheck,
+            )
+            .checked(crate::updates::automatic(cx)),
         ]),
     ];
 

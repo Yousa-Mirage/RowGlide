@@ -13,7 +13,7 @@ mod config;
 mod launch;
 
 use rowglide_core::{
-    DuckDbBackend, Preferences, QueryError, ResultStore, cleanup_temporary_storage,
+    DuckDbBackend, GitHubReleases, Preferences, QueryError, ResultStore, cleanup_temporary_storage,
 };
 use std::sync::Arc;
 
@@ -32,6 +32,9 @@ enum StartupError {
 }
 
 /// Construct the local-file DuckDB backend and start the native UI on the main thread.
+///
+/// The UI's update check reads RowGlide's GitHub releases; it contacts the network
+/// only when the user checks from the Help menu or enabled the startup check.
 ///
 /// Backend selection happens here so the UI can also be launched with another
 /// implementation of the same contract, such as the deterministic mock backend.
@@ -87,6 +90,7 @@ fn main() -> Result<(), StartupError> {
         Arc::new(DuckDbBackend::new(limits.engine, results.disk_quota())),
         results,
         Arc::new(Preferences::for_user()),
+        Arc::new(GitHubReleases::default()),
         files,
     );
     Ok(())
