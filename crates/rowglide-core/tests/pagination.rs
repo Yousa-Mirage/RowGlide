@@ -250,3 +250,93 @@ fn wide_pages_past_sixteen_mebibytes_load() -> Result<(), Box<dyn std::error::Er
     assert_eq!(ids(&page.preview)?, (0..2500).collect::<Vec<_>>());
     Ok(())
 }
+
+/// IDs of the rows of the CSV or Parquet file `path` matching `filter`, in the order of
+/// `ORDER BY order` with ties by ID, read directly with DuckDB as the reference for
+/// paged Browse results.
+fn reference_ids(
+    conn: &Connection,
+    path: &std::path::Path,
+    order: &str,
+    filter: &str,
+) -> Result<Vec<i64>, Box<dyn std::error::Error>> {
+    let reader = if path.extension().is_some_and(|extension| extension == "csv") {
+        "read_csv"
+    } else {
+        "read_parquet"
+    };
+    let mut statement = conn.prepare(&format!(
+        "SELECT id FROM {reader}(?) WHERE {filter} ORDER BY {order}, id"
+    ))?;
+    let ids = statement
+        .query_map([path.to_string_lossy().as_ref()], |row| {
+            row.get::<_, i64>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ids)
+}
+
+/// Sorted pages after the first start from the previous page's boundary rather than a
+/// large OFFSET. Whatever the order pages are visited in (forward, back, jumps to
+/// arbitrary offsets), every page matches the same slice of a full sort, for CSV
+/// (scan-order ties) and Parquet (file-position ties), ascending and descending, with
+/// duplicate keys, NULLs, NaN, text and timestamp keys, and with a filter.
+#[test]
+fn sorted_pages_after_anchors_match_a_full_sort() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let conn = Connection::open_in_memory()?;
+    let rows = "SELECT i AS id, \
+        CASE WHEN i % 7 = 0 THEN NULL ELSE i % 13 END AS small, \
+        CASE WHEN i % 11 = 0 THEN 'nan'::DOUBLE WHEN i % 5 = 0 THEN NULL ELSE (i % 17) / 4.0 END AS ratio, \
+        'name ' || (i % 29) AS name, \
+        TIMESTAMP '2024-01-01' + INTERVAL (i % 23) HOUR AS at \
+        FROM range(3000) t(i)";
+    for format in ["CSV", "PARQUET"] {
+        let path = temp.path().join(format!("keys.{}", format.to_lowercase()));
+        conn.execute(
+            &format!("COPY ({rows}) TO ? (FORMAT {format})"),
+            [path.to_string_lossy().as_ref()],
+        )?;
+        let backend = DuckDbBackend::default();
+        let source = backend.open(&path, Cancellation::default())?;
+        for (column, name, descending, search, filter) in [
+            (1, "small", false, "", "true"),
+            (1, "small", true, "name 1", "name LIKE '%name 1%'"),
+            (2, "ratio", false, "", "true"),
+            (3, "name", true, "", "true"),
+            (4, "at", false, "name 1", "name LIKE '%name 1%'"),
+        ] {
+            let query = BrowseQuery {
+                source: source.id,
+                schema_revision: source.schema_revision,
+                search: search.into(),
+                sort: Some(Sort { column, descending }),
+                ..BrowseQuery::default()
+            };
+            let direction = if descending { "DESC" } else { "ASC" };
+            let expected = reference_ids(
+                &conn,
+                &path,
+                &format!("\"{name}\" {direction} NULLS LAST"),
+                filter,
+            )?;
+            let context = format!("{format} {name} {direction} {search:?}");
+            assert_eq!(sorted_ids(&backend, &query, 700)?, expected, "{context}");
+            // Back one page, then jumps landing between and before anchors.
+            for (limit, offset) in [(700, 1400), (300, 1505), (500, 123), (700, 2100)] {
+                let page = BrowsePage::new(limit, offset)?.load(
+                    &backend,
+                    query.clone(),
+                    &Cancellation::default(),
+                )?;
+                let end = (offset + limit).min(expected.len());
+                assert_eq!(
+                    ids(&page.preview)?,
+                    expected.get(offset..end).unwrap_or_default(),
+                    "{context} offset {offset}"
+                );
+            }
+        }
+    }
+    Ok(())
+}

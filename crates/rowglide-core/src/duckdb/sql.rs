@@ -33,10 +33,11 @@ pub(super) enum TieBreak {
 
 /// Relation that Browse reads, paired with the tie-break it supports.
 pub(super) struct BrowseSource {
-    /// `SELECT … FROM …` producing exactly the registered columns; filters, ordering and
-    /// paging are appended to it.
-    pub(super) relation: String,
-    /// Ordering among equal sort keys; must be valid for `relation`.
+    /// Select list producing exactly the registered columns: `*` or quoted names.
+    pub(super) columns: String,
+    /// What the select list reads: the `current_file` view or a reader call.
+    pub(super) from: String,
+    /// Ordering among equal sort keys; must be valid for `from`.
     pub(super) tie_break: TieBreak,
 }
 
@@ -44,25 +45,74 @@ impl BrowseSource {
     /// Read the registered `current_file` view, which hides reader virtual columns.
     pub(super) fn view() -> Self {
         Self {
-            relation: "SELECT * FROM current_file".into(),
+            columns: "*".into(),
+            from: "current_file".into(),
             tie_break: TieBreak::ScanOrder,
         }
     }
 }
 
+/// Names of the tie-break columns a sorted Browse page appends after the registered
+/// columns, so the page's first and last rows can become anchors; `TieBreak::ScanOrder`
+/// uses only the first. Stripped before rows reach the caller. A source with a column of
+/// either name (in any letter case) pages without them.
+pub(super) const TIE_COLUMNS: [&str; 2] = ["__rowglide_tie_0", "__rowglide_tie_1"];
+
+/// Position of one row in a sorted, filtered Browse view, from an earlier page.
+///
+/// Rows after it in the view's order are exactly those with a later sort key, or a NULL
+/// key when the anchor's is not NULL (NULLs sort last), or an equal key and a later
+/// tie-break. Valid only for the same source revision, search, filters and sort.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Anchor {
+    /// The row's sort key, bound as a parameter whose type DuckDB takes from the sort
+    /// column; `Value::Null` for a NULL key.
+    pub(super) key: Value,
+    /// The row's tie-break values: file index and row number for
+    /// `TieBreak::FilePosition`, the scan-order row number for `TieBreak::ScanOrder`.
+    pub(super) tie: Vec<i64>,
+}
+
+/// Start of a sorted Browse page relative to a known anchor, replacing a large OFFSET.
+pub(super) struct Seek<'a> {
+    /// A row at or before the page's first row in the view's order.
+    pub(super) anchor: &'a Anchor,
+    /// Whether the anchor row itself is read (it is the page's first row) rather than
+    /// only the rows after it.
+    pub(super) inclusive: bool,
+    /// Rows from where reading starts to the page's first row, skipped with OFFSET.
+    pub(super) skip: usize,
+}
+
+/// A statement to run with its bind values.
+pub(super) struct Statement {
+    /// SQL text containing only quoted identifiers and `?` placeholders for values.
+    pub(super) sql: String,
+    /// Values for the placeholders, in order.
+    pub(super) params: Vec<Value>,
+    /// Trailing tie-break columns (see `TIE_COLUMNS`) the result carries after the
+    /// registered columns; 0 when none.
+    pub(super) ties: usize,
+}
+
 /// Build SQL and ordered bind values for a Browse or explicit SQL request.
 ///
-/// Browse requests go through `browse` over `source`; SQL text is validated by
-/// `validate_sql` and executed without bind values against `current_file`. Returns
-/// the errors of whichever path applies.
+/// Browse requests go through `browse` over `source`, starting after `seek` when
+/// given; SQL text is validated by `validate_sql` and executed without bind values
+/// against `current_file`. Returns the errors of whichever path applies.
 pub(super) fn build(
     query: &Query,
     schema: &Schema,
     source: &BrowseSource,
-) -> Result<(String, Vec<Value>), QueryError> {
+    seek: Option<Seek<'_>>,
+) -> Result<Statement, QueryError> {
     match query {
-        Query::Browse(query) => browse(query, schema, source),
-        Query::Sql(query) => Ok((validate_sql(&query.text)?, vec![])),
+        Query::Browse(query) => browse(query, schema, source, seek),
+        Query::Sql(query) => Ok(Statement {
+            sql: validate_sql(&query.text)?,
+            params: vec![],
+            ties: 0,
+        }),
     }
 }
 
@@ -153,49 +203,135 @@ fn changes_data(statement: &[&Token]) -> bool {
 /// Build a parameterized Browse statement over `source`.
 ///
 /// Applies typed filters, a source-schema sort whose equal keys keep source order via
-/// `source.tie_break`, then the requested Limit/Offset. Returns errors for invalid
-/// filters, missing sort columns or ranges outside signed 64-bit integers.
+/// `source.tie_break`, then the requested Limit/Offset. A sorted page also returns the
+/// tie-break columns (see `TIE_COLUMNS`) unless the schema uses their names, and with
+/// `seek` it reads only rows after the anchor (or from it, when inclusive) and skips
+/// `seek.skip` of them instead of
+/// `query.offset`, so DuckDB keeps a heap of one page rather than of every row before
+/// it. A seek whose tie-break does not fit the source is ignored. Returns errors for
+/// invalid filters, missing sort columns or ranges outside signed 64-bit integers.
 pub(super) fn browse(
     query: &BrowseQuery,
     schema: &Schema,
     source: &BrowseSource,
-) -> Result<(String, Vec<Value>), QueryError> {
-    let mut sql = source.relation.clone();
+    seek: Option<Seek<'_>>,
+) -> Result<Statement, QueryError> {
     let (conditions, mut params) = super::filter::predicates(query, schema)?;
-    if !conditions.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&conditions.join(" AND "));
+    let filtered = |sql: &mut String| {
+        if !conditions.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&conditions.join(" AND "));
+        }
+    };
+    let range = |value: usize| {
+        i64::try_from(value)
+            .map(Value::BigInt)
+            .map_err(|_| QueryError::from(crate::RequestError::InvalidRange))
+    };
+    let Some(sort) = query.sort else {
+        let mut sql = format!("SELECT {} FROM {}", source.columns, source.from);
+        filtered(&mut sql);
+        if let Some(limit) = query.limit {
+            sql.push_str(" LIMIT ?");
+            params.push(range(limit)?);
+        }
+        sql.push_str(" OFFSET ?");
+        params.push(range(query.offset)?);
+        return Ok(Statement {
+            sql,
+            params,
+            ties: 0,
+        });
+    };
+    let field = schema
+        .fields()
+        .get(sort.column)
+        .ok_or_else(|| QueryError::from(crate::RequestError::SortColumnMissing))?;
+    let key = identifier(field.name());
+    let direction = if sort.descending { "DESC" } else { "ASC" };
+    let ties = schema.fields().iter().all(|field| {
+        TIE_COLUMNS
+            .iter()
+            .all(|name| !field.name().eq_ignore_ascii_case(name))
+    });
+    let tie_names = TIE_COLUMNS.map(identifier);
+    let tie_count = match source.tie_break {
+        TieBreak::FilePosition => 2,
+        TieBreak::ScanOrder => 1,
+    };
+    let seek = seek.filter(|seek| ties && seek.anchor.tie.len() == tie_count);
+    let mut sql = match (source.tie_break, ties) {
+        (TieBreak::FilePosition, true) => format!(
+            "SELECT {}, file_index AS {}, file_row_number AS {} FROM {}",
+            source.columns, tie_names[0], tie_names[1], source.from
+        ),
+        (TieBreak::ScanOrder, true) => {
+            let mut inner = format!(
+                "SELECT {}, row_number() OVER () AS {} FROM {}",
+                source.columns, tie_names[0], source.from
+            );
+            filtered(&mut inner);
+            format!("SELECT * FROM ({inner})")
+        }
+        (_, false) => format!("SELECT {} FROM {}", source.columns, source.from),
+    };
+    let mut predicates = Vec::new();
+    if source.tie_break == TieBreak::FilePosition || !ties {
+        predicates.extend(conditions.iter().cloned());
     }
-    if let Some(sort) = query.sort {
-        let field = schema
-            .fields()
-            .get(sort.column)
-            .ok_or_else(|| QueryError::from(crate::RequestError::SortColumnMissing))?;
-        // Preserve source order among equal values across independent pages.
-        let tie_break = match source.tie_break {
-            TieBreak::FilePosition => "file_index, file_row_number",
-            TieBreak::ScanOrder => "row_number() OVER ()",
+    if let Some(seek) = &seek {
+        let from = if seek.inclusive { ">=" } else { ">" };
+        let after_tie = match source.tie_break {
+            TieBreak::FilePosition => {
+                format!("(file_index > ? OR (file_index = ? AND file_row_number {from} ?))")
+            }
+            TieBreak::ScanOrder => format!("{} {from} ?", tie_names[0]),
         };
-        sql.push_str(&format!(
-            " ORDER BY {} {} NULLS LAST, {tie_break}",
-            identifier(field.name()),
-            if sort.descending { "DESC" } else { "ASC" }
-        ));
+        let tie_params = match source.tie_break {
+            TieBreak::FilePosition => vec![
+                Value::BigInt(seek.anchor.tie[0]),
+                Value::BigInt(seek.anchor.tie[0]),
+                Value::BigInt(seek.anchor.tie[1]),
+            ],
+            TieBreak::ScanOrder => vec![Value::BigInt(seek.anchor.tie[0])],
+        };
+        if seek.anchor.key == Value::Null {
+            predicates.push(format!("({key} IS NULL AND {after_tie})"));
+        } else {
+            let later = if sort.descending { "<" } else { ">" };
+            predicates.push(format!(
+                "({key} {later} ? OR {key} IS NULL OR ({key} = ? AND {after_tie}))"
+            ));
+            params.push(seek.anchor.key.clone());
+            params.push(seek.anchor.key.clone());
+        }
+        params.extend(tie_params);
     }
+    if !predicates.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&predicates.join(" AND "));
+    }
+    // Preserve source order among equal values across independent pages.
+    let tie_break = match (source.tie_break, ties) {
+        (TieBreak::FilePosition, _) => "file_index, file_row_number".to_owned(),
+        (TieBreak::ScanOrder, true) => tie_names[0].clone(),
+        (TieBreak::ScanOrder, false) => "row_number() OVER ()".to_owned(),
+    };
+    sql.push_str(&format!(
+        " ORDER BY {key} {direction} NULLS LAST, {tie_break}"
+    ));
     // Honor the requested range after filtering and global sorting.
     if let Some(limit) = query.limit {
         sql.push_str(" LIMIT ?");
-        params
-            .push(Value::BigInt(i64::try_from(limit).map_err(|_| {
-                QueryError::from(crate::RequestError::InvalidRange)
-            })?));
+        params.push(range(limit)?);
     }
     sql.push_str(" OFFSET ?");
-    params
-        .push(Value::BigInt(i64::try_from(query.offset).map_err(
-            |_| QueryError::from(crate::RequestError::InvalidRange),
-        )?));
-    Ok((sql, params))
+    params.push(range(seek.as_ref().map_or(query.offset, |seek| seek.skip))?);
+    Ok(Statement {
+        sql,
+        params,
+        ties: if ties { tie_count } else { 0 },
+    })
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 //! Local-file registry and resource-limited DuckDB connections.
 
 use super::{
+    anchors::Anchors,
     database::{Database, EngineLimits},
     freshness::SourceStamp,
     parquet,
@@ -206,16 +207,13 @@ impl FileSource {
             return sql::BrowseSource::view();
         }
         sql::BrowseSource {
-            relation: format!(
-                "SELECT {} FROM {}",
-                projection(self.columns.as_deref()),
-                reader(
-                    &self.target,
-                    self.info.format,
-                    self.typing(),
-                    self.ragged(),
-                    self.lines()
-                )
+            columns: projection(self.columns.as_deref()),
+            from: reader(
+                &self.target,
+                self.info.format,
+                self.typing(),
+                self.ragged(),
+                self.lines(),
             ),
             tie_break: sql::TieBreak::FilePosition,
         }
@@ -342,6 +340,9 @@ pub struct DuckDbBackend {
     gate: Arc<Gate>,
     /// Lazily opened shared database; query workers keep it alive while they run.
     database: Arc<Database>,
+    /// Sorted Browse page boundaries that let later pages skip ahead without a large
+    /// OFFSET; shared with query workers, which record and use them.
+    anchors: Arc<Anchors>,
     /// Temporary disk budget charged by the UTF-8 copies of text files in other
     /// encodings; shared with the application's SQL result store.
     disk: DiskQuota,
@@ -357,6 +358,7 @@ impl DuckDbBackend {
             files: Mutex::new(Vec::new()),
             gate: Arc::new(Gate::default()),
             database: Arc::new(Database::new(limits)),
+            anchors: Arc::new(Anchors::default()),
             disk,
         }
     }
@@ -1400,6 +1402,7 @@ impl Backend for DuckDbBackend {
             cancel,
             self.gate.clone(),
             self.database.clone(),
+            self.anchors.clone(),
         )
     }
 }

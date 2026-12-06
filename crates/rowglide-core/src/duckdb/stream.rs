@@ -1,6 +1,7 @@
 //! Bounded Arrow transport; cursor ownership controls worker lifetime.
 
 use super::{
+    anchors::{self, Anchors},
     database::Database,
     engine::{self, FileSource},
     reader, sql,
@@ -181,6 +182,7 @@ pub(super) fn start(
     cancel: Cancellation,
     gate: Arc<engine::Gate>,
     database: Arc<Database>,
+    anchors: Arc<Anchors>,
 ) -> Result<Box<dyn BatchCursor>, QueryError> {
     let (sender, receiver) = async_channel::bounded(1);
     let token = cancel.clone();
@@ -189,7 +191,12 @@ pub(super) fn start(
     let worker = thread::Builder::new()
         .name("duckdb-query".into())
         .spawn(move || {
-            if let Err(error) = produce(file, query, token.clone(), gate, &database, &sender) {
+            let work = Work {
+                gate,
+                database: &database,
+                anchors: &anchors,
+            };
+            if let Err(error) = produce(file, query, token.clone(), work, &sender) {
                 let error = if token.check().is_err() {
                     QueryError::Cancelled
                 } else {
@@ -217,6 +224,16 @@ pub(super) fn start(
     }
 }
 
+/// Shared backend state one query worker uses.
+struct Work<'a> {
+    /// Engine admission shared by every operation of the backend.
+    gate: Arc<engine::Gate>,
+    /// Shared database the worker opens its session in.
+    database: &'a Database,
+    /// Sorted Browse page boundaries, read to start the page and updated after it.
+    anchors: &'a Anchors,
+}
+
 /// Run one DuckDB query under the engine gate and send its Arrow result stream.
 ///
 /// Owns its database session and interrupt monitor for the entire stream. Sends schema
@@ -224,14 +241,23 @@ pub(super) fn start(
 /// budgets) and sends End only on successful exhaustion. A disconnected batch receiver stops production;
 /// other failures are returned to `start` for error delivery. Bounded sends may
 /// block until the consumer advances or drops its cursor.
+///
+/// A sorted Browse page starts from the nearest anchor at or before its first row when
+/// one is known (see `Anchors`), and its result carries tie-break columns, which are
+/// removed from the schema and every batch here; once the page completes, its first
+/// and last rows become anchors. Cancelled, failed or abandoned pages record nothing.
 fn produce(
     file: FileSource,
     query: Query,
     cancel: Cancellation,
-    gate: Arc<engine::Gate>,
-    database: &Database,
+    work: Work<'_>,
     sender: &Sender<Message>,
 ) -> Result<(), QueryError> {
+    let Work {
+        gate,
+        database,
+        anchors,
+    } = work;
     // SQL streams use the SQL lane so they can never hold every engine slot.
     let work = match query {
         Query::Sql(_) => engine::Work::Sql,
@@ -250,16 +276,69 @@ fn produce(
         file.json,
         file.columns.as_deref(),
     )?;
-    let (sql, params) = sql::build(&query, &file.info.schema, &file.browse_source())?;
+    let browse = match &query {
+        Query::Browse(browse) => Some(browse),
+        Query::Sql(_) => None,
+    };
+    let start = browse.and_then(|browse| anchors.nearest(browse));
+    let seek = start.as_ref().map(|(position, anchor)| {
+        // The anchor is at or before the page's first row, so nothing underflows.
+        let offset = browse.map_or(*position, |browse| browse.offset);
+        sql::Seek {
+            anchor,
+            inclusive: *position == offset,
+            skip: offset.saturating_sub(position + 1),
+        }
+    });
+    let statement = sql::build(&query, &file.info.schema, &file.browse_source(), seek)?;
     cancel.check()?;
-    let mut statement = conn.prepare(&sql)?;
-    let batches = statement.stream_arrow(params_from_iter(params.iter()))?;
-    send(sender, Message::Schema(batches.get_schema()), &cancel)?;
+    let mut prepared = conn.prepare(&statement.sql)?;
+    let batches = prepared.stream_arrow(params_from_iter(statement.params.iter()))?;
+    let schema = batches.get_schema();
+    let keep = schema.fields().len().saturating_sub(statement.ties);
+    let indices = (0..keep).collect::<Vec<_>>();
+    let schema = if statement.ties > 0 {
+        Arc::new(schema.project(&indices)?)
+    } else {
+        schema
+    };
+    send(sender, Message::Schema(schema), &cancel)?;
+    let sort = browse
+        .and_then(|browse| browse.sort)
+        .map(|sort| sort.column);
+    let (mut first, mut last, mut rows) = (None, None, 0_usize);
     for batch in batches {
         cancel.check()?;
-        send(sender, Message::Batch(batch?), &cancel)?;
+        let mut batch = batch?;
+        if statement.ties > 0 {
+            if let Some(key) = sort
+                && batch.num_rows() > 0
+            {
+                if first.is_none() {
+                    first = Some(anchors::anchor_at(&batch, key, statement.ties, 0));
+                }
+                last = Some(anchors::anchor_at(
+                    &batch,
+                    key,
+                    statement.ties,
+                    batch.num_rows() - 1,
+                ));
+            }
+            rows += batch.num_rows();
+            batch = batch.project(&indices)?;
+        }
+        send(sender, Message::Batch(batch), &cancel)?;
     }
     file.ensure_current()?;
+    if let Some(browse) = browse {
+        let positions = [browse.offset, browse.offset + rows.saturating_sub(1)];
+        let found = positions
+            .into_iter()
+            .zip([first.flatten(), last.flatten()])
+            .filter_map(|(position, anchor)| Some((position, anchor?)))
+            .collect();
+        anchors.record(browse, found);
+    }
     send(sender, Message::End, &cancel)
 }
 

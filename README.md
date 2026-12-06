@@ -107,7 +107,9 @@ Browse shows one page at a time. **Limit** is the page size (default 1,000) and
 memory grows with Limit and row width.
 
 - **Sort**: right-click a column header. Sorting covers the whole file and returns
-  to the first page; ties keep the file order.
+  to the first page; ties keep the file order. Paging through a sorted view
+  continues from where the previous page ended, so the next page of a deep offset
+  is about as fast as the first page.
 - **Quick Search**: case-insensitive search across all text columns.
 - **Filters**: open **Filters (0)** to add conditions on top-level columns, joined
   with AND. Conditions are typed: text (contains, starts/ends with, equals, wildcard

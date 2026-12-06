@@ -3,6 +3,7 @@
 //! Engine details stay private to this module. Callers construct `DuckDbBackend`
 //! and execute operations through the shared `Backend` contract.
 
+mod anchors;
 mod database;
 mod engine;
 mod filter;
@@ -42,5 +43,6 @@ pub(crate) fn test_filter_sql(
     query: &crate::BrowseQuery,
     schema: &arrow_schema::Schema,
 ) -> Result<(String, Vec<duckdb::types::Value>), crate::QueryError> {
-    sql::browse(query, schema, &sql::BrowseSource::view())
+    let statement = sql::browse(query, schema, &sql::BrowseSource::view(), None)?;
+    Ok((statement.sql, statement.params))
 }
