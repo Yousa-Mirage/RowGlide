@@ -1,8 +1,10 @@
 /target/
+__pycache__/
 .DS_Store
 
 # dev documents
 dev.md
+docs/filters-plan.md
 
 # AGENTS
 CLAUDE.md

@@ -1,566 +1,298 @@
-# Rowglide
+<h1 align="center">
+  <img src="assets/logo/rowglide.svg" width="96" alt="Rowglide logo"><br>
+  Rowglide
+</h1>
 
-A native data browser built with Rust and [GPUI Kit](https://github.com/longbridge/gpui-kit).
+<p align="center">
+  A fast, native desktop viewer for Parquet, CSV/TSV and JSON Lines files.<br>
+  Built with Rust, <a href="https://github.com/longbridge/gpui-kit">GPUI Kit</a> and DuckDB.
+</p>
 
-## Welcome and recent files
+<p align="center">
+  <b>English</b> · <a href="README-zh.md">简体中文</a>
+</p>
 
-The empty workspace shows a welcome page with **Open files** and up to five
-recent files. Each row shows the file name and parent directory; click it to reopen
-through the normal background file-opening workflow. Closing the last tab returns
-to this page, and file drops work here too.
+---
 
-Successful opens move canonical paths to the front, removing duplicates. History
-persists in `rowglide/recent-files.json` under the platform's local user data
-directory. Only file paths are stored. Missing files remain listed and report the
-normal opening error when selected; failed opens do not enter the history.
-History I/O runs in the background and does not prevent opening files if it fails.
+## Features
 
-## External file changes
+- **Open data files instantly**: Parquet files and dataset folders (including Hive
+  partitions), CSV/TSV and JSON Lines, plain or gzip/zstd compressed.
+- **Browse whole files**: explicit pages with Limit/Offset, sorting, Quick Search
+  and typed filters that apply to the complete file, not just the visible rows.
+- **Query with SQL**: run read-only DuckDB SQL against `current_file`; results
+  stream in batch by batch, with no hidden row limit.
+- **Inspect nested values**: open lists, structs and maps in a side panel, and copy
+  any cell or selection as plain text or JSON at full precision.
+- **Stay responsive**: reading, sorting, filtering and copying run off the UI thread;
+  the table is virtualized and memory use is bounded.
+- **Feel at home**: light/dark themes, English and Chinese, interface zoom and full
+  keyboard navigation.
 
-One background task checks opened files every three seconds using file size and
-modification time (plus device/inode on Unix). No content hashing, filesystem
-watcher dependency or automatic data reload is involved.
+## Install
 
-Changed or inaccessible files get a **Changed** tab label and a persistent warning.
-Retained results remain viewable, active reads are cancelled when detected, and
-new queries require **Reload file**. Reload inspects the source in the background;
-failure keeps the old data and warning. Success refreshes schema/source metadata,
-resets to the first Browse page, clears old result sessions and preserves the SQL
-draft without executing it.
+Download the file for your platform from the
+[Releases](https://github.com/Yousa-Mirage/RowGlide/releases) page. Each release also
+includes `SHA256SUMS.txt`.
 
-The backend also checks freshness after engine admission and before successful
-query completion. These are best-effort checks, not snapshot isolation: metadata
-polling can miss edits that preserve observed attributes and cannot prevent an
-external writer from changing a file during a scan. Avoid querying files while
-another program is actively writing them.
+| Platform | File |
+| --- | --- |
+| macOS (Apple silicon) | `rowglide-aarch64-apple-darwin.dmg` |
+| macOS (Intel) | `rowglide-x86_64-apple-darwin.dmg` |
+| Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` |
+| Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` |
 
-## Download builds
-
-Tagged versions are published on the repository's **Releases** page with one
-file per platform and a `SHA256SUMS.txt` file.
-
-The **Build binaries** GitHub Actions workflow builds every pushed `v*` tag, which
-must match the workspace version in `Cargo.toml`. When all four builds succeed,
-it creates the GitHub Release for that tag, using the tag's section of
-`changelog.md` as release notes. It also supports **Actions → Build binaries →
-Run workflow**, which only produces workflow artifacts. Ordinary branch pushes do
-not trigger it.
-
-Workflow artifacts are retained for 30 days; each contains the platform file:
-
-| Platform | File | Contents |
-| --- | --- | --- |
-| Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` | `rowglide` executable |
-| Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` | the executable itself |
-| macOS Apple Silicon | `rowglide-aarch64-apple-darwin.dmg` | `RowGlide.app` |
-| macOS Intel | `rowglide-x86_64-apple-darwin.dmg` | `RowGlide.app` |
-
-A workflow artifact first needs its outer ZIP extracted. The Windows executable
-runs directly. On macOS, open the disk image and drag `RowGlide.app` onto the
-Applications link beside it; the image also holds the license, and the app
-carries `build-info.json` in `Contents/Resources`. The Linux archive retains
-executable permissions and includes the license, this README, and
-`build-info.json`. Build information identifies the source commit and
-tag/branch. Builds use stable Rust, `Cargo.lock`, and the release profile.
-
-These builds have no installers, developer signing or macOS notarization. The
-macOS app is ad-hoc signed, so Gatekeeper blocks its first launch: open it from
-**System Settings → Privacy & Security → Open Anyway**, or remove the download
-quarantine with `xattr -dr com.apple.quarantine /Applications/RowGlide.app`.
-Windows SmartScreen may warn about the unsigned executable. Linux builds
-target Ubuntu 24.04 and need compatible system libraries and graphics drivers;
-they are not self-contained AppImages. Windows may require the Microsoft Visual
-C++ Redistributable for x64. Cross-platform startup still needs manual validation.
-
-## Run
-
-```sh
-cargo run -p rowglide-app --bin rowglide
-```
+- **macOS**: open the disk image and drag `RowGlide.app` to Applications. The app is
+  not notarized, so allow the first launch in **System Settings → Privacy & Security
+  → Open Anyway**, or run
+  `xattr -dr com.apple.quarantine /Applications/RowGlide.app`.
+- **Windows**: run the executable directly. SmartScreen may warn about the unsigned
+  file, and the Microsoft Visual C++ Redistributable (x64) may be required.
+- **Linux**: extract the archive and run `rowglide`. Builds target Ubuntu 24.04 and
+  use the system's graphics drivers; they are not self-contained AppImages.
 
 ### Command line
 
-Pass files or Parquet dataset folders to open each one in its own tab:
-
 ```sh
 rowglide sales.parquet ../exports/orders.csv ~/data/events/
-rowglide -- -starts-with-a-hyphen.parquet
-cargo run -p rowglide-app --bin rowglide -- "data/example.parquet"
 ```
 
-- Several paths open together; duplicates reuse a tab and the last one that opens
-  successfully becomes active.
-- Relative paths start from the directory the command runs in, and a leading `~`
-  expands to the home directory, even when quoted.
-- A folder opens as one Parquet dataset, including Hive `key=value` partition
-  folders, exactly like **Open folder…**.
-- From a terminal, paths that do not exist are reported on stderr
-  (`rowglide: <path>: No such file or directory`) and skipped. If none of the paths
-  exist, the command exits with status 1 and no window opens; if only some are
-  missing, the rest open and the exit status is 1. Unsupported or unreadable data
-  is reported in the window.
-- Release builds started from a terminal on macOS and Linux continue in the
-  background, so the prompt returns immediately and closing the terminal leaves
-  the window open. Debug builds (`just dev`) stay in the foreground and keep their
-  logs.
-- With no paths, the usual empty window opens. `--help` and `--version` exit
-  without starting the GUI. Arguments must be valid UTF-8; invalid encoding is
-  reported without opening any files.
-- Each launch creates its own instance; files are not forwarded to an existing
-  window, and no file associations are registered.
+Every path opens in its own tab; a folder opens as one Parquet dataset. Relative
+paths and a leading `~` are resolved for you. Missing paths are reported in the
+terminal and skipped (exit status 1). Started from a terminal on macOS or Linux,
+Rowglide returns the prompt at once. Use `--` before a path that starts with `-`;
+`--help` and `--version` print without opening a window.
 
-Make the `rowglide` command available:
+To put `rowglide` on your `PATH`:
 
 ```sh
-# macOS: link the executable inside the installed app
+# macOS
 sudo ln -sf /Applications/RowGlide.app/Contents/MacOS/rowglide /usr/local/bin/rowglide
-# Linux: put the extracted executable on PATH
+# Linux
 install -m 755 rowglide ~/.local/bin/rowglide
 ```
 
-On Windows, rename the downloaded executable to `rowglide.exe` and put it in a
-folder on `PATH`; selecting it through **Open with** also passes a file path.
-Windows release builds use the GUI subsystem, so the prompt returns immediately
-but `--help`, `--version` and missing-path messages print nothing there; missing
-files are reported in the window instead. Debug builds keep the console.
+On Windows, rename the file to `rowglide.exe` and place it in a folder on `PATH`.
+The Windows build is a GUI program, so terminal messages are shown in the window
+instead.
 
-macOS development bundle (requires Rust and Xcode command-line tools):
+## Opening files
 
-```sh
-sh scripts/bundle-macos.sh
-open target/RowGlide.app
+| Format | Extensions |
+| --- | --- |
+| Parquet | `.parquet`, `.pq`, or a dataset folder |
+| CSV / TSV | `.csv`, `.tsv` |
+| JSON Lines | `.jsonl`, `.ndjson` |
+
+Text formats may also end in `.gz` or `.zst`. Open files with **File → Open files…**
+or **Open folder…**, by dropping them onto the window, from the five **recent files**
+on the welcome page, or from the command line. Each file gets its own tab with
+separate Browse and SQL sessions; opening a file that is already open switches to
+its tab.
+
+- **Parquet datasets**: a folder opens as one table. Shards are read in name order,
+  `key=value` folders become partition columns, and every shard must share the
+  first shard's columns and types (up to 10,000 shards). Delta and Iceberg tables
+  are not supported.
+- **Large Parquet files**: above 1 GiB, Rowglide first asks which top-level columns to
+  load and can remember the choice for that file.
+- **Row counts**: Parquet row counts come from the file footer and are shown as
+  **Source** in the status bar. Text files show no total until a query counts it.
+
+## Browsing
+
+Browse shows one page at a time. **Limit** is the page size (default 1,000) and
+**Offset** the zero-based first row; edit them and press **Apply**, or use
+**Previous / Next**. Rowglide never truncates a page you asked for, so a page's
+memory grows with Limit and row width.
+
+- **Sort**: right-click a column header. Sorting covers the whole file and returns
+  to the first page; ties keep the file order.
+- **Quick Search**: case-insensitive search across all text columns.
+- **Filters**: open **Filters (0)** to add conditions on top-level columns, joined
+  with AND. Conditions are typed: text (contains, starts/ends with, equals, wildcard
+  match), integers, decimals, floats, booleans, dates and timestamps (with a date
+  picker), and **is null / is not null**. Values are checked against the column
+  type before anything runs. Use SQL for OR conditions or nested fields.
+- **Columns**: hide columns from the header menu, select several with Shift or
+  Cmd/Ctrl, and restore them from the toolbar.
+
+**Reset** clears search and filters and returns to the first page. While a new page
+loads, the current one stays visible; a failed or cancelled request keeps it.
+
+## SQL
+
+Switch a tab to **SQL** and query `current_file`:
+
+```sql
+SELECT city, count(*) AS orders, sum(amount) AS total
+FROM current_file
+GROUP BY city
+ORDER BY total DESC;
 ```
 
-Use **Open files…** to select local Parquet files (`.parquet` or `.pq`), CSV/TSV
-files (`.csv`, `.tsv`) or JSON Lines files (`.jsonl`, `.ndjson`, one JSON value per
-line); text files may be gzip or zstd compressed (`.gz`, `.zst`). Files open
-in folder tabs with independent Browse and SQL sessions. Browse supports text
-Quick Search across text columns, typed Filters, scalar sorting, Limit and Offset. SQL supports a
-single SELECT/WITH query against `current_file`, including aggregates and joins.
-The status bar shows whole-process resident memory (RSS), sampled in the background
-once per second and displayed in MiB/GiB. An unavailable reading appears as `—`.
+- One read-only statement starting with `SELECT`, `WITH`, `FROM`, `VALUES`, `TABLE`,
+  `PIVOT`, `UNPIVOT`, `SUMMARIZE`, `DESCRIBE` or `SHOW`. It runs unchanged, so all
+  DuckDB syntax works. This is a viewer, not a sandbox for untrusted SQL.
+- **Cmd/Ctrl+Enter** runs the query. Results appear as batches arrive; scrolling
+  never re-runs the query. Cancelled or failed queries keep the rows received so
+  far, marked **Partial result**.
+- The editor completes keywords, DuckDB functions and column names
+  (**Tab** or **Cmd/Ctrl+Space**).
+- **Help → SQL quick reference** lists searchable, copyable examples.
 
-## JSON Lines
+## Inspecting and copying
 
-JSON Lines files are read with DuckDB's JSON reader, like CSV: text in another
-encoding is converted to UTF-8 first, the row count is unknown until a query counts
-it, and column types are inferred when the file opens — from every line for files up
-to 16 MiB (4 MiB compressed), otherwise from the first 20,480 lines. Objects become
-STRUCT columns and arrays LIST columns, which open in the nested-value inspector;
-a column whose values mix kinds (numbers and strings, say) is read as JSON text.
-Lines that are not objects are read into a single `json` column.
+Double-click a cell, or press **Enter**, to open it in the inspector. Long text is
+shown in full, and nested values open as a tree: the value and its direct children
+start expanded, so a list of objects shows each object's fields.
 
-A broken line reports its line number. When a value further in a large file does
-not fit the inferred type, Rowglide offers to infer the types from every line
-instead; this reads the whole file on every query. Keys that first appear after the
-sampled lines are not added as columns: open such files through SQL with
-`read_json` options, or keep them small enough to be inferred in full.
+Right-click a cell or an inspector node for **Copy value** or **Copy as JSON**. Copies
+use the original value, never the truncated display: full strings, full numeric
+precision, `null` for nulls, hex for binary data, and maps as a list of
+`{"key": …, "value": …}` entries. Drag or Shift-click to select a range, which copies as a tab-separated table
+with headers or as a JSON object of column arrays. Copies are limited to 16 MiB.
 
-## Browse filters
+## Text files (CSV, TSV, JSON Lines)
 
-Click **Filters (0)** to expand the condition editor. Choose a source column,
-operator and value, then **Apply**. Top-level scalar conditions are joined
-with AND and evaluated across the complete source before sorting and pagination.
-SQL remains independent of all Browse controls.
+- **Types**: inferred when the file opens, from every row for files up to 16 MiB
+  (4 MiB compressed) and from the first 20,480 rows otherwise. If a later value does
+  not fit, Rowglide offers to fix it: CSV turns the affected columns into text; JSON
+  Lines infers types from every line.
+- **Encoding**: detected automatically. Non-UTF-8 files such as GBK are converted to
+  a temporary UTF-8 copy; the original file is never changed.
+- **Irregular rows**: rows with fewer fields than the header are padded with NULL,
+  and fields beyond the header are dropped; Rowglide tells you when it does either.
+  Lines longer than DuckDB's default limit are accepted up to 1 GiB.
+- **JSON Lines**: objects become structs and arrays become lists; columns that mix
+  kinds of values are read as JSON text. Keys that first appear after the sampled
+  lines are not added as columns. Errors name the line where reading failed.
 
-- Text supports literal, case-insensitive contains / starts with / ends with, and
-  case-sensitive equality / inequality. Choose **matches wildcard** for case-sensitive whole-value SQL LIKE matching.
-  `%` matches any sequence (including empty) and `_` matches one character.
-  For example, `A_%` matches `Ada` and `A张`.
-- Signed and unsigned integers retain their full ranges. Decimals are validated
-  against the source precision and scale without floating-point conversion.
-  Float literals must be finite; boolean values use a Yes/No selector.
-- Dates use `YYYY-MM-DD`. Timestamps use `YYYY-MM-DDTHH:mm:ss[.fraction]`;
-  zoned columns require `Z` or an explicit offset and normalize to UTC. Zoned
-  precision is at most microseconds; unzoned nanosecond timestamps remain exact.
-- **is null** differs from **equals ""**. Ordinary comparisons, including `!=`,
-  exclude NULL. Use SQL for OR groups, nested fields, Float16, decimals beyond
-  38 digits or negative decimal scales, and other unsupported source types.
-- **Quick Search** searches all text columns, trims outer whitespace on Apply,
-  and is disabled when the source has no text columns. Condition text preserves
-  whitespace and empty strings. Dictionary columns follow their decoded type.
+## File info
 
-Each file preserves its own drafts and panel state. **Clear filters** clears only
-condition drafts; **Cancel** restores all Browse drafts from the last successful
-query. **Reset** clears predicates and restores the default first page. Changing
-predicates resets Offset to zero; changing only Limit/Offset honors the entered
-range. Sorting keeps applied predicates and returns to the first page.
+**File info** opens a side panel for Parquet files and datasets. **Overview** shows the
+row count, size, writer and shards; **Schema** lists every column with its type,
+Parquet physical type and nullability, including nested fields.
 
-Unapplied edits disable page navigation. A replacement page becomes visible only
-after successful completion; validation errors, query failures and cancellation
-keep the last successful page. Edits made while a request runs survive completion.
-The applied summary and filter count describe the displayed result, without an
-extra COUNT query. **Cmd/Ctrl+F** opens Filters and focuses Quick Search when available.
-Reloading a changed file clears filters tied to the old source schema.
+## When a file changes
 
-## Theme
+Rowglide checks open files every three seconds by size and modification time. A
+changed file's tab is marked **Changed**: loaded data stays visible, running reads
+stop, and new queries wait until you press **Reload file**. This is a best-effort
+check, so avoid opening files that another program is still writing.
 
-Rowglide follows the operating system's light or dark appearance by default. The
-Theme menu also provides Light and Dark overrides; the selected policy is saved
-in the user's configuration directory and restored on the next launch. System
-appearance changes update the open window while Follow System is active.
-App-owned surfaces and GPUI Kit controls use the same active semantic theme.
+## Appearance
 
-## Zoom
+- **Theme**: follows the system by default; choose Light or Dark from the Theme menu.
+- **Language**: English or Chinese, from the Theme menu; the default follows the
+  system.
+- **Zoom**: the View menu scales the whole interface from 50% to 200% and lists
+  common levels. Tab labels stop growing at 125%.
 
-The View menu scales the whole interface — text, controls, tables and panels — from
-50% to 200% (Zoom In, Zoom Out, Actual Size), or jumps straight to a common level
-(75%, 90%, 100%, 110%, 125%, 150%, 175% or 200%, with the current one checked); the
-current level is shown at the top of the menu and saved for the next launch. Panel widths, the SQL editor height and
-column widths keep their proportions when the level changes. File tabs and the File
-info section tabs have fixed heights in GPUI Kit, so their labels stop growing at
-125%. At large levels the toolbar wraps onto a second row.
+All three choices are saved for the next launch.
 
-## SQL quick reference
+## Keyboard shortcuts
 
-The Help menu opens a searchable SQL quick reference for read-only DuckDB
-exploration. It covers selection, filtering, grouping, sorting, safe casts,
-text cleanup, and nested Parquet values. Examples use the `current_file` table
-name and can be copied directly into the SQL editor.
+**Cmd** on macOS, **Ctrl** on Windows and Linux.
 
-## Copying cells
+| Shortcut | Action |
+| --- | --- |
+| Cmd/Ctrl+O | Open files |
+| Cmd/Ctrl+Shift+O | Open a folder |
+| Cmd/Ctrl+W | Close the current tab |
+| Cmd/Ctrl+F | Open Filters and focus Quick Search |
+| Cmd/Ctrl+Enter | Run SQL |
+| Cmd/Ctrl+C | Copy the selected cells |
+| Cmd/Ctrl+Shift+C | Copy the selected cells as JSON |
+| Cmd/Ctrl+= / Cmd/Ctrl+- | Zoom in / out |
+| Cmd/Ctrl+0 | Actual size |
+| Arrow keys | Move the cell selection |
+| Enter / Space | Open the selected cell in the inspector |
+| Escape | Close a menu, then a panel, then the selection |
+| Tab / Shift+Tab | Move between controls |
 
-Right-click a table cell or an inspector node and choose **Copy value** or
-**Copy as JSON**. Copying uses the original Arrow value, including full strings
-and numeric precision; it never copies the truncated display summary.
+## Memory and disk
 
-- Value mode leaves scalar strings unquoted; JSON mode escapes and quotes them.
-- Lists become JSON arrays; structs become objects. Maps become arrays of
-  `{"key": ..., "value": ...}` pairs to preserve duplicate and non-string keys.
-- Dictionary values are decoded. Null becomes `null`; empty strings remain empty
-  in value mode and `""` in JSON mode.
-- Binary becomes reversible `0x` hexadecimal. Dates/times, durations, decimals
-  and nonfinite floats use Arrow text, quoted in JSON mode. Finite numbers retain
-  full precision; JSON consumers must support large integers to preserve them.
-- Unsupported types and duplicate struct field names produce an explicit error.
+| Resource | Default limit |
+| --- | --- |
+| DuckDB working memory | 3/4 of system RAM (at least 512 MiB) |
+| DuckDB spill to disk | 2 GB |
+| SQL results kept in memory, shared by all tabs | 1/4 of RAM, at most 4 GiB |
+| SQL results written to disk | 32 GiB |
 
-Serialization runs off the GUI thread, with a 16 MiB output limit and maximum
-nesting depth of 64. SQL cache misses await a dedicated batch reply, with a 30-second
-copy timeout. Menus retain the original target across tab/query changes. A new
-copy cancels the previous copy; closing the workspace cancels pending work.
-Failure leaves the clipboard unchanged. Copy progress and errors appear separately
-from query status; values are never silently truncated.
+When the result memory fills up, older SQL results move to temporary files, and when
+the disk budget runs out the query fails with a clear error instead of silently
+dropping rows. Browse pages are not counted in these budgets. The status bar shows
+the whole program's memory use.
 
-Browse uses explicit pages: **Limit** is the page size (default 1,000) and
-**Offset** is the zero-based start. **Previous / Next** replace the page and
-reset vertical scrolling. Apply edited controls before navigating; clearing
-Limit restores the default. Sorting starts at Offset 0. Pages belong to their
-file tabs and remain separate from SQL results.
-
-DuckDB streams typed Arrow batches through a one-batch channel. Browse requests
-one extra row to detect the next page without a COUNT scan. There is no hidden
-row-count ceiling: a 10,000-row Limit returns up to 10,000 matching rows. Pages
-and engine batches have no byte budget, so a page's memory grows with Limit and
-row width (a 1,000-row page of a 6,000-column table holds tens of MiB). The GUI
-presents each completed page. Sorting/filtering precede
-pagination; sorting ties use source order. Deep offsets can require rescanning,
-and files must remain unchanged for consistent navigation.
-
-SQL executes the submitted query without an added row limit; only its own
-LIMIT/OFFSET govern the result. Background workers continuously pull typed Arrow
-batches and publish retained rows incrementally. Small results stay in memory and
-create no result file. All tabs share a `ResultStore`: pressure first evicts
-reloadable batches, then incrementally spills least-recently-used results into
-private IPC files. Scrolling reads generated rows, without triggering query
-pagination; cache misses are loaded asynchronously.
-
-The application-wide SQL memory budget defaults to `min(4 GiB, total RAM / 4)`;
-unavailable RAM detection falls back to 512 MiB. The shared IPC disk budget is
-32 GiB. These are per-application-instance limits, separate from DuckDB execution
-memory and spill. The status bar continues to show only whole-process RSS.
-
-Optional startup overrides use positive integers in binary units:
-
-- `ROWGLIDE_MEMORY_LIMIT_MIB=4096`: retain up to 4 GiB across SQL results.
-- `ROWGLIDE_DISK_LIMIT_GIB=32`: allow up to 32 GiB of SQL IPC storage.
-
-Overrides can exceed automatic defaults; malformed or overflowing values fail
-startup explicitly. After spilling, newly produced batches go directly to disk;
-read-back caches retain at most 64 MiB per result (or one larger batch), subject
-to the shared budget. Memory-only batches remain protected until persisted.
-
-Each result has a 65,536-batch index ceiling. Shared byte budgets fail explicitly,
-never by successful truncation. Cancelled or failed queries retain committed rows
-marked **Partial result**. Transport, decoding, inspector references, Browse pages
-and engine allocations are additional to the retained-buffer budget. Releasing a
-result cancels its workers; file bytes, including partial writes, remain charged
-until background deletion succeeds. Failed cleanup retains its charge for the
-store lifetime.
-
-SQL result files and DuckDB spill directories live under the per-user cache
-directory, in `rowglide/temporary-v1`. Each resource holds an OS file lock for its
-entire lifetime. Startup recovery runs in the background and removes abandoned
-resources only after acquiring their locks; other running instances remain safe.
-A root lock coordinates creation and cleanup, including interrupted creation.
-Released resources are deleted in the background. Failed deletion is logged and
-can be retried at the next startup; an abrupt exit can leave files until then.
-
-Set `ROWGLIDE_CACHE_DIR` to choose a different cache location; Rowglide creates
-its `temporary-v1` subdirectory there. This is a dedicated scratch location, not
-a place to store source files. Recovery ignores unrelated names and symbolic links.
-Old unmarked files in the system temporary directory are not automatically deleted.
-
-Each query uses a temporary in-memory connection, at most four execution threads,
-a DuckDB memory limit of three quarters of the total RAM (at least 512 MiB; 2 GiB
-when RAM detection fails), and a private temporary spill directory capped at 2 GB. CSV/TSV
-files read with long lines use read buffers just above 1 GiB, so very large such
-files need a few GiB of engine memory. These engine limits are not process-wide
-memory guarantees. A shared gate
-serializes query engines. Cancellation interrupts DuckDB, and cursor drop joins
-the worker and releases its connection and spill directory.
-
-SQL is checked by tokens only: it must be exactly one statement that starts with a
-read keyword such as SELECT, WITH, FROM, PIVOT, SUMMARIZE or DESCRIBE, and is then
-run unchanged, so DuckDB-specific syntax works and DuckDB reports syntax errors.
-This is a local SQL viewer,
-not a sandbox for untrusted SQL. Extensions are bundled for Parquet; automatic
-extension downloading is disabled.
-
-The Rust DuckDB dependency is pinned to `1.20001.0` with bundled native code and
-Parquet support; Arrow uses version 60. Building requires a C++ toolchain and the
-first build takes longer. The deterministic mock backend remains available for
-tests but is no longer the application's default.
-
-## Workspace
-
-- `rowglide-app`: executable entry point; parses startup paths and selects and constructs the backend.
-- `rowglide-ui`: UI library; GPUI startup, window layout and interaction state.
-- `rowglide-core`: shared models, backend contracts, pagination and engine implementations.
-
-Dependencies flow from app to UI/core, and from UI to core. Core never depends
-on app or GUI crates. App injects a concrete backend and shared result store through
-`rowglide_ui::run(backend, results, files)`; UI consumes the shared contracts and
-opens startup paths through the same background flow as its file picker. Only app
-depends on argh, using `#[derive(FromArgs)]` with only the help feature enabled.
-
-## Code layout
-
-`rowglide-app/src/main.rs` is the executable composition root. `arguments.rs`
-parses startup paths without filesystem access, `launch.rs` resolves them against
-the current and home directories, reports missing paths in the terminal and moves
-terminal launches to the background, and `config.rs` validates cache budgets and
-environment overrides.
-
-`rowglide-core/src` groups the domain and backend responsibilities:
-
-- `lib.rs`: public exports for consumers.
-- `model.rs`: source metadata, query descriptions and retained Arrow results.
-- `backend.rs`: backend/cursor interfaces, cancellation and shared errors.
-- `recent.rs`: bounded recent-file history and atomic preference persistence.
-- `pagination.rs`: validated Browse ranges and bounded page collection.
-- `parquet.rs`: Parquet summary/detail contracts.
-- `session.rs`: cancellable, capacity-one query events and background cursor cleanup.
-- `result/`: shared memory-first result storage, incremental IPC spill and asynchronous rereads.
-- `temporary.rs`: leased scratch directories, background deletion and crash recovery.
-- `clipboard.rs`: bounded, cancellable Arrow value serialization.
-- `duckdb/`: private file registry, SQL construction, Arrow worker transport and Parquet details.
-- `mock.rs`: deterministic fixture backend and its behavior tests.
-
-`rowglide-ui/src` encapsulates the native presentation:
-
-- `lib.rs`: public `run` entry, GPUI initialization, theme and window creation.
-- `theme.rs`: system light/dark synchronization and window appearance observer.
-- `zoom.rs`: interface zoom levels, commands, shortcuts and persistence.
-- `workspace/mod.rs`: shared view state, event wiring, and main layout.
-- `workspace/controls.rs`: file tabs, browse toolbar, SQL editor, and status bar.
-- `workspace/query.rs`: query execution, cancellation, and session switching.
-- `workspace/sql.rs`: streamed SQL progress, cache notifications and terminal status.
-- `workspace/files.rs`: native file picker, startup paths and background schema inspection.
-- `workspace/welcome.rs`: welcome layout and asynchronous recent-file loading.
-- `workspace/freshness.rs`: lightweight source checks, persistent warnings and explicit reload.
-- `workspace/state.rs`: per-file browse/SQL state and bounded result cache.
-- `workspace/inspector.rs`: selected-cell panel and nested-value tree.
-- `workspace/file_info/`: Parquet detail panel and metadata table.
-- `clipboard.rs` and `workspace/clipboard.rs`: copy targets/menus and independent copy task.
-- `workspace/memory.rs` and `workspace/sizing.rs`: RSS sampling and first-batch column sizing.
-- `table.rs` and `table/sizing.rs`: virtualized table delegate and column measurement.
-- `cells.rs`: Arrow value summaries and nested-value access.
-- `i18n.rs`: system language selection and translation boundaries.
-
-Workspace owns shared GUI controls and the active task. Each `TabState` retains
-browse inputs, SQL drafts, mode, results and inspector state. Switching a tab or
-mode cancels pending work and restores its session. SQL mode disables browse
-filters and column sorting. Up to three inactive results are retained alongside
-the active result. Browse pages have no byte budget; SQL results use the per-result
-cache budgets above. These are not global process quotas. Eviction releases result
-buffers and temporary files while keeping inputs;
-use **Reload result** to rerun the last applied query. Column widths are saved
-independently for each tab's Browse and SQL session; scroll positions and editor
-undo history are not yet saved per tab.
-Table rendering and cell helpers remain independent of workspace coordination.
-
-Core uses `thiserror` for `QueryError`. Arrow, I/O, DuckDB and SQL parsing
-failures retain typed causes; cache I/O also keeps its storage context. Cancellation
-remains distinct from failure. UI status snapshots format errors for display.
-Workspace dependencies use `thiserror 2`, `dirs 7` and `sysinfo 0.40`. Older
-versions may coexist in Cargo.lock when required by upstream dependencies.
-
-## Checks
-
-Generate API and internal implementation documentation with:
+Override the SQL result limits with environment variables:
 
 ```sh
-cargo doc --workspace --no-deps --document-private-items
+ROWGLIDE_MEMORY_LIMIT_MIB=8192 ROWGLIDE_DISK_LIMIT_GIB=64 rowglide data.parquet
 ```
 
-The generated crate pages describe shared contracts, backend worker lifetimes,
-Browse page boundaries and per-tab UI state. Rust types and named functions,
-including private helpers, carry English documentation alongside their code.
+Temporary files live in `rowglide/temporary-v1` inside the user cache directory
+(set `ROWGLIDE_CACHE_DIR` to move it). They are removed in the background, and
+leftovers from a crash are cleaned up at the next launch.
+
+## Development
+
+### Build and run
+
+Requirements: Rust 1.99 or newer and a C++ toolchain (DuckDB is compiled from
+source, so the first build takes a while).
+
+```sh
+cargo run -p rowglide-app --bin rowglide            # debug build
+cargo build --release -p rowglide-app               # optimized build
+sh scripts/bundle-macos.sh && open target/RowGlide.app   # macOS app bundle
+```
+
+[`just`](https://github.com/casey/just) wraps the common tasks:
+
+| Command | Does |
+| --- | --- |
+| `just dev` / `just release` | Run a debug / release build |
+| `just test` | Run all tests |
+| `just lint` | Format the code, then run strict Clippy |
+| `just document` | Build the API documentation |
+| `just bundle-macos` | Build `target/RowGlide.app` |
+| `just icons` | Regenerate app icons from `assets/logo/rowglide.svg` |
+
+### Checks
+
+CI runs these checks on every push to `main`. `just lint` rewrites formatting, so
+use the commands below for a read-only check:
 
 ```sh
 cargo fmt --all -- --check
 cargo check --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
 ```
 
-Version management uses **jj**; each independent modification is its own change.
-Local development notes are intentionally not version-controlled.
+The workspace forbids `unsafe`, `unwrap()` and `expect()`, and every item carries
+English documentation.
 
+### Project layout
 
-## Just commands
+| Crate | Role |
+| --- | --- |
+| `rowglide-app` | Executable: command-line parsing, resource limits and startup |
+| `rowglide-ui` | GPUI interface: workspace, table, panels, menus and translations |
+| `rowglide-core` | Data models, the backend interface, the DuckDB engine and result storage |
 
-Run `just` to list the current recipes. `just dev` starts the application,
-`just release` runs the release build, `just test` runs `cargo test --all`,
-`just lint` (aliases `check` and `fmt`) formats the workspace and runs strict
-Clippy, `just document` (alias `doc`) builds public documentation, and
-`just bundle-macos` (alias `mac`) creates the local macOS bundle, and
-`just icons` regenerates `assets/icons/RowGlide.icns` and `assets/icons/rowglide.ico`
-from `assets/logo/rowglide.svg` (requires macOS, `rsvg-convert` and ImageMagick).
-The icons are committed, so builds and CI do not need these tools; the macOS
-bundle copies the `.icns`, and `build.rs` embeds the `.ico` in the Windows executable.
+Dependencies point one way: app → ui → core, and app → core. Core has no GUI
+dependency, and the UI talks to data only through core's `Backend` interface. Run
+`cargo doc --workspace --no-deps --document-private-items` for the internals.
 
-`just lint` rewrites formatting with `cargo fmt --all`; it is not a check-only
-target. For a non-mutating validation, use the cargo commands under
-[Checks](#checks). Workspace Clippy rules ban `unwrap()` and `expect()` in both
-application and test code.
+### Releases
 
-## Build configuration
-
-Rust 1.99 or newer is the current supported development baseline. Root Cargo.toml
-stores project information in `[workspace.metadata.project]`; these values are
-descriptive metadata, not automatically applied Cargo package fields.
-`[workspace.package]` contains only the version, edition, Rust version and publish
-settings actually inherited by the crates. Each crate also inherits strict
-workspace lints. Project code forbids
-unsafe code, unnecessary qualifications and unreachable public items.
-
-Build an optimized executable with `cargo build --release -p rowglide-app`. The
-release profile uses optimization level 3, Thin LTO, one codegen unit and strips
-debug information. Panic unwinding is retained.
+Pushing a tag `vX.Y.Z` that matches the workspace version builds all four platforms
+and publishes a GitHub Release, using the matching section of
+[changelog.md](changelog.md) as release notes.
 
 ## License
 
-Copyright 2026 Yousa-Mirage. Licensed under Apache-2.0; see [LICENSE](LICENSE).
-
-## Parquet inspection
-
-Opening a Parquet file reads its exact row count, file size and producer/version
-from the footer, alongside the Arrow schema. This does not run
-a data COUNT scan. Top-level Arrow columns and Parquet leaf columns are distinct.
-
-The backend exposes the original schema in bounded pages. Each page retains at
-most 100 records and 8 MiB of Arrow buffers. DuckDB may still parse the full
-footer internally.
-Overview information is captured at opening; detail requests read the current file.
-Files should remain unchanged while open.
-
-Use **File info** in the toolbar to open the right-side panel. **Overview** shows
-opening-time file facts; **Schema** loads detail pages only when selected. The
-status bar labels original file rows/columns as **Source**, separately
-from the current Browse range or SQL result.
-
-The panel uses a virtualized table with horizontal scrolling for wide details.
-File tabs retain their chosen panel section/page during the session, while only the
-active detail page is cached. Close/switch cancels old requests; errors offer **Retry**
-without replacing Browse/SQL results. The panel shares the right-hand area with the cell
-inspector: double-clicking a data cell opens the inspector. A single click only
-changes the table selection. The inspector opens a cell's value and its direct
-children, so a list of structs (such as a JSON array of objects) shows every struct's
-fields at once; lists, structs and maps nested inside those children start collapsed.
-Each node is one line: a disclosure arrow for nested values, the field name or list
-index in muted text, then the value (long text wraps, null is muted) or a muted item
-or field count. Vertical guide lines mark which parent a nested line belongs to.
-
-
-## Async coordination
-
-Core uses Tokio `sync` and `macros`, plus tokio-util's `CancellationToken`.
-UI futures continue to run on GPUI. No Tokio runtime is created: synchronization
-and `select!` are runtime-independent, while UI deadlines use GPUI timers.
-The existing synchronous backend workers use `futures-lite::block_on` as a bridge
-to these waits. Waiting threads park instead of repeatedly sleeping; blocking
-DuckDB, disk decoding and serialization remain outside the GUI thread.
-
-- **Independent result subscriptions:** `QueryResult::subscribe()` returns a
-  `ResultUpdates` observer. Each observer coalesces changes independently, including
-  cache-only changes after query completion. Subscribe before taking a snapshot.
-  Releasing the result wakes subscriptions with an explicit closed status.
-- **Awaited cache reads:** `row()` stays nonblocking for virtualized rendering.
-  `row_async()` returns a specific original batch through a `oneshot` reply; copying
-  no longer polls every 25 ms. Requests share a capacity-eight queue and duplicate
-  batch requests share one read. At most eight explicit waits per result may be
-  active; excess requests fail clearly. Replies retain their batch across eviction.
-  Read errors preserve their typed cause and finish all queued waiters.
-- **Cancellation:** `Cancellation::until_cancelled()` races an operation against
-  cancellation. Cancelling or dropping a copy wait releases its admission slot and
-  reply without cancelling the query. Generation cancellation leaves retained
-  partial results readable; result disposal cancels remaining read waits. Already
-  running synchronous disk decoding finishes at its normal cancellation boundaries.
-- **Engine admission:** a single FIFO `Semaphore` covers file inspection, metadata
-  and data queries. Cancelled requests leave the queue without opening a connection
-  or borrowing another query's interrupt handle. Synchronous backend workers remain
-  allocated while waiting; this change removes polling, not those workers.
-- **Transport and interruption:** bounded stream/session sends and cursor receives
-  wait for capacity/data or cancellation without timer polling. Explicit EOF/error
-  events and receiver-drop cleanup remain intact. The DuckDB monitor sleeps until
-  cancellation or disposal; after cancellation it repeats interrupts every 10 ms
-  until disposal to cover prepare/execute races.
-
-Result budgets, file leases and successful-delete accounting remain unchanged.
-Ordinary short metadata locks stay synchronous and are never held across `await`.
-If a future feature needs Tokio runtime services, app should own and inject that
-runtime; no runtime-dependent timeout or spawn API is used on GPUI tasks here.
-
-
-## Keyboard controls
-
-Use **Cmd** on macOS and **Ctrl** on Windows/Linux:
-
-| Shortcut | Action |
-| --- | --- |
-| Cmd/Ctrl+C | Copy the focused data grid's selected cell in full |
-| Cmd/Ctrl+Shift+C | Copy the selected cell as JSON |
-| Cmd/Ctrl+F | Focus the Browse filter without applying it; does not switch modes |
-| Cmd/Ctrl+Enter | Run the current SQL draft in SQL mode |
-| Cmd/Ctrl+W | Close the active file; the last tab leaves the empty window |
-| Cmd/Ctrl+= (or +) / Cmd/Ctrl+- | Zoom the interface in / out, also while typing |
-| Cmd/Ctrl+0 | Return to actual size (100%) |
-| Arrow keys | Move the main grid's cell selection without wrapping at edges |
-| Enter / Space | Open the selected grid cell in the inspector |
-| Escape | Dismiss a menu first, then one detail panel, then the grid selection |
-| Tab / Shift+Tab | Move between visible, enabled controls, including leaving the SQL editor |
-
-Input/editor text copying and arrow navigation remain native. The SQL editor keeps
-its own Find behavior. File tabs and File info sections each have one Tab stop;
-Left/Right and Home/End switch the active tab within that group. Closing a panel
-returns focus to the data grid. Nested inspector disclosure buttons support
-Enter/Space and expose their expanded state. Labels follow the application's language.
-
-The UI tests enable `gpui-kit/test-support` only as a development dependency and
-exercise real headless key and pointer dispatch. They cover focus traversal,
-clipboard serialization, tab closure, panel dismissal and accessible names. Native
-screen readers, OS IME/clipboard integration and visual focus-ring appearance still
-require platform testing.
-
-
-## Drag and drop files
-
-Drop one or more local files anywhere in the workspace content area, including the
-empty window, to open them. A border and hint mark the drop target while hovering;
-leaving the window does not open anything. Files use the same background opener as
-the picker and startup arguments: duplicate paths reuse existing tabs, supported
-types are validated by the backend, and directories are rejected without recursion.
-The last successful file becomes active. Failed files are reported in a dismissible
-notification even when other files in the same drop open successfully. A newer open
-request cancels pending inspection from the previous request.
+Copyright 2026 Yousa-Mirage. Licensed under the [Apache License 2.0](LICENSE).

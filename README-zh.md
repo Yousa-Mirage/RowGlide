@@ -1,0 +1,263 @@
+<h1 align="center">
+  <img src="assets/logo/rowglide.svg" width="96" alt="Rowglide logo"><br>
+  Rowglide
+</h1>
+
+<p align="center">
+  快速的原生桌面数据查看器，支持 Parquet、CSV/TSV 和 JSON Lines。<br>
+  基于 Rust、<a href="https://github.com/longbridge/gpui-kit">GPUI Kit</a> 与 DuckDB 构建。
+</p>
+
+<p align="center">
+  <a href="README.md">English</a> · <b>简体中文</b>
+</p>
+
+---
+
+## 功能
+
+- **即开即看**：支持 Parquet 文件和数据集文件夹（含 Hive 分区）、CSV/TSV 与 JSON Lines，
+  文本格式可为 gzip / zstd 压缩。
+- **浏览完整文件**：用 Limit / Offset 显式分页；排序、快捷搜索和类型化筛选作用于整个文件，
+  而不只是屏幕上的行。
+- **SQL 查询**：对 `current_file` 执行只读的 DuckDB SQL，结果逐批显示，不加隐藏的行数上限。
+- **查看嵌套值**：在侧边面板中展开列表、结构体和键值映射；任意单元格或选区都能以纯文本
+  或 JSON 完整精度复制。
+- **始终流畅**：读取、排序、筛选和复制都在后台进行；表格虚拟化渲染，内存占用有上限。
+- **用得顺手**：浅色 / 深色主题、中英文界面、界面缩放和完整的键盘操作。
+
+## 安装
+
+在 [Releases](https://github.com/Yousa-Mirage/RowGlide/releases) 页面下载对应平台的文件，
+每个版本都附带 `SHA256SUMS.txt` 校验文件。
+
+| 平台 | 文件 |
+| --- | --- |
+| macOS（Apple 芯片） | `rowglide-aarch64-apple-darwin.dmg` |
+| macOS（Intel） | `rowglide-x86_64-apple-darwin.dmg` |
+| Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` |
+| Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` |
+
+- **macOS**：打开磁盘映像，把 `RowGlide.app` 拖到「应用程序」。应用未经公证，首次启动需在
+  **系统设置 → 隐私与安全性 → 仍要打开** 中放行，或执行
+  `xattr -dr com.apple.quarantine /Applications/RowGlide.app`。
+- **Windows**：直接运行可执行文件。SmartScreen 可能提示未签名；部分系统需要安装
+  Microsoft Visual C++ Redistributable（x64）。
+- **Linux**：解压后运行 `rowglide`。构建面向 Ubuntu 24.04，使用系统图形驱动，不是自包含的
+  AppImage。
+
+### 命令行
+
+```sh
+rowglide sales.parquet ../exports/orders.csv ~/data/events/
+```
+
+每个路径在单独的标签页中打开，文件夹作为一个 Parquet 数据集打开。相对路径和开头的 `~`
+会自动解析。不存在的路径在终端报错并跳过（退出状态为 1）。在 macOS 或 Linux 终端中启动时，
+命令立即返回。以 `-` 开头的路径前请加 `--`；`--help` 和 `--version` 只打印信息，不打开窗口。
+
+把 `rowglide` 加入 `PATH`：
+
+```sh
+# macOS
+sudo ln -sf /Applications/RowGlide.app/Contents/MacOS/rowglide /usr/local/bin/rowglide
+# Linux
+install -m 755 rowglide ~/.local/bin/rowglide
+```
+
+Windows 上将文件重命名为 `rowglide.exe`，放到 `PATH` 中的目录即可。Windows 版本是图形程序，
+原本输出到终端的提示会显示在窗口中。
+
+## 打开文件
+
+| 格式 | 扩展名 |
+| --- | --- |
+| Parquet | `.parquet`、`.pq`，或数据集文件夹 |
+| CSV / TSV | `.csv`、`.tsv` |
+| JSON Lines | `.jsonl`、`.ndjson` |
+
+文本格式还可以带 `.gz` 或 `.zst` 后缀。可以通过 **文件 → 打开文件… / 打开文件夹…**、
+拖放到窗口、首页的五个**最近文件**或命令行打开。每个文件占一个标签页，各自保留 Browse 与
+SQL 会话；再次打开已打开的文件会直接切换到它的标签页。
+
+- **Parquet 数据集**：文件夹作为一张表打开。分片按名称顺序读取，`key=value` 目录成为分区列；
+  所有分片的列和类型必须与第一个分片一致（最多 10,000 个分片）。不支持 Delta 和 Iceberg 表。
+- **大型 Parquet 文件**：超过 1 GiB 时先选择要加载的顶层列，并可为该文件记住选择。
+- **行数**：Parquet 的行数读自文件 footer，在状态栏标为 **Source**。文本文件在查询统计之前
+  不显示总行数。
+
+## 浏览数据
+
+Browse 一次显示一页。**每页行数**（Limit，默认 1,000）是页面大小，**偏移量**（Offset）是
+从 0 开始的起始行；修改后点击 **应用**，或用 **上一页 / 下一页** 翻页。Rowglide 不会截断
+你请求的页面，因此一页的内存占用随行数和行宽增长。
+
+- **排序**：右键列名。排序覆盖整个文件并回到第一页，相同值保持文件中的原有顺序。
+- **快捷搜索**：在所有文本列中不区分大小写地搜索。
+- **筛选**：点击 **筛选（0）** 为顶层列添加条件，条件之间为 AND。条件按类型提供：文本
+  （包含、开头 / 结尾、等于、通配符匹配）、整数、小数、浮点数、布尔值、日期和时间戳
+  （带日历选择），以及 **为空值 / 非空值**。执行前会按列类型校验输入值。OR 条件或嵌套字段
+  请使用 SQL。
+- **列**：在列名菜单中隐藏列；按住 Shift 或 Cmd/Ctrl 可多选，并可在工具栏中恢复。
+
+**重置** 会清除搜索和筛选并回到第一页。新页面加载期间旧页面保持可见；请求失败或取消时
+也保留旧页面。
+
+## SQL
+
+把标签页切换到 **SQL**，查询 `current_file`：
+
+```sql
+SELECT city, count(*) AS orders, sum(amount) AS total
+FROM current_file
+GROUP BY city
+ORDER BY total DESC;
+```
+
+- 只接受一条以 `SELECT`、`WITH`、`FROM`、`VALUES`、`TABLE`、`PIVOT`、`UNPIVOT`、
+  `SUMMARIZE`、`DESCRIBE` 或 `SHOW` 开头的只读语句。语句原样执行，DuckDB 语法都可使用。
+  这是查看器，不是运行不可信 SQL 的沙箱。
+- **Cmd/Ctrl+Enter** 执行查询。结果随批次到达逐步显示，滚动不会重新执行查询。取消或失败的
+  查询保留已收到的行，并标记为**部分结果**。
+- 编辑器可补全关键字、DuckDB 函数和列名（**Tab** 或 **Cmd/Ctrl+Space**）。
+- **帮助 → SQL 速查** 提供可搜索、可复制的示例。
+
+## 查看与复制
+
+双击单元格或按 **Enter**，在侧边面板中查看。长文本完整显示，嵌套值以树形展开：值本身及其
+直接子项默认展开，因此对象列表会直接显示每个对象的字段。
+
+右键单元格或面板中的节点，选择 **复制值** 或 **复制为 JSON**。复制使用原始值而非截断的显示
+内容：完整字符串、完整数值精度、空值为 `null`、二进制为十六进制，键值映射为
+`{"key": …, "value": …}` 条目列表。拖动或 Shift 点击可选择区域，复制为带列名的制表符表格，
+或「列名 → 值数组」的 JSON 对象。单次复制上限为 16 MiB。
+
+## 文本文件（CSV、TSV、JSON Lines）
+
+- **类型**：打开时推断。16 MiB 以内（压缩文件 4 MiB）按全部行推断，更大的文件按前 20,480 行。
+  后面出现不符合类型的值时，Rowglide 会提供修复：CSV 将相关列改为文本，JSON Lines 改为按
+  全部行推断。
+- **编码**：自动检测。GBK 等非 UTF-8 文件会转换成临时的 UTF-8 副本读取，不会修改原文件。
+- **不规则行**：字段少于表头的行用 NULL 补齐，超出表头的字段被丢弃，两种情况都会提示。
+  超过 DuckDB 默认长度上限的行最长可放宽到 1 GiB。
+- **JSON Lines**：对象读为结构体，数组读为列表；混有多种取值的列按 JSON 文本读取。只在抽样
+  行之后才出现的键不会成为列。出错时会指出读取失败的行号。
+
+## 文件详情
+
+**文件详情** 为 Parquet 文件和数据集打开侧边面板。**概览** 显示行数、大小、写入程序和分片；
+**结构** 列出每一列的类型、Parquet 物理类型和可空性，包括嵌套字段。
+
+## 文件变更
+
+Rowglide 每三秒按大小和修改时间检查已打开的文件。文件变化后，标签页标为**已变更**：已加载的
+数据仍可查看，正在进行的读取会停止，新查询要等点击 **重新加载文件** 后才能执行。这只是尽力
+检查，请避免打开其他程序仍在写入的文件。
+
+## 外观
+
+- **主题**：默认跟随系统，可在「主题」菜单中选择浅色或深色。
+- **语言**：在「主题」菜单中切换 English 或中文，默认跟随系统。
+- **缩放**：「视图」菜单可将整个界面缩放到 50%–200%，并列出常用比例。标签页文字最大放大
+  到 125%。
+
+三项设置都会保存，下次启动时恢复。
+
+## 快捷键
+
+macOS 使用 **Cmd**，Windows 和 Linux 使用 **Ctrl**。
+
+| 快捷键 | 作用 |
+| --- | --- |
+| Cmd/Ctrl+O | 打开文件 |
+| Cmd/Ctrl+Shift+O | 打开文件夹 |
+| Cmd/Ctrl+W | 关闭当前标签页 |
+| Cmd/Ctrl+F | 打开筛选并聚焦快捷搜索 |
+| Cmd/Ctrl+Enter | 执行 SQL |
+| Cmd/Ctrl+C | 复制所选单元格 |
+| Cmd/Ctrl+Shift+C | 将所选单元格复制为 JSON |
+| Cmd/Ctrl+= / Cmd/Ctrl+- | 放大 / 缩小 |
+| Cmd/Ctrl+0 | 实际大小 |
+| 方向键 | 移动单元格选择 |
+| Enter / Space | 在侧边面板中查看所选单元格 |
+| Escape | 依次关闭菜单、面板和选择 |
+| Tab / Shift+Tab | 在控件间移动 |
+
+## 内存与磁盘
+
+| 资源 | 默认上限 |
+| --- | --- |
+| DuckDB 工作内存 | 系统内存的 3/4（至少 512 MiB） |
+| DuckDB 溢出到磁盘 | 2 GB |
+| SQL 结果内存（所有标签页共享） | 系统内存的 1/4，最多 4 GiB |
+| SQL 结果磁盘 | 32 GiB |
+
+结果内存用满时，较早的 SQL 结果会转存到临时文件；磁盘预算用尽时查询会明确报错，不会悄悄
+丢弃行。Browse 页面不计入这些预算。状态栏显示整个程序的内存占用。
+
+可用环境变量调整 SQL 结果上限：
+
+```sh
+ROWGLIDE_MEMORY_LIMIT_MIB=8192 ROWGLIDE_DISK_LIMIT_GIB=64 rowglide data.parquet
+```
+
+临时文件位于用户缓存目录下的 `rowglide/temporary-v1`（可用 `ROWGLIDE_CACHE_DIR` 更改位置），
+在后台删除；异常退出留下的文件会在下次启动时清理。
+
+## 开发
+
+### 构建与运行
+
+需要 Rust 1.99 及以上版本和 C++ 工具链（DuckDB 从源码编译，首次构建较慢）。
+
+```sh
+cargo run -p rowglide-app --bin rowglide            # 调试版本
+cargo build --release -p rowglide-app               # 优化版本
+sh scripts/bundle-macos.sh && open target/RowGlide.app   # macOS 应用包
+```
+
+常用任务可通过 [`just`](https://github.com/casey/just) 执行：
+
+| 命令 | 作用 |
+| --- | --- |
+| `just dev` / `just release` | 运行调试 / 发布版本 |
+| `just test` | 运行全部测试 |
+| `just lint` | 格式化代码并运行严格的 Clippy |
+| `just document` | 生成 API 文档 |
+| `just bundle-macos` | 构建 `target/RowGlide.app` |
+| `just icons` | 从 `assets/logo/rowglide.svg` 重新生成应用图标 |
+
+### 检查
+
+CI 在每次推送到 `main` 时运行这些检查。`just lint` 会改写格式，只读检查请用以下命令：
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items
+```
+
+工作区禁止 `unsafe`、`unwrap()` 和 `expect()`，所有代码项都有英文文档注释。
+
+### 项目结构
+
+| Crate | 职责 |
+| --- | --- |
+| `rowglide-app` | 可执行程序：命令行解析、资源上限与启动 |
+| `rowglide-ui` | GPUI 界面：工作区、表格、面板、菜单与翻译 |
+| `rowglide-core` | 数据模型、后端接口、DuckDB 引擎与结果存储 |
+
+依赖单向：app → ui → core，以及 app → core。core 不依赖任何 GUI，界面只通过 core 的
+`Backend` 接口访问数据。内部实现可运行
+`cargo doc --workspace --no-deps --document-private-items` 查看。
+
+### 发布
+
+推送与工作区版本一致的 `vX.Y.Z` 标签后，CI 会构建四个平台并发布 GitHub Release，发布说明取自
+[changelog.md](changelog.md) 中对应版本的章节。
+
+## 许可证
+
+Copyright 2026 Yousa-Mirage。基于 [Apache License 2.0](LICENSE) 授权。

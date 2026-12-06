@@ -117,7 +117,7 @@ def package(root: Path, target: str) -> Path:
     for the target. macOS ships a disk image holding the ad-hoc signed, unnotarized
     `RowGlide.app`, an Applications link for drag installation and the license.
     Linux ships a tar archive, which preserves executable permissions, with the
-    license, README and build information. Temporary staging is removed even after
+    license, the English and Chinese READMEs and build information. Temporary staging is removed even after
     failures. Returns the path of the written file.
     """
     windows = target.endswith("windows-msvc")
@@ -151,7 +151,8 @@ def package(root: Path, target: str) -> Path:
         destination = staging / executable
         shutil.copy2(binary, destination)
         destination.chmod(0o755)
-        shutil.copy2(root / "README.md", staging / "README.md")
+        for readme in ("README.md", "README-zh.md"):
+            shutil.copy2(root / readme, staging / readme)
         (staging / "build-info.json").write_text(build_info(version, target), encoding="utf-8")
         artifact = output / f"{name}.tar.gz"
         with tarfile.open(artifact, "w:gz") as stream:
