@@ -72,6 +72,6 @@ debug = 0
 
 [profile.release]
 opt-level = 3
-strip = "debuginfo"
-lto = "thin"
+strip = true
+lto = "fat"
 codegen-units = 1
