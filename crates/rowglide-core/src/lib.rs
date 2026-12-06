@@ -47,8 +47,8 @@ pub use recent::{RecentError, RecentFiles};
 
 mod update;
 pub use update::{
-    GitHubReleases, LATEST_RELEASE_URL, Release, ReleaseFeed, UpdateError, UpdateStatus, Version,
-    check_for_update,
+    Asset, GitHubReleases, LATEST_RELEASE_URL, Release, ReleaseFeed, StagedUpdate, Unsupported,
+    UpdateError, UpdateStatus, Version, check_for_update, cleanup_update_leftovers,
 };
 
 mod preferences;

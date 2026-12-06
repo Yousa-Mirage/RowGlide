@@ -14,6 +14,7 @@ mod launch;
 
 use rowglide_core::{
     DuckDbBackend, GitHubReleases, Preferences, QueryError, ResultStore, cleanup_temporary_storage,
+    cleanup_update_leftovers,
 };
 use std::sync::Arc;
 
@@ -82,6 +83,7 @@ fn main() -> Result<(), StartupError> {
             if let Err(error) = cleanup_temporary_storage() {
                 eprintln!("Cannot reclaim temporary cache: {error}");
             }
+            cleanup_update_leftovers();
         })
     {
         eprintln!("Cannot start temporary cache recovery: {error}");

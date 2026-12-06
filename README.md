@@ -200,14 +200,30 @@ All three choices are saved for the next launch.
 
 **Help → Check for Updates…** asks GitHub for the latest published release
 (prereleases are skipped) and compares it with the running version. If a newer one
-exists, RowGlide shows its notes and offers to open the release page; you download
-and install it yourself. Nothing is downloaded or replaced automatically.
+exists, RowGlide shows its notes and offers **Download and Install**:
+
+- The release file for your platform is downloaded next to the installed program,
+  with a progress dialog that can be cancelled or sent to the background.
+- The download must match the size and SHA-256 checksum GitHub publishes for the
+  release. This catches damaged or incomplete downloads. Releases are not signed, so
+  it cannot tell a release that was replaced on GitHub from a genuine one.
+- When the download is ready, **Restart Now** swaps in the new program and starts
+  it; otherwise it is installed when RowGlide quits. The old program is moved aside
+  and removed at the next start; if the swap fails, the old program is put back.
+
+What gets replaced is the `.exe` on Windows, the `rowglide` program on Linux and
+`RowGlide.app` on macOS. Its folder must be writable by you: an installation in a
+protected folder (such as `Program Files`) is offered the release page instead. On
+macOS, move RowGlide to Applications before updating; an app opened straight from
+the download location runs from a temporary read-only copy and cannot replace
+itself.
 
 **Help → Check for Updates at Startup** repeats the check each time RowGlide starts.
 It is off until you turn it on; the startup check stays quiet unless a newer release
-exists. The request goes to `api.github.com` with a generic user agent and no data
-about you or your files; it honors the `HTTPS_PROXY` / `NO_PROXY` environment
-variables and gives up after 10 seconds.
+exists, and nothing is downloaded until you choose to. Requests go to `api.github.com`
+and GitHub's download servers with a generic user agent and no data about you or your
+files; they use the system's proxy settings and the `HTTPS_PROXY` / `NO_PROXY`
+environment variables.
 
 ## Keyboard shortcuts
 

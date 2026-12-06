@@ -1143,12 +1143,83 @@ fn zoom_shortcuts_and_presets_set_level(cx: &mut TestAppContext) {
 }
 
 /// Release feed answering with a fixed outcome, so update checks never use the network.
+/// Its releases cannot be installed.
 struct FixedFeed(fn() -> Result<rowglide_core::Release, rowglide_core::UpdateError>);
 
 impl rowglide_core::ReleaseFeed for FixedFeed {
     /// Return the fixed outcome.
     fn latest(&self) -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
         (self.0)()
+    }
+
+    /// Refuse, as if the release had no file for this platform.
+    fn installable(&self, _: &rowglide_core::Release) -> Result<(), rowglide_core::UpdateError> {
+        Err(rowglide_core::UpdateError::NoPackage)
+    }
+
+    /// Refuse, as if the release had no file for this platform.
+    fn stage(
+        &self,
+        _: &rowglide_core::Release,
+        _: &dyn Fn(u64, u64),
+        _: &Cancellation,
+    ) -> Result<Box<dyn rowglide_core::StagedUpdate>, rowglide_core::UpdateError> {
+        Err(rowglide_core::UpdateError::NoPackage)
+    }
+}
+
+/// Record of what happened to staged updates: one entry per `install`, holding its
+/// `relaunch` flag.
+type Installs = Arc<std::sync::Mutex<Vec<bool>>>;
+
+/// Release feed that installs any release: staging reports progress, honours
+/// cancellation and yields a `RecordedUpdate`.
+struct InstallingFeed(Installs);
+
+impl rowglide_core::ReleaseFeed for InstallingFeed {
+    /// The newer release.
+    fn latest(&self) -> Result<rowglide_core::Release, rowglide_core::UpdateError> {
+        newer_release()
+    }
+
+    /// Accept every release.
+    fn installable(&self, _: &rowglide_core::Release) -> Result<(), rowglide_core::UpdateError> {
+        Ok(())
+    }
+
+    /// Report the whole file as received and stage it unless cancelled.
+    fn stage(
+        &self,
+        release: &rowglide_core::Release,
+        progress: &dyn Fn(u64, u64),
+        cancel: &Cancellation,
+    ) -> Result<Box<dyn rowglide_core::StagedUpdate>, rowglide_core::UpdateError> {
+        cancel
+            .check()
+            .map_err(|_| rowglide_core::UpdateError::Cancelled)?;
+        progress(10, 10);
+        Ok(Box::new(RecordedUpdate(
+            release.version.clone(),
+            self.0.clone(),
+        )))
+    }
+}
+
+/// Staged update that records its installation instead of replacing anything.
+struct RecordedUpdate(rowglide_core::Version, Installs);
+
+impl rowglide_core::StagedUpdate for RecordedUpdate {
+    /// The staged version.
+    fn version(&self) -> &rowglide_core::Version {
+        &self.0
+    }
+
+    /// Record the `relaunch` flag.
+    fn install(self: Box<Self>, relaunch: bool) -> Result<(), rowglide_core::UpdateError> {
+        if let Ok(mut installs) = self.1.lock() {
+            installs.push(relaunch);
+        }
+        Ok(())
     }
 }
 
@@ -1159,6 +1230,7 @@ fn newer_release() -> Result<rowglide_core::Release, rowglide_core::UpdateError>
         name: "RowGlide v999.0.0".into(),
         page: "https://github.com/Yousa-Mirage/RowGlide/releases/tag/v999.0.0".into(),
         notes: "- Notes".into(),
+        assets: Vec::new(),
     })
 }
 
@@ -1169,6 +1241,7 @@ fn same_release() -> Result<rowglide_core::Release, rowglide_core::UpdateError> 
         name: "current".into(),
         page: "https://github.com/Yousa-Mirage/RowGlide/releases/tag/current".into(),
         notes: String::new(),
+        assets: Vec::new(),
     })
 }
 
@@ -1254,6 +1327,58 @@ fn startup_check_choice_persists(cx: &mut TestAppContext) {
                 .read(rowglide_core::Setting::UpdateCheck)
                 .as_deref(),
             Some("off")
+        );
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Downloading stages the update and offers the restart; a manual check then shows
+/// the ready update instead of checking again, and quitting installs it without
+/// relaunching. A cancelled download returns to idle and installs nothing.
+#[gpui_kit::test]
+fn downloads_stage_updates_that_install_on_quit(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let installs = Installs::default();
+        let (handle, _) = fixture(cx)?;
+        cx.update(|cx| crate::updates::init(Arc::new(InstallingFeed(installs.clone())), cx));
+
+        // Cancelled before the worker runs: back to idle, nothing staged.
+        cx.update_window(handle, |_, window, cx| {
+            crate::updates::start_download(newer_release()?, window, cx);
+            crate::updates::cancel_download(cx);
+            Ok::<_, rowglide_core::UpdateError>(())
+        })??;
+        assert_eq!(
+            cx.update(|cx| crate::updates::install_state(cx)),
+            "downloading"
+        );
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| crate::updates::install_state(cx)), "idle");
+        assert!(!cx.update_window(handle, |_, window, cx| window.has_active_dialog(cx))?);
+
+        // A finished download replaces the progress dialog with the ready dialog.
+        cx.update_window(handle, |_, window, cx| {
+            crate::updates::start_download(newer_release()?, window, cx);
+            Ok::<_, rowglide_core::UpdateError>(())
+        })??;
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| crate::updates::install_state(cx)), "ready");
+        assert!(cx.update_window(handle, |_, window, cx| window.has_active_dialog(cx))?);
+        cx.update_window(handle, |_, window, cx| window.close_dialog(cx))?;
+
+        // A manual check reopens the ready dialog without starting a lookup.
+        cx.dispatch_action(handle, crate::updates::CheckForUpdates);
+        cx.run_until_parked();
+        assert!(cx.update_window(handle, |_, window, cx| window.has_active_dialog(cx))?);
+        assert_eq!(cx.update(|cx| crate::updates::install_state(cx)), "ready");
+
+        cx.update(crate::updates::install_on_quit);
+        assert_eq!(cx.update(|cx| crate::updates::install_state(cx)), "idle");
+        assert_eq!(
+            installs.lock().map(|installs| installs.clone()).ok(),
+            Some(vec![false])
         );
         Ok(())
     })();

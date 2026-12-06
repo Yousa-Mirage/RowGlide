@@ -26,7 +26,9 @@ serde_json.workspace = true
 arrow-schema.workspace = true
 arrow-ipc.workspace = true
 parquet.workspace = true
-ureq.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+tar.workspace = true
 
 [features]
 # Deterministic fixture backend, Arrow predicate evaluator and bounded preview

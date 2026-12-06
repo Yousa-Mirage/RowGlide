@@ -1,17 +1,25 @@
-//! Update check against the project's published GitHub releases.
+//! Update check and self-update from the project's published GitHub releases.
 //!
 //! Only the latest published release is looked up: GitHub's `releases/latest` endpoint
-//! skips drafts and prereleases, so they never count as updates. The request carries a
-//! generic user agent and no user data. Nothing is downloaded or installed; callers show
-//! the release page and let the user decide. Requests are blocking and bounded by a
-//! global timeout and a response size limit, so callers run them off the GUI thread.
+//! skips drafts and prereleases, so they never count as updates. Requests carry a
+//! generic user agent and no user data, and are blocking, so callers run them off the
+//! GUI thread.
+//!
+//! Installing downloads this platform's release file, checks its size and SHA-256
+//! digest against the values GitHub publishes for the release (no signature is
+//! involved, so this detects damaged or incomplete downloads, not a replaced release),
+//! stages the new program next to the installed one and swaps it in by renaming; see
+//! `install`. The old program is removed at the next start by
+//! `cleanup_update_leftovers`.
+
+mod github;
+mod install;
+
+pub use github::GitHubReleases;
+pub use install::cleanup_update_leftovers;
 
 use serde_json::Value;
-use std::{cmp::Ordering, fmt, time::Duration};
-use ureq::{
-    Agent, Proxy,
-    tls::{RootCerts, TlsConfig},
-};
+use std::{cmp::Ordering, fmt, io, path::PathBuf};
 
 /// GitHub API address of the latest published RowGlide release.
 pub const LATEST_RELEASE_URL: &str =
@@ -20,24 +28,40 @@ pub const LATEST_RELEASE_URL: &str =
 /// Prefix every release page must have before it is offered to the browser.
 const RELEASE_PAGE_PREFIX: &str = "https://github.com/Yousa-Mirage/RowGlide/releases/";
 
-/// Longest wait for the whole request, from connecting to reading the body.
-const TIMEOUT: Duration = Duration::from_secs(10);
+/// Prefix every release file address must have before it is downloaded.
+const DOWNLOAD_PREFIX: &str = "https://github.com/Yousa-Mirage/RowGlide/releases/download/";
 
-/// Largest release response read; GitHub's are a few kilobytes plus the notes.
-const MAX_RESPONSE_BYTES: u64 = 1 << 20;
+/// Name of the release file listing `SHA-256  name` lines for the other files.
+const CHECKSUMS_NAME: &str = "SHA256SUMS.txt";
 
 /// Longest release-notes excerpt kept for display, in characters.
 const MAX_NOTES_CHARS: usize = 600;
 
-/// Why the latest release could not be determined. Every variant is a reason the
-/// user can act on or retry; none means an update is available or not.
+/// Why an installation cannot replace itself, so the release page is offered instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsupported {
+    /// The running program's location could not be determined.
+    UnknownLocation,
+    /// On macOS, the program is not inside an `.app` bundle (such as a development
+    /// build), so there is no bundle to replace.
+    NotBundled,
+    /// macOS runs the app from a temporary read-only copy (App Translocation), usually
+    /// because it was opened from the download location; moving it to Applications
+    /// first fixes this.
+    Translocated,
+    /// The release file for this platform does not match how the program is installed.
+    PackageMismatch,
+}
+
+/// Why the latest release could not be determined or installed. Every variant is a
+/// reason the user can act on or retry; none means an update is available or not.
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     /// The release server could not be reached or the transfer failed (offline, DNS,
-    /// TLS, proxy or a response larger than the limit).
+    /// TLS or proxy).
     #[error("Cannot reach the release server")]
-    Network(#[source] Box<ureq::Error>),
-    /// No response arrived within the request timeout.
+    Network(#[source] reqwest::Error),
+    /// No response or data arrived within the time limit.
     #[error("The release server did not respond in time")]
     Timeout,
     /// GitHub's API rate limit for this network address is used up.
@@ -52,7 +76,7 @@ pub enum UpdateError {
     /// The response body was not JSON.
     #[error("The release response is not valid JSON")]
     Json(#[from] serde_json::Error),
-    /// The release response lacks a required text field.
+    /// The release response lacks a required field.
     #[error("The release response has no {0}")]
     MissingField(&'static str),
     /// The release page is not on the project's GitHub release pages, so it is not
@@ -62,6 +86,57 @@ pub enum UpdateError {
     /// A release tag or the running version is not a semantic version.
     #[error("Not a version number: {0}")]
     InvalidVersion(String),
+    /// A response or file is larger than its limit, in bytes.
+    #[error("The download is larger than {0} bytes")]
+    TooLarge(u64),
+    /// The release has no file for this platform.
+    #[error("The release has no file for this platform")]
+    NoPackage,
+    /// This installation cannot replace itself.
+    #[error("This installation cannot be updated automatically: {0:?}")]
+    Unsupported(Unsupported),
+    /// The folder holding the program cannot be written, such as a system folder
+    /// without administrator rights.
+    #[error("Cannot write to {path}")]
+    NotWritable {
+        /// Folder that would receive the new program.
+        path: PathBuf,
+        /// Underlying failure creating a file there.
+        #[source]
+        source: io::Error,
+    },
+    /// GitHub publishes no SHA-256 digest for the release file.
+    #[error("The release file has no published checksum")]
+    ChecksumUnavailable,
+    /// The downloaded file's SHA-256 digest differs from the published one.
+    #[error("The downloaded file does not match its published checksum")]
+    ChecksumMismatch,
+    /// The downloaded file's length differs from the published size.
+    #[error("Downloaded {actual} bytes instead of {expected}")]
+    SizeMismatch {
+        /// Size published for the release file.
+        expected: u64,
+        /// Bytes actually received.
+        actual: u64,
+    },
+    /// The release file does not contain the program where it is expected.
+    #[error("The release file does not contain RowGlide")]
+    PackageContents,
+    /// A system tool used for installing (`hdiutil`, `ditto` or `open` on macOS)
+    /// failed or could not be started.
+    #[error("{program} failed: {detail}")]
+    Tool {
+        /// Name of the tool.
+        program: &'static str,
+        /// The tool's error output or exit status.
+        detail: String,
+    },
+    /// Reading or writing local files failed while staging or installing.
+    #[error("File operation failed")]
+    Io(#[from] io::Error),
+    /// The user cancelled the download.
+    #[error("The download was cancelled")]
+    Cancelled,
 }
 
 /// One dot-separated prerelease identifier, ordered as semantic versioning specifies:
@@ -204,6 +279,19 @@ impl fmt::Display for Version {
     }
 }
 
+/// One downloadable file of a release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asset {
+    /// File name, such as `rowglide-x86_64-pc-windows-msvc.exe`.
+    pub name: String,
+    /// Download address, always under the project's release downloads.
+    pub url: String,
+    /// Published size in bytes.
+    pub size: u64,
+    /// Published SHA-256 digest as lowercase hex, when GitHub reports one.
+    pub sha256: Option<String>,
+}
+
 /// The latest published release as reported by the release feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -216,6 +304,15 @@ pub struct Release {
     /// Start of the release notes, trimmed to a short excerpt ending in `…` when cut;
     /// empty when the release has none.
     pub notes: String,
+    /// Downloadable files with trusted addresses; others are left out.
+    pub assets: Vec<Asset>,
+}
+
+impl Release {
+    /// The file named `name`, if the release has it.
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|asset| asset.name == name)
+    }
 }
 
 /// Outcome of comparing the latest release with the running version.
@@ -230,8 +327,29 @@ pub enum UpdateStatus {
     },
 }
 
-/// Source of the latest published release. The application injects the GitHub feed;
-/// tests use fixed releases so they never reach the network.
+/// A downloaded and verified new program, staged next to the installed one.
+///
+/// Dropping it without `install` removes the staged files.
+pub trait StagedUpdate: Send {
+    /// Version of the staged program.
+    fn version(&self) -> &Version;
+
+    /// Replace the installed program with the staged one, then start the new program
+    /// when `relaunch` is set. The caller should quit right after a relaunch.
+    ///
+    /// The running program keeps working from its moved-away copy until it exits;
+    /// that copy is removed at the next start. If the swap fails, the original
+    /// program is put back.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Io` when the swap fails and `Tool` or `Io` when the new program cannot
+    /// be started; a failed start leaves the new program installed.
+    fn install(self: Box<Self>, relaunch: bool) -> Result<(), UpdateError>;
+}
+
+/// Source of the latest published release and installer for it. The application
+/// injects the GitHub feed; tests use fixed releases so they never reach the network.
 pub trait ReleaseFeed: Send + Sync {
     /// Look up the latest published release. Blocking; call off the GUI thread.
     ///
@@ -239,6 +357,31 @@ pub trait ReleaseFeed: Send + Sync {
     ///
     /// Returns the `UpdateError` that kept the release from being determined.
     fn latest(&self) -> Result<Release, UpdateError>;
+
+    /// Whether `release` can be installed here: it has this platform's file, the
+    /// installation can replace itself and its folder is writable. Briefly creates a
+    /// file next to the program; no network access.
+    ///
+    /// # Errors
+    ///
+    /// Returns `NoPackage`, `Unsupported` or `NotWritable` with the reason.
+    fn installable(&self, release: &Release) -> Result<(), UpdateError>;
+
+    /// Download this platform's file of `release`, verify it and stage the new
+    /// program. Blocking; reports bytes received and the file's total size through
+    /// `progress` and stops with
+    /// `Cancelled` soon after `cancel` is triggered. Partial files are removed on
+    /// every failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason staging failed, including those of `installable`.
+    fn stage(
+        &self,
+        release: &Release,
+        progress: &dyn Fn(u64, u64),
+        cancel: &crate::Cancellation,
+    ) -> Result<Box<dyn StagedUpdate>, UpdateError>;
 }
 
 /// Look up the latest release in `feed` and compare it with `current`, the running
@@ -264,6 +407,9 @@ pub fn check_for_update(
 }
 
 /// Parse a GitHub release object, requiring `tag_name` and a trusted `html_url`.
+/// Assets need a name, a size and a download address under the project's releases;
+/// others are skipped. A `digest` of the form `sha256:<hex>` becomes the asset's
+/// checksum.
 ///
 /// # Errors
 ///
@@ -290,11 +436,55 @@ fn parse_release(text: &str) -> Result<Release, UpdateError> {
         .filter(|name| !name.is_empty())
         .unwrap_or(tag);
     let notes = value.get("body").and_then(Value::as_str).unwrap_or("");
+    let assets = value
+        .get("assets")
+        .and_then(Value::as_array)
+        .map(|assets| assets.iter().filter_map(parse_asset).collect())
+        .unwrap_or_default();
     Ok(Release {
         version: Version::parse(tag)?,
         name: name.to_owned(),
         page: page.to_owned(),
         notes: excerpt(notes),
+        assets,
+    })
+}
+
+/// One release file from a GitHub asset object, or `None` when it lacks a name or
+/// size or its address is outside the project's release downloads.
+fn parse_asset(value: &Value) -> Option<Asset> {
+    let name = value.get("name")?.as_str()?;
+    let url = value.get("browser_download_url")?.as_str()?;
+    let size = value.get("size")?.as_u64()?;
+    if !url.starts_with(DOWNLOAD_PREFIX) {
+        return None;
+    }
+    let sha256 = value
+        .get("digest")
+        .and_then(Value::as_str)
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .and_then(hex_digest);
+    Some(Asset {
+        name: name.to_owned(),
+        url: url.to_owned(),
+        size,
+        sha256,
+    })
+}
+
+/// `text` as a lowercase SHA-256 hex digest, or `None` unless it is 64 hex digits.
+fn hex_digest(text: &str) -> Option<String> {
+    (text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| text.to_ascii_lowercase())
+}
+
+/// The digest listed for `name` in a `sha256sum`-style file (`<hex>  <name>` or
+/// `<hex> *<name>` per line), or `None` when it is not listed.
+fn listed_digest(checksums: &str, name: &str) -> Option<String> {
+    checksums.lines().find_map(|line| {
+        let (digest, file) = line.trim().split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name).then(|| hex_digest(digest)).flatten()
     })
 }
 
@@ -305,91 +495,6 @@ fn excerpt(notes: &str) -> String {
     match notes.char_indices().nth(MAX_NOTES_CHARS) {
         Some((end, _)) => format!("{}…", notes[..end].trim_end()),
         None => notes.to_owned(),
-    }
-}
-
-/// Releases published on GitHub, read through its REST API over HTTPS.
-///
-/// Certificates are verified with the operating system's trust store, and a proxy
-/// configured through the standard environment variables (`HTTPS_PROXY`, `ALL_PROXY`,
-/// `NO_PROXY` and their lowercase forms) is used.
-pub struct GitHubReleases {
-    /// API address of the latest release.
-    url: String,
-    /// HTTP client with the timeout, TLS and status settings applied.
-    agent: Agent,
-}
-
-impl Default for GitHubReleases {
-    /// The feed for RowGlide's public releases.
-    fn default() -> Self {
-        Self::at(
-            LATEST_RELEASE_URL.to_owned(),
-            TIMEOUT,
-            Proxy::try_from_env(),
-        )
-    }
-}
-
-impl GitHubReleases {
-    /// A feed reading the release object at `url` through `proxy` (direct when
-    /// `None`), giving up after `timeout`.
-    fn at(url: String, timeout: Duration, proxy: Option<Proxy>) -> Self {
-        let agent = Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .proxy(proxy)
-            .http_status_as_error(false)
-            .user_agent(format!("RowGlide/{}", env!("CARGO_PKG_VERSION")))
-            .tls_config(
-                TlsConfig::builder()
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .build()
-            .new_agent();
-        Self { url, agent }
-    }
-}
-
-impl ReleaseFeed for GitHubReleases {
-    /// Request the latest release and parse it. HTTP 404 means no release is
-    /// published; 403 or 429 with the rate-limit headers means the limit is used up.
-    fn latest(&self) -> Result<Release, UpdateError> {
-        let mut response = self
-            .agent
-            .get(&self.url)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .call()
-            .map_err(transfer_error)?;
-        let status = response.status().as_u16();
-        let exhausted = response
-            .headers()
-            .get("x-ratelimit-remaining")
-            .is_some_and(|remaining| remaining.as_bytes() == b"0");
-        match status {
-            200 => {
-                let text = response
-                    .body_mut()
-                    .with_config()
-                    .limit(MAX_RESPONSE_BYTES)
-                    .read_to_string()
-                    .map_err(transfer_error)?;
-                parse_release(&text)
-            }
-            404 => Err(UpdateError::NoRelease),
-            429 => Err(UpdateError::RateLimited),
-            403 if exhausted => Err(UpdateError::RateLimited),
-            _ => Err(UpdateError::Status(status)),
-        }
-    }
-}
-
-/// Classify a client failure, keeping timeouts apart from other transfer errors.
-fn transfer_error(error: ureq::Error) -> UpdateError {
-    match error {
-        ureq::Error::Timeout(_) => UpdateError::Timeout,
-        error => UpdateError::Network(Box::new(error)),
     }
 }
 
