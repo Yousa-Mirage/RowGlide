@@ -11,8 +11,8 @@ use super::{
     sql, stream,
 };
 use crate::{
-    Backend, BatchCursor, Cancellation, DatasetError, FileProblem, Operation, Query, QueryError,
-    RequestError, Source, SourceEncoding, SourceFormat,
+    Backend, BatchCursor, Cancellation, DatasetError, DiskQuota, FileProblem, Operation, Query,
+    QueryError, RequestError, Source, SourceEncoding, SourceFormat,
     dataset::{self, Parts},
     decoding::{self, Detection},
 };
@@ -98,7 +98,8 @@ impl Target {
     /// JSON Lines the
     /// encoding is detected (see `decoding::detect`) from the bytes `detection` covers;
     /// files small enough to sniff whole are always detected from every byte. Valid
-    /// UTF-8 is read in place; anything else is converted into a UTF-8 copy. A file with
+    /// UTF-8 is read in place; anything else is converted into a UTF-8 copy charged to
+    /// `quota` (see `decoding::convert`). A file with
     /// no text but whitespace fails with `FileProblem::EmptyText` here, before DuckDB
     /// would invent a `column0` for it. Blocking file I/O that may read the whole file;
     /// checks `cancel` between chunks.
@@ -106,6 +107,7 @@ impl Target {
         self,
         format: SourceFormat,
         detection: Detection,
+        quota: &DiskQuota,
         cancel: &Cancellation,
     ) -> Result<(Self, Option<SourceEncoding>), QueryError> {
         let path = match self {
@@ -131,7 +133,7 @@ impl Target {
             };
             return Ok((Self::File(path), Some(encoding)));
         }
-        let copy = decoding::convert(&path, detected.encoding, cancel)?;
+        let copy = decoding::convert(&path, detected.encoding, quota, cancel)?;
         let encoding = SourceEncoding {
             encoding: detected.encoding,
             lossy: copy.lossy(),
@@ -333,24 +335,31 @@ pub struct DuckDbBackend {
     gate: Arc<Gate>,
     /// Lazily opened shared database; query workers keep it alive while they run.
     database: Arc<Database>,
+    /// Temporary disk budget charged by the UTF-8 copies of text files in other
+    /// encodings; shared with the application's SQL result store.
+    disk: DiskQuota,
 }
 
 impl DuckDbBackend {
     /// Create an empty registry whose database, opened on the first engine operation,
-    /// applies `limits`. Performs no I/O.
-    pub fn new(limits: EngineLimits) -> Self {
+    /// applies `limits`, and whose UTF-8 text copies are charged to `disk` (pass
+    /// `ResultStore::disk_quota` so copies and SQL result files share one budget).
+    /// Performs no I/O.
+    pub fn new(limits: EngineLimits, disk: DiskQuota) -> Self {
         Self {
             files: Mutex::new(Vec::new()),
             gate: Arc::new(Gate::default()),
             database: Arc::new(Database::new(limits)),
+            disk,
         }
     }
 }
 
 impl Default for DuckDbBackend {
-    /// Create an empty registry with the fallback engine budgets of `EngineLimits`.
+    /// Create an empty registry with the fallback engine budgets of `EngineLimits` and
+    /// a private default `DiskQuota`.
     fn default() -> Self {
-        Self::new(EngineLimits::default())
+        Self::new(EngineLimits::default(), DiskQuota::default())
     }
 }
 
@@ -455,7 +464,7 @@ impl DuckDbBackend {
         }
         // Stamped before decoding, so a change made while converting is detected below.
         let stamp = target.stamp()?;
-        let (target, encoding) = target.decode(format, detection, &cancel)?;
+        let (target, encoding) = target.decode(format, detection, &self.disk, &cancel)?;
         let _guard = lock_engine(&self.gate, Work::Short, &cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;
@@ -1089,7 +1098,7 @@ impl Backend for DuckDbBackend {
         cancel.check()?;
         let path = canonical(path)?;
         let (target, format) = Target::resolve(&path, cancel)?;
-        let (target, _) = target.decode(format, Detection::Sample, cancel)?;
+        let (target, _) = target.decode(format, Detection::Sample, &self.disk, cancel)?;
         let _guard = lock_engine(&self.gate, Work::Short, cancel)?;
         let session = self.database.connect()?;
         let conn = &session.conn;

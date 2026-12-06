@@ -154,11 +154,11 @@ macOS 使用 **Cmd**，Windows 和 Linux 使用 **Ctrl**。
 | DuckDB 工作内存 | 系统内存的 3/4（至少 512 MiB） |
 | DuckDB 溢出到磁盘 | 2 GB |
 | SQL 结果内存（所有标签页共享） | 系统内存的 1/4，最多 4 GiB |
-| SQL 结果磁盘 | 32 GiB |
+| 临时文件：转存到磁盘的 SQL 结果和文本文件的 UTF-8 副本 | 32 GiB |
 
-结果内存用满时，较早的 SQL 结果会转存到临时文件；磁盘预算用尽时查询会明确报错，不会悄悄丢弃行。Browse 页面不计入这些预算。状态栏显示整个程序的内存占用。
+结果内存用满时，较早的 SQL 结果会转存到临时文件。非 UTF-8 编码的 CSV、TSV 和 JSON Lines 文件会先转换成 UTF-8 副本，同样占用这份磁盘预算。磁盘预算用尽时，查询或打开文件会明确报错，不会悄悄丢弃行。Browse 页面不计入这些预算。状态栏显示整个程序的内存占用。
 
-可用环境变量调整 SQL 结果上限：
+可用环境变量调整这些结果与磁盘上限：
 
 ```sh
 ROWGLIDE_MEMORY_LIMIT_MIB=8192 ROWGLIDE_DISK_LIMIT_GIB=64 rowglide data.parquet

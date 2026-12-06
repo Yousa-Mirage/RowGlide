@@ -2,16 +2,24 @@
 //!
 //! The query engine reads only UTF-8 text. Files in other encodings are converted once,
 //! when opened or reloaded, into a UTF-8 copy in a leased temporary directory that every
-//! later scan reads; the copy is removed when its last owner drops it. UTF-8 files are
+//! later scan reads; the copy counts toward the application's temporary disk quota and
+//! is removed when its last owner drops it. UTF-8 files are
 //! read in place. `.gz` and `.zst` inputs are decompressed here only when they need
 //! converting; the copy is always uncompressed.
 
-use crate::{FileProblem, QueryError, SourceFormat, TextEncoding, temporary};
+use crate::{
+    FileProblem, LimitError, QueryError, SourceFormat, TextEncoding,
+    temporary::{self, DiskQuota},
+};
 use encoding_rs::{CoderResult, Encoding};
 use std::{
     fs::File,
-    io::{self, BufRead, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[cfg(test)]
@@ -335,20 +343,34 @@ impl std::fmt::Debug for Copy {
 /// mark the copy lossy rather than failing, so a slightly damaged file still opens.
 /// The copy is written in a fresh leased temporary directory and named `decoded.csv`,
 /// whose uncompressed extension keeps the engine from decompressing it again; it grows
-/// with the decoded text (up to about 1.5 times the input for Chinese text). Blocking;
-/// checks `cancel` between chunks. Read failures are classified like opening; write
-/// failures, such as a full disk, are `QueryError::TextCopy`. A failed or cancelled
-/// conversion removes its partial copy.
+/// with the decoded text (up to about 1.5 times the input for Chinese text).
+///
+/// Every write is charged to `quota` first (see `CopyWriter`), so the copy shares the
+/// application's temporary disk budget with SQL result files; the charge is refunded
+/// only after the copy's directory has been removed. A copy that would exceed the
+/// quota fails with `LimitError::TextCopyDisk`. Blocking; checks `cancel` between
+/// chunks. Read failures are classified like opening; write failures, such as a full
+/// disk, are `QueryError::TextCopy`. A failed or cancelled conversion removes its
+/// partial copy in the background, then refunds its charge.
 pub(crate) fn convert(
     path: &Path,
     encoding: TextEncoding,
+    quota: &DiskQuota,
     cancel: &crate::Cancellation,
 ) -> Result<Copy, QueryError> {
     let mut reader = open(path)?;
-    let directory = temporary::Directory::create()?;
+    let mut directory = temporary::Directory::create()?;
+    let charged = Arc::new(AtomicU64::new(0));
+    let refund = charged.clone();
+    let cleanup_quota = quota.clone();
+    directory.on_cleanup(move || cleanup_quota.release(refund.load(Ordering::Acquire)));
     let target = directory.path().join("decoded.csv");
-    let file = File::create_new(&target).map_err(QueryError::TextCopy)?;
-    let mut writer = BufWriter::with_capacity(CHUNK_BYTES, file);
+    let mut writer = CopyWriter {
+        file: File::create_new(&target).map_err(QueryError::TextCopy)?,
+        buffer: Vec::with_capacity(CHUNK_BYTES * 4 + 16),
+        quota,
+        charged: &charged,
+    };
     let mut decoder = encoding.encoding().new_decoder_with_bom_removal();
     let mut output = vec![0u8; CHUNK_BYTES * 3 + 16];
     let mut lossy = false;
@@ -361,9 +383,7 @@ pub(crate) fn convert(
             let (result, read, written, replaced) =
                 decoder.decode_to_utf8(input, &mut output, last);
             lossy |= replaced;
-            writer
-                .write_all(&output[..written])
-                .map_err(QueryError::TextCopy)?;
+            writer.push(&output[..written])?;
             input = &input[read..];
             if result == CoderResult::InputEmpty {
                 break;
@@ -375,16 +395,61 @@ pub(crate) fn convert(
             break;
         }
     }
-    writer
-        .into_inner()
-        .map_err(|error| QueryError::TextCopy(error.into_error()))?
-        .sync_all()
-        .map_err(QueryError::TextCopy)?;
+    writer.finish()?;
     Ok(Copy {
         path: target,
         lossy,
         _directory: directory,
     })
+}
+
+/// Buffered writer of a UTF-8 copy that charges the shared disk quota before each
+/// write to the file.
+struct CopyWriter<'a> {
+    /// The copy being written.
+    file: File,
+    /// Decoded bytes not yet written; written once `CHUNK_BYTES` accumulate.
+    buffer: Vec<u8>,
+    /// Application-wide temporary disk budget.
+    quota: &'a DiskQuota,
+    /// Bytes charged for this copy, refunded by the directory's cleanup callback.
+    charged: &'a AtomicU64,
+}
+
+impl CopyWriter<'_> {
+    /// Append decoded bytes, writing the buffer once it holds `CHUNK_BYTES`.
+    fn push(&mut self, bytes: &[u8]) -> Result<(), QueryError> {
+        self.buffer.extend_from_slice(bytes);
+        if self.buffer.len() >= CHUNK_BYTES {
+            self.write()?;
+        }
+        Ok(())
+    }
+
+    /// Charge the buffered bytes to the quota and write them to the file.
+    ///
+    /// Fails with `LimitError::TextCopyDisk`, writing nothing, when the quota has no
+    /// room. The charge is taken in full before writing, so a write that fails partway
+    /// stays charged until the copy is removed.
+    fn write(&mut self) -> Result<(), QueryError> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let length = self.buffer.len() as u64;
+        if !self.quota.reserve(length) {
+            return Err(LimitError::TextCopyDisk.into());
+        }
+        self.charged.fetch_add(length, Ordering::AcqRel);
+        let written = self.file.write_all(&self.buffer);
+        self.buffer.clear();
+        written.map_err(QueryError::TextCopy)
+    }
+
+    /// Write what remains and flush the copy to disk.
+    fn finish(mut self) -> Result<(), QueryError> {
+        self.write()?;
+        self.file.sync_all().map_err(QueryError::TextCopy)
+    }
 }
 
 /// Decompressor for every frame of a zstd stream, skipping skippable frames.

@@ -329,6 +329,7 @@
       "memory_reclaim": "无法回收 SQL 结果内存，请关闭结果或缩小查询范围",
       "batch_index": "结果超过 %{batches} 个批次，请缩小查询范围或添加 LIMIT",
       "disk_cache": "SQL 结果超出磁盘缓存预算，请关闭结果或缩小查询范围",
+      "text_copy_disk": "文件的 UTF-8 临时副本超出剩余的磁盘缓存预算，请关闭 SQL 结果或调高 ROWGLIDE_DISK_LIMIT_GIB",
       "pending_reads": "等待中的缓存读取过多，请稍后重试"
     },
     "engine": "查询引擎错误：%{error}",

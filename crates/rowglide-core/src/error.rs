@@ -102,9 +102,16 @@ pub enum LimitError {
         /// Maximum indexed batches per result.
         batches: usize,
     },
-    /// All SQL results together exceed the global disk cache budget.
+    /// All SQL results together exceed the global temporary disk budget, which UTF-8
+    /// copies of text files share.
     #[error("SQL results exceed the global disk cache budget; release results or narrow the query")]
     DiskCache,
+    /// The UTF-8 copy of a text file in another encoding does not fit in what remains of
+    /// the global temporary disk budget; the partial copy is removed.
+    #[error(
+        "The UTF-8 copy of the file exceeds the remaining disk cache budget; close SQL results or raise ROWGLIDE_DISK_LIMIT_GIB"
+    )]
+    TextCopyDisk,
     /// Too many cache reads are already waiting.
     #[error("Too many pending cache reads; retry later")]
     PendingReads,

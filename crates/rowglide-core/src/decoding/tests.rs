@@ -1,7 +1,7 @@
 //! Encoding detection, UTF-8 validation and conversion of plain and compressed files.
 
 use super::{Detected, Detection, SAMPLE_BYTES, Utf8Validator, convert, detect};
-use crate::{Cancellation, FileProblem, QueryError, TextEncoding};
+use crate::{Cancellation, DiskQuota, FileProblem, LimitError, QueryError, TextEncoding};
 use std::{io::Write, path::PathBuf};
 
 /// Simplified Chinese table text, long enough for statistical detection.
@@ -184,9 +184,10 @@ fn sample_detection_reads_only_the_prefix() -> Result<(), QueryError> {
 #[test]
 fn converts_to_utf8_copies() -> Result<(), QueryError> {
     let cancel = Cancellation::default();
+    let quota = DiskQuota::default();
     let gbk = TextEncoding::for_label("gbk").ok_or_else(|| QueryError::internal("gbk"))?;
     let (_directory, path) = file("data.csv", &encode(CHINESE, "gbk")?)?;
-    let copy = convert(&path, gbk, &cancel)?;
+    let copy = convert(&path, gbk, &quota, &cancel)?;
     assert_eq!(std::fs::read_to_string(copy.path())?, CHINESE);
     assert!(!copy.lossy());
     assert_eq!(
@@ -199,38 +200,83 @@ fn converts_to_utf8_copies() -> Result<(), QueryError> {
     let utf16 = [b"\xff\xfe".as_slice(), &encode(CHINESE, "utf-16le")?].concat();
     let (_directory, path) = file("data.csv", &utf16)?;
     let encoding = detect(&path, Detection::Whole, &cancel)?.encoding;
-    let copy = convert(&path, encoding, &cancel)?;
+    let copy = convert(&path, encoding, &quota, &cancel)?;
     assert_eq!(std::fs::read_to_string(copy.path())?, CHINESE);
 
     let damaged = [encode("名字\n", "gbk")?, b"\x81\n".to_vec()].concat();
     let (_directory, path) = file("data.csv", &damaged)?;
-    let copy = convert(&path, gbk, &cancel)?;
+    let copy = convert(&path, gbk, &quota, &cancel)?;
     assert_eq!(std::fs::read_to_string(copy.path())?, "名字\n\u{fffd}\n");
     assert!(copy.lossy());
     Ok(())
 }
 
-/// The copy is removed once its last owner is dropped.
+/// Wait up to two seconds for the cleanup thread to remove `folder` and refund every
+/// byte charged to `quota`.
+fn wait_for_cleanup(folder: &std::path::Path, quota: &DiskQuota) -> Result<(), QueryError> {
+    for _ in 0..200 {
+        if !folder.exists() && quota.used() == 0 {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Err(QueryError::internal(format!(
+        "copy folder exists: {}, charged bytes: {}",
+        folder.exists(),
+        quota.used()
+    )))
+}
+
+/// The copy is charged to the disk quota while it exists, and is removed, with its
+/// charge refunded, once its last owner is dropped.
 #[test]
 fn dropping_a_copy_removes_it() -> Result<(), QueryError> {
     let (_directory, path) = file("data.csv", &encode(CHINESE, "gbk")?)?;
     let gbk = TextEncoding::for_label("gbk").ok_or_else(|| QueryError::internal("gbk"))?;
-    let copy = convert(&path, gbk, &Cancellation::default())?;
+    let quota = DiskQuota::default();
+    let copy = convert(&path, gbk, &quota, &Cancellation::default())?;
     let folder = copy
         .path()
         .parent()
         .ok_or_else(|| QueryError::internal("copy has no folder"))?
         .to_owned();
     assert!(folder.exists());
+    assert_eq!(quota.used(), std::fs::metadata(copy.path())?.len());
+    assert_eq!(quota.used(), CHINESE.len() as u64);
     drop(copy);
-    // Removal runs on a cleanup thread.
+    // Removal and the refund run on a cleanup thread.
+    wait_for_cleanup(&folder, &quota)
+}
+
+/// A copy larger than what remains of the quota fails with `TextCopyDisk` after
+/// writing only what fit; the partial copy is removed and its charge refunded, while
+/// charges held by other files are left alone.
+#[test]
+fn copies_beyond_the_quota_fail_and_are_removed() -> Result<(), QueryError> {
+    let text = CHINESE.repeat(super::CHUNK_BYTES / CHINESE.len() * 3);
+    let (_directory, path) = file("data.csv", &encode(&text, "gbk")?)?;
+    let gbk = TextEncoding::for_label("gbk").ok_or_else(|| QueryError::internal("gbk"))?;
+    let other = 100;
+    let quota = DiskQuota::new(text.len() as u64 / 2 + other)?;
+    // Another temporary file already holds part of the budget. The refund below only
+    // happens after the partial copy's folder is removed.
+    assert!(quota.reserve(other));
+    let error = convert(&path, gbk, &quota, &Cancellation::default());
+    assert!(
+        matches!(error, Err(QueryError::Limit(LimitError::TextCopyDisk))),
+        "{error:?}"
+    );
     for _ in 0..200 {
-        if !folder.exists() {
+        if quota.used() == other {
+            quota.release(other);
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    Err(QueryError::internal("copy folder was not removed"))
+    Err(QueryError::internal(format!(
+        "partial copy still charged: {} bytes",
+        quota.used()
+    )))
 }
 
 /// Gzip files with several members and zstd files with several frames (and a
@@ -239,6 +285,7 @@ fn dropping_a_copy_removes_it() -> Result<(), QueryError> {
 #[test]
 fn compressed_files_are_decompressed() -> Result<(), QueryError> {
     let cancel = Cancellation::default();
+    let quota = DiskQuota::default();
     let gbk = encode(CHINESE, "gbk")?;
     let (first, second) = gbk.split_at(gbk.len() / 2);
 
@@ -263,7 +310,7 @@ fn compressed_files_are_decompressed() -> Result<(), QueryError> {
         let (_directory, path) = file(name, &bytes)?;
         let detected = detect(&path, Detection::Whole, &cancel)?;
         assert_eq!(detected, expect("gbk", false)?, "{name}");
-        let copy = convert(&path, detected.encoding, &cancel)?;
+        let copy = convert(&path, detected.encoding, &quota, &cancel)?;
         assert_eq!(std::fs::read_to_string(copy.path())?, CHINESE, "{name}");
     }
 
@@ -305,13 +352,14 @@ fn reports_missing_files_and_cancellation() -> Result<(), QueryError> {
     ));
     let (_directory, path) = file("data.csv", CHINESE.as_bytes())?;
     let cancel = Cancellation::default();
+    let quota = DiskQuota::default();
     cancel.cancel();
     assert!(matches!(
         detect(&path, Detection::Whole, &cancel),
         Err(QueryError::Cancelled)
     ));
     assert!(matches!(
-        convert(&path, TextEncoding::UTF_8, &cancel),
+        convert(&path, TextEncoding::UTF_8, &quota, &cancel),
         Err(QueryError::Cancelled)
     ));
     Ok(())

@@ -12,8 +12,95 @@ use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
 };
+
+/// Live temporary-file bytes allowed when the application sets no other limit: 32 GiB.
+pub(crate) const DEFAULT_DISK_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+
+/// Global byte budget for live temporary files: SQL result IPC files and the UTF-8
+/// copies of text files in other encodings. Clones share one counter, so an application
+/// creates one quota (through `ResultStore`) and hands it to every writer.
+///
+/// Writers reserve bytes before each write, so partial writes count. A file's charge is
+/// refunded only after its leased directory is removed successfully (see
+/// `Directory::on_cleanup`); a failed removal keeps the charge until the process exits.
+/// DuckDB's own spill directory is bounded by the engine settings, not by this quota.
+#[derive(Clone, Debug)]
+pub struct DiskQuota {
+    /// Counter shared by every clone.
+    inner: Arc<QuotaCounter>,
+}
+
+/// Shared state behind every clone of one `DiskQuota`.
+#[derive(Debug)]
+struct QuotaCounter {
+    /// Maximum bytes charged at once; never zero.
+    limit: u64,
+    /// Bytes currently charged: written or about to be written and not yet removed.
+    used: AtomicU64,
+}
+
+impl DiskQuota {
+    /// Create an empty quota allowing `limit` live bytes. A zero limit fails with
+    /// `RequestError::NonPositiveBudget`.
+    pub fn new(limit: u64) -> Result<Self, QueryError> {
+        if limit == 0 {
+            return Err(QueryError::from(crate::RequestError::NonPositiveBudget));
+        }
+        Ok(Self {
+            inner: Arc::new(QuotaCounter {
+                limit,
+                used: AtomicU64::new(0),
+            }),
+        })
+    }
+
+    /// Maximum live temporary-file bytes.
+    pub fn limit(&self) -> u64 {
+        self.inner.limit
+    }
+
+    /// Bytes charged now, including partial writes and files awaiting removal.
+    pub fn used(&self) -> u64 {
+        self.inner.used.load(Ordering::Acquire)
+    }
+
+    /// Charge `bytes` atomically before writing them. Returns `false`, charging
+    /// nothing, when the charge would exceed the limit; callers report their own
+    /// `LimitError`.
+    pub(crate) fn reserve(&self, bytes: u64) -> bool {
+        self.inner
+            .used
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                used.checked_add(bytes)
+                    .filter(|next| *next <= self.inner.limit)
+            })
+            .is_ok()
+    }
+
+    /// Refund `bytes` that were never written or whose file was removed successfully.
+    pub(crate) fn release(&self, bytes: u64) {
+        self.inner.used.fetch_sub(bytes, Ordering::AcqRel);
+    }
+}
+
+impl Default for DiskQuota {
+    /// Create a private quota of `DEFAULT_DISK_BYTES`, for a backend used without an
+    /// application-wide result store (for example in tests).
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(QuotaCounter {
+                limit: DEFAULT_DISK_BYTES,
+                used: AtomicU64::new(0),
+            }),
+        }
+    }
+}
 
 /// Owned scratch directory for one result file or one backend's DuckDB spill space.
 /// Drop schedules removal off the caller's thread. Workers must retain this owner

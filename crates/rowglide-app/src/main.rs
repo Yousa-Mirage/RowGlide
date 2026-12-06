@@ -84,7 +84,7 @@ fn main() -> Result<(), StartupError> {
         eprintln!("Cannot start temporary cache recovery: {error}");
     }
     rowglide_ui::run(
-        Arc::new(DuckDbBackend::new(limits.engine)),
+        Arc::new(DuckDbBackend::new(limits.engine, results.disk_quota())),
         results,
         Arc::new(Preferences::for_user()),
         files,

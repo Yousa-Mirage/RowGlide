@@ -17,7 +17,7 @@ mod parquet;
 pub use parquet::{ParquetSummary, SchemaRow};
 mod temporary;
 
-pub use temporary::cleanup_temporary_storage;
+pub use temporary::{DiskQuota, cleanup_temporary_storage};
 
 pub use backend::{Backend, BatchCursor, Cancellation};
 

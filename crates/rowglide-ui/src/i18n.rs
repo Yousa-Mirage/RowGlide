@@ -321,6 +321,7 @@ fn limit_error(error: &rowglide_core::LimitError) -> String {
             tr_string!("errors.limit.batch_index", batches = batches)
         }
         LimitError::DiskCache => tr_string!("errors.limit.disk_cache"),
+        LimitError::TextCopyDisk => tr_string!("errors.limit.text_copy_disk"),
         LimitError::PendingReads => tr_string!("errors.limit.pending_reads"),
         LimitError::DatasetParts { parts } => {
             tr_string!("errors.limit.dataset_parts", parts = parts)
@@ -591,6 +592,7 @@ mod tests {
             LimitError::MemoryReclaim,
             LimitError::BatchIndex { batches: 65536 },
             LimitError::DiskCache,
+            LimitError::TextCopyDisk,
             LimitError::PendingReads,
         ]
         .map(QueryError::from);

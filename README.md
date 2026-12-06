@@ -218,14 +218,15 @@ All three choices are saved for the next launch.
 | DuckDB working memory | 3/4 of system RAM (at least 512 MiB) |
 | DuckDB spill to disk | 2 GB |
 | SQL results kept in memory, shared by all tabs | 1/4 of RAM, at most 4 GiB |
-| SQL results written to disk | 32 GiB |
+| Temporary files: SQL results written to disk and UTF-8 copies of text files | 32 GiB |
 
-When the result memory fills up, older SQL results move to temporary files, and when
-the disk budget runs out the query fails with a clear error instead of silently
-dropping rows. Browse pages are not counted in these budgets. The status bar shows
+When the result memory fills up, older SQL results move to temporary files. CSV, TSV
+and JSON Lines files in encodings other than UTF-8 are converted to a UTF-8 copy that
+draws on the same disk budget. When the disk budget runs out, the query or the file
+fails with a clear error instead of silently dropping rows. Browse pages are not counted in these budgets. The status bar shows
 the whole program's memory use.
 
-Override the SQL result limits with environment variables:
+Override these result and disk limits with environment variables:
 
 ```sh
 ROWGLIDE_MEMORY_LIMIT_MIB=8192 ROWGLIDE_DISK_LIMIT_GIB=64 rowglide data.parquet

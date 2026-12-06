@@ -42,6 +42,12 @@ impl ResultStore {
         self.resources.usage()
     }
 
+    /// Share this store's temporary-file quota (`CacheLimits::disk_bytes`) with the
+    /// backend, so UTF-8 copies of text files and SQL result files draw on one budget.
+    pub fn disk_quota(&self) -> crate::DiskQuota {
+        self.resources.disk.clone()
+    }
+
     /// Allocate a cheap monotonic access stamp for registration or GUI row access.
     pub(super) fn tick(&self) -> u64 {
         self.clock.fetch_add(1, Ordering::Relaxed)

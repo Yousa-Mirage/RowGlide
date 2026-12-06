@@ -1,9 +1,9 @@
 //! Shared resource accounting independent of query execution and GUI lifetimes.
 
-use crate::QueryError;
+use crate::{QueryError, temporary::DiskQuota};
 use std::sync::{
     Arc,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 /// Global SQL result-cache budgets shared by every tab in one application instance.
@@ -12,13 +12,15 @@ use std::sync::{
 pub struct CacheLimits {
     /// Maximum retained Arrow buffer bytes across all SQL results and decoded caches.
     pub memory_bytes: usize,
-    /// Maximum live IPC bytes, including incomplete writes and files pending deletion.
-    /// Failed deletion keeps its charge until the manager is discarded or the process exits.
+    /// Maximum live temporary-file bytes: SQL result IPC files plus the UTF-8 copies of
+    /// text files in other encodings (see `ResultStore::disk_quota`), including
+    /// incomplete writes and files pending deletion. Failed deletion keeps its charge
+    /// until the process exits.
     pub disk_bytes: u64,
 }
 
 impl CacheLimits {
-    /// Use a quarter of detected RAM capped at 4 GiB, and 32 GiB of result disk storage.
+    /// Use a quarter of detected RAM capped at 4 GiB, and 32 GiB of temporary disk storage.
     /// Missing/zero RAM information falls back to a conservative 512 MiB memory budget.
     pub fn for_total_memory(total: Option<u64>) -> Self {
         let bytes = total
@@ -28,7 +30,7 @@ impl CacheLimits {
             });
         Self {
             memory_bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
-            disk_bytes: 32 * 1024 * 1024 * 1024,
+            disk_bytes: crate::temporary::DEFAULT_DISK_BYTES,
         }
     }
 }
@@ -45,7 +47,8 @@ impl Default for CacheLimits {
 pub struct CacheUsage {
     /// Bytes retained by SQL result caches, excluding borrowed GUI/inspector arrays.
     pub memory_bytes: usize,
-    /// IPC file bytes still owned or awaiting successful background deletion.
+    /// Temporary-file bytes (SQL result IPC files and UTF-8 text copies) still owned or
+    /// awaiting successful background deletion.
     pub disk_bytes: u64,
 }
 
@@ -55,20 +58,21 @@ pub(super) struct Resources {
     pub(super) limits: CacheLimits,
     /// Cache ownership charges; reservations are refunded when their guards are dropped.
     memory: AtomicUsize,
-    /// Actual IPC writes; refunded only after truncation or successful file deletion.
-    disk: AtomicU64,
+    /// Temporary-file quota shared with the backend's UTF-8 copies; IPC writes are
+    /// refunded only after a failed write or successful file deletion.
+    pub(super) disk: DiskQuota,
 }
 
 impl Resources {
     /// Validate nonzero budgets before creating shared counters.
     pub(super) fn new(limits: CacheLimits) -> Result<Arc<Self>, QueryError> {
-        if limits.memory_bytes == 0 || limits.disk_bytes == 0 {
+        if limits.memory_bytes == 0 {
             return Err(QueryError::from(crate::RequestError::NonPositiveBudget));
         }
         Ok(Arc::new(Self {
             limits,
             memory: AtomicUsize::new(0),
-            disk: AtomicU64::new(0),
+            disk: DiskQuota::new(limits.disk_bytes)?,
         }))
     }
 
@@ -87,26 +91,25 @@ impl Resources {
     }
 
     /// Reserve a disk write before issuing it so concurrent resources cannot overcommit.
+    /// Fails with `LimitError::DiskCache` when the shared quota has no room left.
     pub(super) fn reserve_disk(&self, bytes: u64) -> Result<(), QueryError> {
-        self.disk
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes)
-                    .filter(|next| *next <= self.limits.disk_bytes)
-            })
-            .map(|_| ())
-            .map_err(|_| QueryError::from(crate::LimitError::DiskCache))
+        if self.disk.reserve(bytes) {
+            Ok(())
+        } else {
+            Err(QueryError::from(crate::LimitError::DiskCache))
+        }
     }
 
     /// Refund a failed/unwritten reservation or bytes whose file was successfully removed.
     pub(super) fn release_disk(&self, bytes: u64) {
-        self.disk.fetch_sub(bytes, Ordering::AcqRel);
+        self.disk.release(bytes);
     }
 
     /// Read lightweight resource counters without waiting for disk work.
     pub(super) fn usage(&self) -> CacheUsage {
         CacheUsage {
             memory_bytes: self.memory.load(Ordering::Acquire),
-            disk_bytes: self.disk.load(Ordering::Acquire),
+            disk_bytes: self.disk.used(),
         }
     }
 }
