@@ -306,8 +306,7 @@ impl Workspace {
                 )
             });
         self.inspector.pending_cell = self.inspector.selected.is_none().then_some((row, col));
-        self.inspector.expanded.clear();
-        self.inspector.expanded.insert("value".into());
+        self.inspector.expand_defaults();
         cx.notify();
     }
 

@@ -8,6 +8,14 @@ use arrow_array::{
     LargeStringArray, ListArray, MapArray, StringArray, StringViewArray, StructArray,
 };
 
+/// Whether the cell at `row` is null, including every row of Arrow's `Null` type.
+///
+/// `NullArray` stores no validity buffer, so `Array::is_null` reports its rows as
+/// valid; DuckDB produces it for JSON fields that are null wherever it inferred types.
+pub(crate) fn is_null(array: &dyn Array, row: usize) -> bool {
+    array.is_null(row) || array.data_type().is_null()
+}
+
 /// Format one cell for the grid and inspector without changing its Arrow value.
 ///
 /// `row` is an index within `array`; out-of-range rows yield an empty string and
@@ -20,7 +28,7 @@ pub(crate) fn summary(array: &ArrayRef, row: usize) -> String {
         return String::new();
     }
 
-    if array.is_null(row) {
+    if is_null(array.as_ref(), row) {
         return "null".into();
     }
 
@@ -72,7 +80,7 @@ pub(crate) fn summary(array: &ArrayRef, row: usize) -> String {
 /// limited to 200 children. Null, invalid or unsupported scalar cells have none.
 /// Map entries remain key/value structs; dictionary encoding is not treated as a map.
 pub(crate) fn children(array: &ArrayRef, row: usize) -> Vec<(String, ArrayRef, usize)> {
-    if row >= array.len() || array.is_null(row) {
+    if row >= array.len() || is_null(array.as_ref(), row) {
         return vec![];
     }
 
@@ -151,8 +159,19 @@ pub(crate) fn type_label(data_type: &arrow_schema::DataType) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::summary;
-    use arrow_array::{Array, ArrayRef, Float32Array, Float64Array, TimestampMicrosecondArray};
+    use arrow_array::{
+        Array, ArrayRef, Float32Array, Float64Array, NullArray, TimestampMicrosecondArray,
+    };
     use std::sync::Arc;
+
+    /// Arrow's `Null` type has no validity buffer; its rows still read as `null`.
+    #[test]
+    fn null_type_rows_render_null() {
+        let nulls: ArrayRef = Arc::new(NullArray::new(2));
+        assert!(!nulls.is_null(1));
+        assert_eq!(summary(&nulls, 1), "null");
+        assert!(super::children(&nulls, 1).is_empty());
+    }
 
     /// Build a one-row microsecond timestamp for 2024-01-02 03:04:05 UTC in `zone`.
     fn timestamp(zone: &str) -> ArrayRef {

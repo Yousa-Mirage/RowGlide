@@ -187,3 +187,26 @@ fn dates_are_quoted_iso_text() -> Result<(), super::CopyError> {
     );
     Ok(())
 }
+
+/// Arrow's `Null` type, which DuckDB uses for JSON fields that were always null while
+/// inferring, copies as `null` on its own and inside a struct.
+#[test]
+fn null_type_copies_as_null() -> Result<(), Box<dyn std::error::Error>> {
+    let nulls: ArrayRef = Arc::new(arrow_array::NullArray::new(1));
+    assert_eq!(copy(&nulls, 0, CopyFormat::Value)?, "null");
+    let record = StructArray::from(vec![
+        (
+            Arc::new(Field::new("doi", DataType::Null, true)),
+            nulls.clone(),
+        ),
+        (
+            Arc::new(Field::new("id", DataType::Int64, false)),
+            Arc::new(Int64Array::from(vec![7])) as ArrayRef,
+        ),
+    ]);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&copy(&record, 0, CopyFormat::Json)?)?,
+        serde_json::json!({"doi": null, "id": 7})
+    );
+    Ok(())
+}

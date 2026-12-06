@@ -475,7 +475,12 @@ File tabs retain their chosen panel section/page during the session, while only 
 active detail page is cached. Close/switch cancels old requests; errors offer **Retry**
 without replacing Browse/SQL results. The panel shares the right-hand area with the cell
 inspector: double-clicking a data cell opens the inspector. A single click only
-changes the table selection.
+changes the table selection. The inspector opens a cell's value and its direct
+children, so a list of structs (such as a JSON array of objects) shows every struct's
+fields at once; lists, structs and maps nested inside those children start collapsed.
+Each node is one line: a disclosure arrow for nested values, the field name or list
+index in muted text, then the value (long text wraps, null is muted) or a muted item
+or field count. Vertical guide lines mark which parent a nested line belongs to.
 
 
 ## Async coordination

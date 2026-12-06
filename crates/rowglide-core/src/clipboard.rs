@@ -128,7 +128,8 @@ impl Output<'_> {
                 "Invalid cell index or clipboard nesting limit exceeded".into(),
             ));
         }
-        if array.is_null(row) {
+        // Arrow's `Null` type has no validity buffer, so `is_null` reports its rows as valid.
+        if array.is_null(row) || array.data_type().is_null() {
             self.write_all(b"null")?;
             return Ok(());
         }

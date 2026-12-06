@@ -105,6 +105,7 @@ impl Workspace {
                             local,
                         ));
                         this.inspector.pending_cell = None;
+                        this.inspector.expand_defaults();
                     }
                     cx.notify();
                     true
