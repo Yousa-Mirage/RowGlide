@@ -456,7 +456,11 @@ mod tests {
     #[test]
     fn non_ascii_time_is_rejected() {
         let column = DataType::Timestamp(TimeUnit::Microsecond, None);
-        for text in ["2024-01-01 é23456", "2024-01-01 12:00:0é", "2024-01-01 时间"] {
+        for text in [
+            "2024-01-01 é23456",
+            "2024-01-01 12:00:0é",
+            "2024-01-01 时间",
+        ] {
             assert!(
                 crate::parse_filter_value(&column, text).is_err(),
                 "{text} should be rejected"

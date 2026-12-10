@@ -299,6 +299,7 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
             tr_string!("errors.request.stats_unsupported")
         }
         RequestError::ExportOverwritesSource => tr_string!("errors.request.export_source"),
+        RequestError::ExportIntoDataset => tr_string!("errors.request.export_dataset"),
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
         RequestError::NonUtf8Path => tr_string!("errors.request.non_utf8_path"),

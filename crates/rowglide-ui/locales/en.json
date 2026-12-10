@@ -330,6 +330,7 @@
       "read_long_lines_unsupported": "Long lines cannot be allowed for this file",
       "export_unsupported": "This backend cannot export results",
       "export_source": "Choose an export file other than the source file",
+      "export_dataset": "Choose a folder outside the dataset folder for the export",
       "stats_unsupported": "This backend cannot compute column statistics"
     },
     "limit": {

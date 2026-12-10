@@ -25,7 +25,8 @@ const OUTPUT: &str = "rowglide_export";
 /// as long as a SQL stream. Registers the source in a private session, builds the
 /// statement with `sql::export`, copies into a temporary file beside `path` and renames
 /// it over `path` once the copy finished and the source is still unchanged. A `path`
-/// naming a file the source reads is refused with `RequestError::ExportOverwritesSource`
+/// naming a file the source reads is refused with `RequestError::ExportOverwritesSource`,
+/// and one inside a dataset source's folder with `RequestError::ExportIntoDataset`,
 /// before anything is written. Engine
 /// failures are classified like scan failures; cancellation interrupts DuckDB and
 /// returns `QueryError::Cancelled`. Every failure removes the temporary file.
@@ -73,6 +74,12 @@ fn copy(
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
     };
+    // Any new file in a dataset folder changes the dataset the export reads.
+    if let (Some(parts), Ok(folder)) = (file.target.parts(), folder.canonicalize())
+        && folder.starts_with(&parts.root)
+    {
+        return Err(RequestError::ExportIntoDataset.into());
+    }
     let temporary = tempfile::Builder::new()
         .prefix(".rowglide-export-")
         .suffix(".part")

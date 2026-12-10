@@ -330,6 +330,7 @@
       "read_long_lines_unsupported": "此文件不能放宽行长度上限",
       "export_unsupported": "当前后端无法导出结果",
       "export_source": "请选择与源文件不同的导出文件",
+      "export_dataset": "请将导出文件保存到数据集文件夹之外",
       "stats_unsupported": "当前后端无法计算列统计"
     },
     "limit": {

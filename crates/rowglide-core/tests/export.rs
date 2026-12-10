@@ -197,7 +197,10 @@ fn failures_keep_the_destination_and_clean_up() -> Result<(), Box<dyn Error>> {
         ExportFormat::Csv,
         Cancellation::default(),
     );
-    assert!(matches!(escaped, Err(QueryError::Request(_))), "{escaped:?}");
+    assert!(
+        matches!(escaped, Err(QueryError::Request(_))),
+        "{escaped:?}"
+    );
     let cancel = Cancellation::default();
     let stopper = cancel.clone();
     let worker = thread::spawn(move || {
@@ -276,5 +279,54 @@ fn csv_source_sorts_ties_in_scan_order() -> Result<(), Box<dyn Error>> {
         column(&path, ExportFormat::JsonLines, "id")?,
         ["1", "3", "5", "2", "4"]
     );
+    Ok(())
+}
+
+/// Exports of a dataset folder must go outside it: a file inside would change the
+/// dataset. The refusal leaves the folder untouched and the source still current.
+#[test]
+fn dataset_exports_stay_outside_the_folder() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let dataset = temp.path().join("dataset");
+    std::fs::create_dir_all(dataset.join("year=2025"))?;
+    std::fs::create_dir_all(dataset.join("year=2026"))?;
+    fixture(&dataset.join("year=2025").join("part-0.parquet"))?;
+    fixture(&dataset.join("year=2026").join("part-1.parquet"))?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&dataset, Cancellation::default())?;
+    let query = Query::sql(source.id, "SELECT id FROM current_file");
+    for inside in [
+        dataset.join("subset.csv"),
+        dataset.join("year=2026").join("subset.parquet"),
+    ] {
+        let refused = backend.export(
+            query.clone(),
+            &inside,
+            ExportFormat::Csv,
+            Cancellation::default(),
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(QueryError::Request(
+                    rowglide_core::RequestError::ExportIntoDataset
+                ))
+            ),
+            "{refused:?}"
+        );
+        assert!(!inside.exists());
+    }
+    assert_eq!(entries(&dataset)?, ["year=2025", "year=2026"]);
+    assert_eq!(entries(&dataset.join("year=2026"))?, ["part-1.parquet"]);
+    let outside = temp.path().join("subset.csv");
+    let rows = backend.export(
+        query.clone(),
+        &outside,
+        ExportFormat::Csv,
+        Cancellation::default(),
+    )?;
+    assert_eq!(rows, 10);
+    // The source is unchanged, so queries keep working.
+    assert!(!backend.source_changed(source.id)?);
     Ok(())
 }

@@ -85,6 +85,10 @@ pub enum RequestError {
     /// the data being exported.
     #[error("Choose an export file other than the source file")]
     ExportOverwritesSource,
+    /// The export destination is inside the dataset folder being exported; a new file
+    /// there changes the dataset (a Parquet file even becomes one of its parts).
+    #[error("Choose a folder outside the dataset folder for the export")]
+    ExportIntoDataset,
     /// The requested result row has not been produced or lies outside the result.
     #[error("Result row is unavailable")]
     RowUnavailable,
