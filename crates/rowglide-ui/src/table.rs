@@ -440,9 +440,9 @@ impl TableDelegate for Grid {
     /// Render one visible cell using a compact Arrow summary and ellipsis overflow.
     ///
     /// `row` is relative to the retained page/result and `col` is a visible column index
-    /// supplied by TableState. Missing SQL rows show a loading label; `null` summaries use
-    /// the muted color. Each menu retains its original typed target. Rendering performs
-    /// no synchronous backend or disk access.
+    /// supplied by TableState. Missing SQL rows show a loading label; null values (not
+    /// text reading `null`) use the muted color. Each menu retains its original typed
+    /// target. Rendering performs no synchronous backend or disk access.
     fn render_td(
         &mut self,
         row: usize,
@@ -453,8 +453,12 @@ impl TableDelegate for Grid {
         let Some(source) = self.schema_index(col) else {
             return div().into_any_element();
         };
-        let value = self
-            .cell(row, source)
+        let cell = self.cell(row, source);
+        // Only a real null is muted; text that reads "null" is ordinary data.
+        let null = cell
+            .as_ref()
+            .is_some_and(|(array, local)| cells::is_null(array.as_ref(), *local));
+        let value = cell
             .map(|(array, local)| cells::summary(&array, local))
             .unwrap_or_else(|| {
                 if self.sql_result.is_some() {
@@ -463,7 +467,7 @@ impl TableDelegate for Grid {
                     String::new()
                 }
             });
-        let color = if value == "null" {
+        let color = if null {
             cx.theme().muted_foreground
         } else {
             cx.theme().foreground
