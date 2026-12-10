@@ -4,10 +4,59 @@ use crate::{BrowseQuery, Query, QueryError};
 use arrow_schema::Schema;
 use duckdb::types::Value;
 use sqlparser::{
-    dialect::DuckDbDialect,
+    dialect::{Dialect, DuckDbDialect},
     parser::ParserError,
     tokenizer::{Location, Token, Tokenizer},
 };
+use std::any::TypeId;
+
+/// sqlparser's DuckDB dialect for tokenizing, plus DuckDB's `E'…'` escape strings.
+///
+/// sqlparser's `DuckDbDialect` does not tokenize `E'…'`, so a backslash-escaped quote
+/// such as `E'\''` would end the string early for the validator but not for DuckDB,
+/// hiding semicolons and parentheses DuckDB executes, or rejecting valid text. This
+/// wrapper reports itself as the DuckDB dialect and forwards every tokenizer hook
+/// `DuckDbDialect` overrides; the other hooks keep sqlparser's defaults, as they do
+/// for `DuckDbDialect` itself.
+#[derive(Debug)]
+struct DuckDbTokens;
+
+impl Dialect for DuckDbTokens {
+    /// Identify as `DuckDbDialect`, so DuckDB-only tokens such as `//` are recognized.
+    fn dialect(&self) -> TypeId {
+        TypeId::of::<DuckDbDialect>()
+    }
+
+    /// Whether `ch` can start an unquoted identifier in DuckDB.
+    fn is_identifier_start(&self, ch: char) -> bool {
+        DuckDbDialect {}.is_identifier_start(ch)
+    }
+
+    /// Whether `ch` can continue an unquoted identifier in DuckDB.
+    fn is_identifier_part(&self, ch: char) -> bool {
+        DuckDbDialect {}.is_identifier_part(ch)
+    }
+
+    /// Whether DuckDB's `~~` LIKE operators are tokens.
+    fn supports_tilde_like_match_operator(&self) -> bool {
+        DuckDbDialect {}.supports_tilde_like_match_operator()
+    }
+
+    /// Whether numeric literals may contain `_` separators.
+    fn supports_numeric_literal_underscores(&self) -> bool {
+        DuckDbDialect {}.supports_numeric_literal_underscores()
+    }
+
+    /// Whether block comments nest.
+    fn supports_nested_comments(&self) -> bool {
+        DuckDbDialect {}.supports_nested_comments()
+    }
+
+    /// DuckDB reads `E'…'` as a string with backslash escapes.
+    fn supports_string_escape_constant(&self) -> bool {
+        true
+    }
+}
 
 /// Quote one SQL identifier, doubling embedded double quotes.
 ///
@@ -149,7 +198,7 @@ const CHANGE_KEYWORDS: &[&str] = &["INSERT", "UPDATE", "DELETE", "MERGE"];
 /// string) and `RequestError::NotSingleQuery` for other statement shapes. This
 /// validator is not a sandbox for untrusted SQL; DuckDB remains the execution authority.
 fn validate_sql(sql: &str) -> Result<String, QueryError> {
-    let tokens = Tokenizer::new(&DuckDbDialect {}, sql)
+    let tokens = Tokenizer::new(&DuckDbTokens, sql)
         .tokenize()
         .map_err(ParserError::from)?;
     let mut statements = tokens
@@ -403,7 +452,7 @@ fn browse_all(
 /// statement early. Comments after the statement but before its semicolon are kept.
 fn single_statement(sql: &str) -> Result<&str, QueryError> {
     validate_sql(sql)?;
-    let tokens = Tokenizer::new(&DuckDbDialect {}, sql)
+    let tokens = Tokenizer::new(&DuckDbTokens, sql)
         .tokenize_with_location()
         .map_err(ParserError::from)?;
     let position = |location: Location| {
@@ -539,8 +588,36 @@ mod tests {
             "SELECT 1) TO 'x.csv' (FORMAT csv",
             "SELECT (1",
             "DELETE FROM t",
+            // An E-string quote escape must not hide a closing parenthesis.
+            r"SELECT E'\'' ) TO 'x.csv' (FORMAT csv); COPY (SELECT 1 --'",
         ] {
             assert!(single_statement(sql).is_err(), "{sql}");
+        }
+        assert_eq!(
+            single_statement(r"SELECT E'it\'s;)' AS a;")?,
+            r"SELECT E'it\'s;)' AS a"
+        );
+        Ok(())
+    }
+
+    /// E-strings are tokenized as DuckDB reads them: escaped quotes neither end the
+    /// string nor hide a second statement, and DuckDB-only tokens are kept.
+    #[test]
+    fn escape_strings_are_tokenized_like_duckdb() -> Result<(), QueryError> {
+        use super::validate_sql;
+        validate_sql(r"SELECT E'it\'s' AS a, e'\\' AS b")?;
+        validate_sql("SELECT 7 // 2, 1_000, 'a\\' AS plain /* /* nested */ */")?;
+        for sql in [
+            r"SELECT E'\'' AS a; COPY (SELECT 1) TO 'x.csv'; SELECT '' --'",
+            r"SELECT E'\';' ; DELETE FROM t",
+        ] {
+            assert!(
+                matches!(
+                    validate_sql(sql),
+                    Err(QueryError::Request(RequestError::NotSingleQuery))
+                ),
+                "{sql}"
+            );
         }
         Ok(())
     }

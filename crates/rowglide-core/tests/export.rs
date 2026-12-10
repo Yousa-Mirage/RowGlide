@@ -187,6 +187,17 @@ fn failures_keep_the_destination_and_clean_up() -> Result<(), Box<dyn Error>> {
         matches!(escaping, Err(QueryError::Request(_))),
         "{escaping:?}"
     );
+    // An escaped quote in an E-string cannot hide the closing parenthesis either.
+    let escaped = backend.export(
+        Query::sql(
+            source.id,
+            r"SELECT E'\'' ) TO 'elsewhere.csv' (FORMAT csv); COPY (SELECT 1 --'",
+        ),
+        &path,
+        ExportFormat::Csv,
+        Cancellation::default(),
+    );
+    assert!(matches!(escaped, Err(QueryError::Request(_))), "{escaped:?}");
     let cancel = Cancellation::default();
     let stopper = cancel.clone();
     let worker = thread::spawn(move || {
