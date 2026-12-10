@@ -472,6 +472,59 @@ mod tests {
         Ok(())
     }
 
+    /// Every literal key passed to `tr!` or `tr_string!` in the crate's sources exists
+    /// in the English catalog (which the test above matches against Chinese), so no
+    /// control shows a raw key.
+    #[test]
+    fn keys_used_in_code_exist() -> Result<(), Box<dyn std::error::Error>> {
+        let mut english = BTreeMap::new();
+        messages(
+            &serde_json::from_str(include_str!("../locales/en.json"))?,
+            "",
+            &mut english,
+        );
+        let mut folders = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut missing = Vec::new();
+        let mut checked = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path)?;
+                for call in ["tr!(\"", "tr_string!(\""] {
+                    for (start, _) in source.match_indices(call) {
+                        // Skip longer macro names ending the same way, such as `include_str!`.
+                        let preceding = source[..start].chars().next_back();
+                        if preceding.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                            continue;
+                        }
+                        let rest = &source[start + call.len()..];
+                        let Some(key) = rest.split('"').next() else {
+                            continue;
+                        };
+                        // Skip the macro definitions' own patterns.
+                        if key.is_empty() || key.contains(['$', ' ', '{']) {
+                            continue;
+                        }
+                        checked += 1;
+                        if !english.contains_key(key) {
+                            missing.push(format!("{}: {key}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "Only {checked} keys found; is the scan broken?");
+        assert!(missing.is_empty(), "Missing keys: {missing:#?}");
+        Ok(())
+    }
+
     /// Use only the first native preference and normalize Chinese region/script variants.
     #[test]
     fn system_language_selection() {

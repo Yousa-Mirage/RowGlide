@@ -126,7 +126,7 @@ impl Workspace {
                 Button::new("reload-source")
                     .small()
                     .label(if self.reload.source.is_some() {
-                        tr!("files.reload.source")
+                        tr!("files.reloading")
                     } else {
                         tr!("files.reload")
                     })
