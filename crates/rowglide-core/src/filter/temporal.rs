@@ -268,14 +268,23 @@ fn timestamp_literal(input: &str, data_type: &DataType) -> Result<TimestampLiter
 }
 
 /// Split a trailing `Z` or `±HH:MM` offset from a time literal.
+///
+/// Text without such a suffix, including text whose last six bytes do not start on a
+/// character boundary, is returned whole with no offset; a malformed `±` suffix fails
+/// with `ValueProblem::Offset`.
 fn split_offset(text: &str) -> Result<(&str, Option<TimeDelta>), FilterError> {
     if let Some(time) = text.strip_suffix('Z') {
         return Ok((time, Some(TimeDelta::zero())));
     }
-    let Some(split) = text.len().checked_sub(6) else {
+    // The offset is six ASCII bytes; a split inside a multi-byte character means
+    // there is none, and the time parser then rejects the text.
+    let Some((time, offset)) = text
+        .len()
+        .checked_sub(6)
+        .and_then(|split| text.split_at_checked(split))
+    else {
         return Ok((text, None));
     };
-    let (time, offset) = (&text[..split], &text[split..]);
     if !offset.starts_with(['+', '-']) {
         return Ok((text, None));
     }
@@ -442,6 +451,19 @@ fn ticks(value: NaiveDateTime, unit: TimeUnit) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Non-ASCII text where an offset would start is rejected as a value, not a panic.
+    #[test]
+    fn non_ascii_time_is_rejected() {
+        let column = DataType::Timestamp(TimeUnit::Microsecond, None);
+        for text in ["2024-01-01 é23456", "2024-01-01 12:00:0é", "2024-01-01 时间"] {
+            assert!(
+                crate::parse_filter_value(&column, text).is_err(),
+                "{text} should be rejected"
+            );
+        }
+        assert_eq!(split_offset("é23456"), Ok(("é23456", None)));
+    }
 
     /// Shorthand for a UTC-zoned microsecond timestamp column.
     fn zoned() -> DataType {
