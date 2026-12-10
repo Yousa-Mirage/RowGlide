@@ -1445,6 +1445,28 @@ impl Backend for DuckDbBackend {
             &self.database,
         )
     }
+
+    /// Summarize one column of the complete result on the calling thread; see
+    /// `super::stats::run`. Browse requests must match the source's schema revision.
+    fn column_stats(
+        &self,
+        query: Query,
+        column: usize,
+        cancel: Cancellation,
+    ) -> Result<crate::ColumnStats, QueryError> {
+        cancel.check()?;
+        let file = self
+            .registry()?
+            .get(query.source())
+            .and_then(Clone::clone)
+            .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
+        if let Query::Browse(browse) = &query
+            && browse.schema_revision != file.info.schema_revision
+        {
+            return Err(crate::FilterError::SchemaChanged.into());
+        }
+        super::stats::run(&file, &query, column, &cancel, &self.gate, &self.database)
+    }
 }
 
 #[cfg(test)]

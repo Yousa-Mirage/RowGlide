@@ -15,6 +15,7 @@ mod query;
 mod sizing;
 mod sql;
 mod state;
+mod stats;
 mod status;
 
 use status::Status;
@@ -46,6 +47,8 @@ enum ResizePanel {
     Inspector,
     /// Parquet metadata, independent of the cell preview width.
     FileInfo,
+    /// Column statistics, with their own remembered width.
+    Stats,
 }
 
 impl Render for ResizePanel {
@@ -147,6 +150,8 @@ pub(crate) struct Workspace {
     // Optional panels and selected-cell expansion.
     /// Independent Parquet metadata presentation and cancellation lifecycle.
     file_info: file_info::InfoView,
+    /// Column statistics panel with its own request lifecycle and width.
+    stats: stats::StatsView,
     /// Whether to render the SQL panel; synchronized with the active tab mode.
     sql_open: bool,
     /// Selected cell, pending SQL cell, expanded nodes and width of the value inspector.
@@ -260,6 +265,12 @@ impl Workspace {
                     this.quick_filter(event, window, cx);
                 },
             ),
+            cx.subscribe(
+                &events,
+                |this, _, event: &crate::table::StatsRequested, cx| this.open_stats(event, cx),
+            ),
+            // Recompute or close the statistics panel when the displayed result changes.
+            cx.observe_self(|this, cx| this.sync_stats(cx)),
             cx.subscribe(
                 &events,
                 |this, _, event: &crate::table::ColumnVisibility, cx| {
@@ -382,6 +393,7 @@ impl Workspace {
             file_info: file_info::InfoView::new(window, cx),
             inspector: inspector::InspectorState::new(crate::zoom::scale(cx, 320.)),
             file_info_width: crate::zoom::scale(cx, 480.),
+            stats: stats::StatsView::new(crate::zoom::scale(cx, 360.)),
             sql_height: controls::SQL_HEIGHT * crate::zoom::factor(cx),
             column_picker: None,
             large_file_bytes: columns::LARGE_FILE_BYTES,
@@ -418,6 +430,7 @@ impl Workspace {
         self.zoom_percent = percent;
         self.inspector.width *= ratio;
         self.file_info_width *= ratio;
+        self.stats.width *= ratio;
         self.sql_height *= ratio;
         let rescale = |widths: &mut Option<Vec<Pixels>>| {
             for width in widths.iter_mut().flatten() {
@@ -624,6 +637,7 @@ impl Render for Workspace {
                         ResizePanel::FileInfo => {
                             (&mut this.file_info_width, crate::zoom::scale(cx, 320.))
                         }
+                        ResizePanel::Stats => (&mut this.stats.width, crate::zoom::scale(cx, 280.)),
                     };
                     *width = (event.bounds.right() - event.event.position.x)
                         .clamp(minimum.min(maximum), maximum);
@@ -662,7 +676,9 @@ impl Render for Workspace {
                             ),
                     ),
             );
-        if tab.info.open && tab.source.parquet.is_some() {
+        if let Some(target) = &self.stats.target {
+            body = body.child(self.render_stats(target, cx));
+        } else if tab.info.open && tab.source.parquet.is_some() {
             body = body.child(self.render_file_info(tab, cx));
         } else if let Some((name, array, row)) = self.inspector.selected.clone() {
             body = body.child(self.render_inspector(name, array, row, cx));

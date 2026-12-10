@@ -33,6 +33,8 @@ pub enum Operation {
     ReadLongLines,
     /// Writing a complete query result to a file.
     Export,
+    /// Summarizing one column of a complete query result.
+    ColumnStats,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.

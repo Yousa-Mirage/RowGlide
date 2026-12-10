@@ -26,6 +26,8 @@
   any cell or selection as plain text or JSON at full precision.
 - **Export results**: save a filtered and sorted view or a SQL result as CSV,
   Parquet or JSON Lines.
+- **Column statistics**: nulls, distinct values, range, a histogram and the most
+  common values of any column, computed over the whole result.
 - **Stay responsive**: reading, sorting, filtering and copying run off the UI thread;
   the table is virtualized and memory use is bounded.
 - **Feel at home**: light/dark themes, English and Chinese, interface zoom and full
@@ -122,6 +124,14 @@ memory grows with Limit and row width.
   **Exclude this value** (**Show only null values / Exclude null values** for a null
   cell) to add an exact condition on that column and apply it. Like `≠`, excluding a
   value also drops null rows.
+- **Column statistics**: right-click a column header and choose **Column
+  statistics** to open a side panel with the row, null and distinct counts, the
+  minimum and maximum of numeric and date/time columns, a histogram of numeric
+  columns and the ten most common values. In Browse the figures cover every row
+  matching the applied search and filters (not only the page) and update when they
+  change; in SQL they cover the whole result of the last executed statement, which
+  runs again. Hover a histogram bar for its range and count. NaN and infinities are
+  counted separately and left out of the range and histogram.
 - **Columns**: hide columns from the header menu, select several with Shift or
   Cmd/Ctrl, and restore them from the toolbar.
 

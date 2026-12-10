@@ -12,6 +12,7 @@ mod freshness;
 mod parquet;
 mod reader;
 mod sql;
+mod stats;
 mod stream;
 
 pub use database::EngineLimits;

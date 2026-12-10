@@ -259,7 +259,8 @@
     "filter_value": "仅显示此值",
     "exclude_value": "排除此值",
     "filter_null": "仅显示空值",
-    "exclude_null": "排除空值"
+    "exclude_null": "排除空值",
+    "column_stats": "列统计"
   },
   "errors": {
     "open_one": "无法打开 %{name}",
@@ -328,7 +329,8 @@
       "widen_rows_unsupported": "此文件不能为多出的字段添加列",
       "read_long_lines_unsupported": "此文件不能放宽行长度上限",
       "export_unsupported": "当前后端无法导出结果",
-      "export_source": "请选择与源文件不同的导出文件"
+      "export_source": "请选择与源文件不同的导出文件",
+      "stats_unsupported": "当前后端无法计算列统计"
     },
     "limit": {
       "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",
@@ -505,5 +507,25 @@
     "cancelled": "已取消导出",
     "failed": "导出失败：%{error}",
     "cancel": "取消导出"
+  },
+  "stats": {
+    "close": "关闭列统计",
+    "scope_browse": "当前搜索与筛选匹配的全部行",
+    "scope_sql": "上次执行的 SQL 的完整结果（会重新执行）",
+    "loading": "正在计算统计…",
+    "rows": "行数",
+    "nulls": "空值",
+    "distinct": "独立值",
+    "non_finite": "NaN / 无穷",
+    "min": "最小值",
+    "max": "最大值",
+    "share": "%{count}（%{percent}%）",
+    "histogram": "分布",
+    "histogram_peak": "最高区间：%{count}",
+    "bin": "%{range}：%{count} 行",
+    "finite_only": "不含 NaN 与无穷值",
+    "top": "最常见的值",
+    "no_values": "没有非空值",
+    "unique": "每个值只出现一次"
   }
 }

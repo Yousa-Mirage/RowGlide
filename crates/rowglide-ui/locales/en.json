@@ -259,7 +259,8 @@
     "filter_value": "Filter to this value",
     "exclude_value": "Exclude this value",
     "filter_null": "Show only null values",
-    "exclude_null": "Exclude null values"
+    "exclude_null": "Exclude null values",
+    "column_stats": "Column statistics"
   },
   "errors": {
     "open_one": "Cannot open %{name}",
@@ -328,7 +329,8 @@
       "widen_rows_unsupported": "Extra columns cannot be added for this file",
       "read_long_lines_unsupported": "Long lines cannot be allowed for this file",
       "export_unsupported": "This backend cannot export results",
-      "export_source": "Choose an export file other than the source file"
+      "export_source": "Choose an export file other than the source file",
+      "stats_unsupported": "This backend cannot compute column statistics"
     },
     "limit": {
       "dataset_parts": "The folder contains more than %{parts} Parquet files",
@@ -505,5 +507,25 @@
     "cancelled": "Export cancelled",
     "failed": "Export failed: %{error}",
     "cancel": "Cancel export"
+  },
+  "stats": {
+    "close": "Close column statistics",
+    "scope_browse": "All rows matching the current search and filters",
+    "scope_sql": "The whole result of the last executed SQL, which runs again",
+    "loading": "Computing statistics…",
+    "rows": "Rows",
+    "nulls": "Nulls",
+    "distinct": "Distinct",
+    "non_finite": "NaN / ∞",
+    "min": "Minimum",
+    "max": "Maximum",
+    "share": "%{count} (%{percent}%)",
+    "histogram": "Distribution",
+    "histogram_peak": "Highest bin: %{count}",
+    "bin": "%{range}: %{count} rows",
+    "finite_only": "NaN and infinite values are left out",
+    "top": "Most common values",
+    "no_values": "No non-null values",
+    "unique": "Every value occurs once"
   }
 }

@@ -1,6 +1,6 @@
 //! Actions on the original field represented by a visible column header.
 
-use super::{ColumnVisibility, Grid, SortRequested, sizing};
+use super::{ColumnVisibility, Grid, SortRequested, StatsRequested, sizing};
 use crate::{
     clipboard::{range::RangeCopy, range_menu},
     i18n::tr,
@@ -126,7 +126,16 @@ impl Grid {
                                 }),
                         );
                     }
-                    menu = menu.separator();
+                    let events = events.clone();
+                    menu = menu
+                        .item(PopupMenuItem::new(tr!("table.column_stats")).on_click(
+                            move |_, _, cx| {
+                                events.update(cx, |_, cx| {
+                                    cx.emit(StatsRequested { view_id, column })
+                                });
+                            },
+                        ))
+                        .separator();
                 }
                 if let Some(data) = data {
                     menu = range_menu(menu, data, events.clone()).separator();

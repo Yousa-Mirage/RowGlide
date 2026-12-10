@@ -109,6 +109,19 @@ pub(crate) struct FilterRequested {
 
 impl EventEmitter<FilterRequested> for GridEvents {}
 
+/// Request from a column header's context menu to summarize that column.
+///
+/// The workspace opens the statistics panel for the column over the tab's complete
+/// result; a stale `view_id` is ignored.
+pub(crate) struct StatsRequested {
+    /// Table session that opened the menu; a later page or tab makes the request stale.
+    pub(crate) view_id: u64,
+    /// Position of the column in the displayed result's schema.
+    pub(crate) column: usize,
+}
+
+impl EventEmitter<StatsRequested> for GridEvents {}
+
 impl Grid {
     /// Release both corners and ignore pointer motion until the next cell press.
     pub(crate) fn clear_cell_range(&mut self) {

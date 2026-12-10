@@ -15,6 +15,8 @@ mod pagination;
 pub use dataset::{DatasetSummary, MAX_DATASET_PARTS, dataset_bytes};
 mod parquet;
 pub use parquet::{ParquetSummary, SchemaRow};
+mod stats;
+pub use stats::{Bin, ColumnStats, HISTOGRAM_BINS, Histogram, TOP_VALUES, TopValue};
 mod temporary;
 
 pub use temporary::{DiskQuota, cleanup_temporary_storage};

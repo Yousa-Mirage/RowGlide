@@ -243,6 +243,23 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::Export).into())
     }
 
+    /// Compute statistics of result column `column` of `query` over its complete result.
+    ///
+    /// A Browse request covers every row matching its search and filters; its sort,
+    /// Limit and Offset are ignored. An SQL request runs the statement again, so the
+    /// figures describe its whole result rather than the rows retained for display.
+    /// Blocking: call off the GUI thread. Does not modify Browse/SQL state; honors
+    /// cancellation with `QueryError::Cancelled`. Backends without statistics return
+    /// `Operation::ColumnStats` as unsupported.
+    fn column_stats(
+        &self,
+        _query: Query,
+        _column: usize,
+        _cancel: Cancellation,
+    ) -> Result<crate::ColumnStats, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::ColumnStats).into())
+    }
+
     /// Start a query and return its owned, pull-based result cursor.
     ///
     /// Startup may block while inspecting the result schema or executing the query.

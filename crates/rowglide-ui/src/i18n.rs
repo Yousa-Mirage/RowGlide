@@ -295,6 +295,9 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         RequestError::Unsupported(Operation::Export) => {
             tr_string!("errors.request.export_unsupported")
         }
+        RequestError::Unsupported(Operation::ColumnStats) => {
+            tr_string!("errors.request.stats_unsupported")
+        }
         RequestError::ExportOverwritesSource => tr_string!("errors.request.export_source"),
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),

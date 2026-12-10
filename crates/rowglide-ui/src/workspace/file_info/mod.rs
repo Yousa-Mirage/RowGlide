@@ -110,6 +110,9 @@ impl Workspace {
             return;
         };
         tab.info.open = !tab.info.open;
+        if tab.info.open {
+            self.close_stats(cx);
+        }
         self.refresh_file_info(cx);
     }
 

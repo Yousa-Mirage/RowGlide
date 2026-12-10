@@ -299,6 +299,7 @@ impl Workspace {
             return;
         };
         self.close_file_info(cx);
+        self.close_stats(cx);
         self.inspector.selected = self
             .table
             .read(cx)
@@ -327,7 +328,9 @@ impl Workspace {
 
     /// Close exactly one detail panel, otherwise clear the main cell selection.
     pub(super) fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab().is_some_and(|tab| tab.info.open) {
+        if self.stats.is_open() {
+            self.close_stats(cx);
+        } else if self.active_tab().is_some_and(|tab| tab.info.open) {
             self.close_file_info(cx);
         } else if self.inspector.selected.is_some() || self.inspector.pending_cell.is_some() {
             self.inspector.selected = None;
