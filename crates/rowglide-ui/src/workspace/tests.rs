@@ -1031,6 +1031,33 @@ fn paging_after_switch_uses_applied_query(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// A first Browse page still loading keeps the table in its loading state after a mode
+/// round trip instead of showing the empty-source text.
+#[gpui_kit::test]
+fn pending_page_stays_loading_after_switch(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                // No earlier page: the table has nothing to keep showing while loading.
+                view.table
+                    .update(cx, |table, _| table.delegate_mut().preview = None);
+                view.limit
+                    .update(cx, |state, cx| state.set_value("5", window, cx));
+                view.apply_filter(window, cx);
+                view.switch_mode(window, cx);
+                view.switch_mode(window, cx);
+                assert!(view.busy());
+                assert!(view.table.read(cx).delegate().loading);
+            });
+        })?;
+        cx.run_until_parked();
+        cx.update(|cx| assert!(!view.read(cx).table.read(cx).delegate().loading));
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Tab-specific handlers are no-ops once no tab remains, instead of panicking on an index.
 ///
 /// Late events (sort clicks, completions, shortcuts) can arrive after the last tab closes.

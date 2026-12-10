@@ -620,6 +620,9 @@ impl Workspace {
         self.inspector.selected = selected;
         self.inspector.expanded = expanded;
         let sortable = !self.sql_open;
+        // Like `run_browse`, a pending Browse page shows loading only when no earlier
+        // page is kept on screen; SQL loading follows its result in `watch_sql`.
+        let loading = sortable && preview.is_none() && self.busy();
         let sort = if sortable { self.query.sort } else { None };
         let empty_label = self.browse_empty_label(&self.query);
         self.table.update(cx, |table, cx| {
@@ -636,7 +639,7 @@ impl Workspace {
             grid.sql_result = sql_result;
             grid.sort = sort;
             grid.sortable = sortable;
-            grid.loading = false;
+            grid.loading = loading;
             table.refresh(cx);
         });
         self.watch_sql(cx);
