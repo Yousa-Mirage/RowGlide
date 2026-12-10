@@ -241,7 +241,11 @@ fn budgets_fail_explicitly() -> Result<(), QueryError> {
             limits,
         )?;
         let snapshot = finished(&result)?;
-        assert!(matches!(snapshot.phase, ResultPhase::Failed(_)));
+        let ResultPhase::Failed(error) = &snapshot.phase else {
+            return Err(disk::error("Expected a failed result"));
+        };
+        // Budget refusals keep their limit type instead of becoming Arrow errors.
+        assert!(matches!(**error, QueryError::Limit(_)), "{error:?}");
         assert!(snapshot.memory_bytes <= limits.memory_bytes);
         assert!(snapshot.disk_bytes <= limits.disk_bytes);
     }
@@ -410,7 +414,13 @@ fn global_disk_failure_preserves_memory_rows() -> Result<(), QueryError> {
     let first = small_result(store.clone())?;
     assert_eq!(finished(&first)?.phase, ResultPhase::Complete);
     let second = small_result(store.clone())?;
-    assert!(matches!(finished(&second)?.phase, ResultPhase::Failed(_)));
+    // The first result's refused spill stays with it; the second only learns that no
+    // memory could be reclaimed.
+    assert!(matches!(
+        finished(&second)?.phase,
+        ResultPhase::Failed(error)
+            if matches!(*error, QueryError::Limit(crate::LimitError::MemoryReclaim))
+    ));
     assert_eq!(first.snapshot().phase, ResultPhase::Complete);
     assert!(first.row(99).is_some());
     assert_eq!(store.usage().memory_bytes, bytes);

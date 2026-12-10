@@ -4,6 +4,7 @@ use super::budget::Resources;
 use crate::{QueryError, temporary::Directory};
 use arrow_array::RecordBatch;
 use arrow_ipc::{reader::StreamReader, writer::StreamWriter};
+use arrow_schema::ArrowError;
 use std::{
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom, Write},
@@ -74,21 +75,30 @@ struct LimitedWriter<'a> {
     remaining: u64,
     /// Lifetime and global quota for the file being appended.
     disk: &'a Disk,
+    /// Budget refusal behind the last failed write. Arrow wraps writer errors as
+    /// `ArrowError::IoError`, so `append` reports this typed cause instead.
+    refusal: Option<QueryError>,
+}
+
+impl LimitedWriter<'_> {
+    /// Keep `refusal` for `append` and return an I/O error for Arrow to pass through.
+    fn refuse(&mut self, refusal: QueryError) -> io::Error {
+        let error = io::Error::other(refusal.to_string());
+        self.refusal = Some(refusal);
+        error
+    }
 }
 
 impl Write for LimitedWriter<'_> {
     /// Reject a write before it would exceed the budget; account for actual written bytes.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() as u64 > self.remaining {
-            return Err(io::Error::other(
-                "SQL result exceeds the disk cache budget; narrow the query or add LIMIT",
-            ));
+            return Err(self.refuse(crate::LimitError::DiskCache.into()));
         }
         let reserved = bytes.len() as u64;
-        self.disk
-            .resources
-            .reserve_disk(reserved)
-            .map_err(io::Error::other)?;
+        if let Err(refusal) = self.disk.resources.reserve_disk(reserved) {
+            return Err(self.refuse(refusal));
+        }
         let written = match self.file.write(bytes) {
             Ok(written) => written,
             Err(error) => {
@@ -110,6 +120,10 @@ impl Write for LimitedWriter<'_> {
 
 /// Serialize one independent IPC stream at the current file offset within the disk budget.
 /// Returns its byte length; partial writes on error are never added to the row index.
+///
+/// A refused budget fails with its `LimitError` (`DiskCache` for this result's or the
+/// global budget), a filesystem failure with `QueryError::CacheIo` and an encoding
+/// failure with `QueryError::Data`.
 pub(super) fn append(
     file: &mut File,
     disk: &Disk,
@@ -117,15 +131,24 @@ pub(super) fn append(
     remaining: u64,
 ) -> Result<u64, QueryError> {
     let start = file.stream_position().map_err(QueryError::CacheIo)?;
-    let limited = LimitedWriter {
+    let mut limited = LimitedWriter {
         file,
         remaining,
         disk,
+        refusal: None,
     };
-    let mut writer = StreamWriter::try_new(limited, batch.schema().as_ref())?;
-    writer.write(batch)?;
-    writer.finish()?;
-    drop(writer);
+    let written = StreamWriter::try_new(&mut limited, batch.schema().as_ref())
+        .and_then(|mut writer| {
+            writer.write(batch)?;
+            writer.finish()
+        });
+    if let Err(error) = written {
+        return Err(match (limited.refusal.take(), error) {
+            (Some(refusal), _) => refusal,
+            (None, ArrowError::IoError(_, error)) => QueryError::CacheIo(error),
+            (None, error) => error.into(),
+        });
+    }
     file.flush().map_err(QueryError::CacheIo)?;
     Ok(file.stream_position().map_err(QueryError::CacheIo)? - start)
 }

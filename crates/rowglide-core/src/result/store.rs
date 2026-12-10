@@ -95,6 +95,11 @@ impl ResultStore {
 
     /// Reclaim reloadable caches first, then spill one memory-only batch at a time.
     /// The requester may be cancelled between writes; completed victims remain spillable.
+    ///
+    /// A failed spill of the requester's own batch fails the request with its cause. A
+    /// failed spill of another result only marks that result (see `persist`) and moves
+    /// on, so one result's disk trouble never fails another's reads; when nothing can
+    /// be reclaimed the request fails with `LimitError::MemoryReclaim`.
     fn reserve(
         &self,
         requester: &Shared,
@@ -151,7 +156,13 @@ impl ResultStore {
                     }
                 };
                 if let Some((index, batch)) = entry {
-                    let (offset, length) = self.persist(candidate, &batch)?;
+                    let (offset, length) = match self.persist(candidate, &batch) {
+                        Ok(segment) => segment,
+                        // Another result's failed spill stays with that result, which
+                        // keeps its rows in memory and stops spilling; try other victims.
+                        Err(_) if !std::ptr::eq(candidate.as_ref(), requester) => continue,
+                        Err(error) => return Err(error),
+                    };
                     let mut state = candidate.state();
                     state.segments[index].persisted = true;
                     state.segments[index].offset = offset;
