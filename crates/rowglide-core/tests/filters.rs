@@ -468,3 +468,86 @@ fn non_varchar_text_columns_are_searchable() -> Result<(), Box<dyn Error>> {
     }
     Ok(())
 }
+
+/// A literal taken from any scalar cell selects exactly the rows holding that value.
+///
+/// Neighbouring rows differ by one unit of each column's resolution (a nanosecond, a
+/// microsecond, one Float32 step, one decimal digit, trailing whitespace), so a rounded
+/// or period literal would select too many rows. Row 4 repeats row 1 and row 3 is null.
+#[test]
+fn cell_values_filter_exactly() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("cells.parquet");
+    let conn = duckdb::Connection::open_in_memory()?;
+    conn.execute(
+        "SET VARIABLE output = ?",
+        [path.to_str().ok_or("Invalid path")?],
+    )?;
+    conn.execute_batch(
+        "COPY (SELECT * FROM (VALUES
+          (1::UBIGINT, 'a', 0.1::FLOAT, 0.1::DOUBLE, 1.001::DECIMAL(10,3), DATE '2026-01-01',
+           TIMESTAMP_S '2026-01-01 00:00:01', TIMESTAMP_MS '2026-01-01 00:00:00.001',
+           TIMESTAMP '2026-01-01 00:00:00.000001', TIMESTAMP_NS '2026-01-01 00:00:00.000000001',
+           TIMESTAMPTZ '2026-01-01 00:00:00.000001+00', TIME '00:00:00.000001', true, -1::TINYINT),
+          (2::UBIGINT, 'a ', 0.10000001::FLOAT, 0.30000000000000004::DOUBLE, 1.002::DECIMAL(10,3), DATE '2026-01-02',
+           TIMESTAMP_S '2026-01-01 00:00:02', TIMESTAMP_MS '2026-01-01 00:00:00.002',
+           TIMESTAMP '2026-01-01 00:00:00.000002', TIMESTAMP_NS '2026-01-01 00:00:00.000000002',
+           TIMESTAMPTZ '2026-01-01 00:00:00.000002+00', TIME '00:00:00.000002', false, 127::TINYINT),
+          (3::UBIGINT, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+          (4::UBIGINT, 'a', 0.1::FLOAT, 0.1::DOUBLE, 1.001::DECIMAL(10,3), DATE '2026-01-01',
+           TIMESTAMP_S '2026-01-01 00:00:01', TIMESTAMP_MS '2026-01-01 00:00:00.001',
+           TIMESTAMP '2026-01-01 00:00:00.000001', TIMESTAMP_NS '2026-01-01 00:00:00.000000001',
+           TIMESTAMPTZ '2026-01-01 00:00:00.000001+00', TIME '00:00:00.000001', true, -1::TINYINT)
+        ) t(id, text, single, double, amount, day, ts_s, ts_ms, ts_us, ts_ns, moment, clock, flag, small))
+        TO (getvariable('output')) (FORMAT PARQUET)",
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let page = BrowsePage::new(100, 0)?.load(
+        &backend,
+        BrowseQuery {
+            source: source.id,
+            ..BrowseQuery::default()
+        },
+        &Cancellation::default(),
+    )?;
+    let batch = page.preview.batches.first().ok_or("Expected one batch")?;
+    let rows = batch.num_rows();
+    let fields = source.schema.fields();
+    for column in 1..fields.len() {
+        let data_type = fields[column].data_type();
+        let values = (0..rows)
+            .map(|row| rowglide_core::cell_filter_value(data_type, batch.column(column), row))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (row, value) in values.iter().enumerate() {
+            let condition = match value {
+                Some(value) => compare(column, CompareOp::Equals, value.clone()),
+                None => FilterCondition::IsNull {
+                    column,
+                    negated: false,
+                },
+            };
+            let expected = values
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| *other == value)
+                .map(|(other, _)| other as u64 + 1)
+                .collect::<Vec<_>>();
+            assert!(expected.contains(&(row as u64 + 1)));
+            let query = BrowseQuery {
+                source: source.id,
+                filters: vec![condition.clone()],
+                ..BrowseQuery::default()
+            };
+            assert_eq!(
+                ids(&backend, query)?,
+                expected,
+                "{}: {condition:?}",
+                fields[column].name()
+            );
+        }
+        assert_eq!(values[0], values[3], "{}", fields[column].name());
+        assert_ne!(values[0], values[1], "{}", fields[column].name());
+    }
+    Ok(())
+}

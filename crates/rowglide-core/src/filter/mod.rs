@@ -1,9 +1,11 @@
 //! Engine-independent scalar predicates, Arrow capabilities and strict value validation.
 
+mod cell;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod evaluate;
 mod parse;
 mod temporal;
+pub use cell::cell_filter_value;
 pub use parse::parse_filter_value;
 pub(crate) use temporal::{TemporalMatch, TemporalPoint, temporal_match};
 

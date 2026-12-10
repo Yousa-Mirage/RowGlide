@@ -354,6 +354,49 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Add a cell's quick filter to the active tab's drafts and apply them.
+    ///
+    /// Ignores requests from a stale table session, outside Browse and for a changed
+    /// source. The condition is appended after the current drafts (including unapplied
+    /// edits) unless an equal condition is already drafted, then the drafts are applied
+    /// exactly like Apply: every row is validated, Quick Search text is included, the
+    /// offset returns to zero because the conditions changed, and sorting is kept. An
+    /// invalid unapplied row reports its error and leaves the previous result in place,
+    /// while the new row stays in the drafts.
+    pub(super) fn quick_filter(
+        &mut self,
+        event: &crate::table::FilterRequested,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.view_id != self.table.read(cx).delegate().view_id {
+            return;
+        }
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.mode != super::TabMode::Browse || tab.changed {
+            return;
+        }
+        let Some(row) = draft_of(&event.condition, &tab.source.schema, self.next_filter_id) else {
+            return;
+        };
+        let mut drafts = self.browse_draft(cx);
+        if !drafts
+            .filters
+            .iter()
+            .any(|draft| draft.condition().as_ref() == Ok(&event.condition))
+        {
+            drafts.filters.push(row);
+            self.next_filter_id += 1;
+        }
+        if let Some(tab) = self.active_tab_mut() {
+            tab.drafts = drafts;
+        }
+        self.sync_filter_editors(window, cx);
+        self.apply_filter(window, cx);
+    }
+
     /// Restore all Browse drafts from the last successful query and close the editor.
     /// This does not cancel an executing query; query cancellation is a separate action.
     pub(super) fn discard_filter_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,21 +407,10 @@ impl Workspace {
         let schema = tab.source.schema.clone();
         let mut filters = Vec::new();
         for condition in &query.filters {
-            let Some(field) = schema.fields().get(condition.column()) else {
+            let Some(row) = draft_of(condition, &schema, self.next_filter_id) else {
                 continue;
             };
-            let (op, negated, value) = match condition {
-                FilterCondition::Compare { op, value, .. } => (Some(*op), false, value.input()),
-                FilterCondition::IsNull { negated, .. } => (None, *negated, String::new()),
-            };
-            filters.push(FilterDraft {
-                id: self.next_filter_id,
-                column: condition.column(),
-                data_type: field.data_type().clone(),
-                op,
-                negated,
-                value,
-            });
+            filters.push(row);
             self.next_filter_id += 1;
         }
         if let Some(tab) = self.active_tab_mut() {
@@ -433,6 +465,30 @@ impl Workspace {
             tr_string!("filters.applied", conditions = labels.join(" · "))
         }
     }
+}
+
+/// Recreate an editable draft row with identity `id` from a validated condition.
+///
+/// The value is the condition's canonical literal text. Returns `None` when the
+/// condition's column no longer exists in `schema`.
+fn draft_of(
+    condition: &FilterCondition,
+    schema: &arrow_schema::Schema,
+    id: usize,
+) -> Option<FilterDraft> {
+    let field = schema.fields().get(condition.column())?;
+    let (op, negated, value) = match condition {
+        FilterCondition::Compare { op, value, .. } => (Some(*op), false, value.input()),
+        FilterCondition::IsNull { negated, .. } => (None, *negated, String::new()),
+    };
+    Some(FilterDraft {
+        id,
+        column: condition.column(),
+        data_type: field.data_type().clone(),
+        op,
+        negated,
+        value,
+    })
 }
 
 /// Localize comparisons while keeping familiar mathematical symbols compact.

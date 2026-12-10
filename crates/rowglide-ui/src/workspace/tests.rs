@@ -1384,3 +1384,102 @@ fn downloads_stage_updates_that_install_on_quit(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// A cell's quick filter is offered only in Browse, appended once to the drafts and
+/// applied from the first page; a request from a stale table session is ignored.
+#[gpui_kit::test]
+async fn cell_quick_filter_applies_exact_value(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestAppContextExt;
+    use rowglide_core::{CompareOp, FilterCondition, FilterValue};
+    let outcome = async {
+        let (window, view) = fixture(cx)?;
+        let condition = cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.offset
+                    .update(cx, |state, cx| state.set_value("1000", window, cx));
+                let grid = view.table.read(cx).delegate();
+                let target = grid.copy_target(0, 2);
+                let filters = grid
+                    .quick_filters(2, target.as_ref())
+                    .ok_or("Expected quick filters for a text cell")?;
+                let [keep, exclude] = filters.conditions;
+                let FilterCondition::Compare {
+                    column: 2,
+                    op: CompareOp::Equals,
+                    value: FilterValue::Text(city),
+                } = &keep
+                else {
+                    return Err(format!("Unexpected condition {keep:?}").into());
+                };
+                assert!(!city.is_empty());
+                assert!(matches!(
+                    exclude,
+                    FilterCondition::Compare {
+                        op: CompareOp::NotEquals,
+                        ..
+                    }
+                ));
+                // A request from an earlier table session changes nothing.
+                view.quick_filter(
+                    &crate::table::FilterRequested {
+                        view_id: filters.view_id.wrapping_add(1),
+                        condition: keep.clone(),
+                    },
+                    window,
+                    cx,
+                );
+                assert!(view.current().drafts.filters.is_empty());
+                assert!(!view.busy());
+                let request = crate::table::FilterRequested {
+                    view_id: filters.view_id,
+                    condition: keep.clone(),
+                };
+                view.quick_filter(&request, window, cx);
+                assert!(view.busy());
+                assert_eq!(view.query.offset, 0);
+                assert_eq!(view.current().drafts.filters.len(), 1);
+                Ok::<_, Box<dyn std::error::Error>>(keep)
+            })
+        })??;
+        cx.wait_for(window, std::time::Duration::from_secs(5), |_, cx| {
+            !view.read(cx).busy()
+        })
+        .await;
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert!(!view.error, "{}", view.status);
+                assert_eq!(view.current().browse.filters, vec![condition.clone()]);
+                assert_eq!(view.current().browse.offset, 0);
+                let grid = view.table.read(cx).delegate();
+                let rows = grid.preview.as_ref().map_or(0, |preview| preview.rows);
+                assert!(rows > 0);
+                for row in 0..rows {
+                    let target = grid.copy_target(row, 2);
+                    let filters = grid.quick_filters(2, target.as_ref());
+                    assert_eq!(
+                        filters.map(|filters| filters.conditions[0].clone()),
+                        Some(condition.clone())
+                    );
+                }
+                // Choosing the same value again does not duplicate the condition.
+                let request = crate::table::FilterRequested {
+                    view_id: grid.view_id,
+                    condition: condition.clone(),
+                };
+                view.quick_filter(&request, window, cx);
+                assert_eq!(view.current().drafts.filters.len(), 1);
+                // SQL results have no source columns to filter.
+                view.table
+                    .update(cx, |table, _| table.delegate_mut().sortable = false);
+                let grid = view.table.read(cx).delegate();
+                assert!(
+                    grid.quick_filters(2, grid.copy_target(0, 2).as_ref())
+                        .is_none()
+                );
+            });
+        })?;
+        Ok::<(), Box<dyn std::error::Error>>(())
+    }
+    .await;
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

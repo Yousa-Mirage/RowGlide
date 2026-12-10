@@ -255,7 +255,11 @@
     "hidden_columns": "Hidden columns (%{count})",
     "empty_browse": "The source contains no rows",
     "empty_sql": "No SQL rows to display · run a query",
-    "no_result": "No result loaded · Apply to load a page"
+    "no_result": "No result loaded · Apply to load a page",
+    "filter_value": "Filter to this value",
+    "exclude_value": "Exclude this value",
+    "filter_null": "Show only null values",
+    "exclude_null": "Exclude null values"
   },
   "errors": {
     "open_one": "Cannot open %{name}",

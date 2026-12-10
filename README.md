@@ -116,6 +116,10 @@ memory grows with Limit and row width.
   match), integers, decimals, floats, booleans, dates and timestamps (with a date
   picker), and **is null / is not null**. Values are checked against the column
   type before anything runs. Use SQL for OR conditions or nested fields.
+- **Filter by a cell**: right-click a cell and choose **Filter to this value** or
+  **Exclude this value** (**Show only null values / Exclude null values** for a null
+  cell) to add an exact condition on that column and apply it. Like `≠`, excluding a
+  value also drops null rows.
 - **Columns**: hide columns from the header menu, select several with Shift or
   Cmd/Ctrl, and restore them from the toolbar.
 

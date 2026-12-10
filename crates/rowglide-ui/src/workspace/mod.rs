@@ -250,6 +250,13 @@ impl Workspace {
                     this.run(window, cx);
                 },
             ),
+            cx.subscribe_in(
+                &events,
+                window,
+                |this, _, event: &crate::table::FilterRequested, window, cx| {
+                    this.quick_filter(event, window, cx);
+                },
+            ),
             cx.subscribe(
                 &events,
                 |this, _, event: &crate::table::ColumnVisibility, cx| {

@@ -14,12 +14,14 @@ use arrow_array::{ArrayRef, RecordBatch};
 use arrow_schema::SchemaRef;
 use gpui_kit::component::{
     ActiveTheme,
-    menu::ContextMenuExt,
+    menu::{ContextMenuExt, PopupMenu, PopupMenuItem},
     table::{Column, ColumnSort, TableDelegate, TableState},
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use rowglide_core::{Preview, QueryResult, ResultSnapshot, Sort};
+use rowglide_core::{
+    CompareOp, FilterCondition, Preview, QueryResult, ResultSnapshot, Sort, cell_filter_value,
+};
 use std::{collections::BTreeSet, sync::Arc};
 
 /// Column-header event requesting a new global Browse sort.
@@ -92,6 +94,20 @@ pub(crate) struct ColumnVisibility {
 }
 
 impl EventEmitter<ColumnVisibility> for GridEvents {}
+
+/// Condition chosen from a Browse cell's context menu for that cell's column.
+///
+/// The condition is in source-schema coordinates and holds an exact literal taken from
+/// the cell, or a null test for a null cell. The workspace appends it to the tab's
+/// filter drafts and applies them like Apply; a stale `view_id` is ignored.
+pub(crate) struct FilterRequested {
+    /// Table session that opened the menu; a later page or tab makes the request stale.
+    pub(crate) view_id: u64,
+    /// Equality or inequality with the cell's value, or a null test.
+    pub(crate) condition: FilterCondition,
+}
+
+impl EventEmitter<FilterRequested> for GridEvents {}
 
 impl Grid {
     /// Release both corners and ignore pointer motion until the next cell press.
@@ -183,10 +199,84 @@ impl Grid {
         }
     }
 
+    /// Build the quick filters a Browse cell offers for its own column.
+    ///
+    /// `column` is a schema index and `target` the cell captured by the menu. A value
+    /// yields "equal to" and "not equal to" with an exact literal; a null cell yields
+    /// "is null" and "is not null". Returns `None` in SQL mode (result columns have no
+    /// source column), for nested or unfilterable types and for values without an exact
+    /// literal, such as NaN.
+    pub(crate) fn quick_filters(
+        &self,
+        column: usize,
+        target: Option<&CopyTarget>,
+    ) -> Option<QuickFilters> {
+        if !self.sortable {
+            return None;
+        }
+        let Some(CopyTarget::Cell(array, row)) = target else {
+            return None;
+        };
+        let schema = self.schema()?;
+        let field = schema.fields().get(column)?;
+        let conditions = match cell_filter_value(field.data_type(), array.as_ref(), *row).ok()? {
+            Some(value) => {
+                [CompareOp::Equals, CompareOp::NotEquals].map(|op| FilterCondition::Compare {
+                    column,
+                    op,
+                    value: value.clone(),
+                })
+            }
+            None => [false, true].map(|negated| FilterCondition::IsNull { column, negated }),
+        };
+        Some(QuickFilters {
+            view_id: self.view_id,
+            conditions,
+        })
+    }
+
     /// Whether either mode retains a result, including empty or partially loaded SQL data.
     pub(crate) fn has_result(&self) -> bool {
         self.preview.is_some() || self.sql_result.is_some()
     }
+}
+
+/// The two quick filters of one Browse cell, captured when its menu opens.
+pub(crate) struct QuickFilters {
+    /// Table session that owned the cell.
+    pub(crate) view_id: u64,
+    /// Keep-this-value then exclude-this-value conditions (or null then non-null tests).
+    pub(crate) conditions: [FilterCondition; 2],
+}
+
+/// Append a cell's quick filters below its copy actions.
+///
+/// Labels distinguish value conditions from null tests; each click emits one
+/// [`FilterRequested`] holding its captured condition.
+fn filter_menu(
+    mut menu: PopupMenu,
+    filters: QuickFilters,
+    events: Entity<GridEvents>,
+) -> PopupMenu {
+    menu = menu.separator();
+    for condition in filters.conditions {
+        let label = match condition {
+            FilterCondition::Compare {
+                op: CompareOp::Equals,
+                ..
+            } => tr!("table.filter_value"),
+            FilterCondition::Compare { .. } => tr!("table.exclude_value"),
+            FilterCondition::IsNull { negated: false, .. } => tr!("table.filter_null"),
+            FilterCondition::IsNull { negated: true, .. } => tr!("table.exclude_null"),
+        };
+        let events = events.clone();
+        let view_id = filters.view_id;
+        menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+            let condition = condition.clone();
+            events.update(cx, |_, cx| cx.emit(FilterRequested { view_id, condition }));
+        }));
+    }
+    menu
 }
 
 impl TableDelegate for Grid {
@@ -465,7 +555,15 @@ impl TableDelegate for Grid {
                 if let Some(range) = rectangle {
                     crate::clipboard::range_menu(menu, range, events.clone())
                 } else {
-                    copy_menu(menu, target.clone(), events.clone())
+                    let menu = copy_menu(menu, target.clone(), events.clone());
+                    let filters = table.upgrade().and_then(|table| {
+                        let grid = table.read(cx).delegate();
+                        grid.quick_filters(source, target.as_ref())
+                    });
+                    match filters {
+                        Some(filters) => filter_menu(menu, filters, events.clone()),
+                        None => menu,
+                    }
                 }
             })
             .into_any_element()
