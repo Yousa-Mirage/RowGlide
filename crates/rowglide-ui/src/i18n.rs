@@ -520,7 +520,10 @@ mod tests {
                 }
             }
         }
-        assert!(checked > 100, "Only {checked} keys found; is the scan broken?");
+        assert!(
+            checked > 100,
+            "Only {checked} keys found; is the scan broken?"
+        );
         assert!(missing.is_empty(), "Missing keys: {missing:#?}");
         Ok(())
     }

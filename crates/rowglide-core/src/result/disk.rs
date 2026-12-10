@@ -137,8 +137,8 @@ pub(super) fn append(
         disk,
         refusal: None,
     };
-    let written = StreamWriter::try_new(&mut limited, batch.schema().as_ref())
-        .and_then(|mut writer| {
+    let written =
+        StreamWriter::try_new(&mut limited, batch.schema().as_ref()).and_then(|mut writer| {
             writer.write(batch)?;
             writer.finish()
         });

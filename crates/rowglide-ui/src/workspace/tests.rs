@@ -1068,9 +1068,8 @@ fn run_during_repair_keeps_executed_sql(cx: &mut TestAppContext) {
             view.update(cx, |view, cx| {
                 view.switch_mode(window, cx);
                 view.reload.source = Some(view.current().source.id);
-                view.sql.update(cx, |editor, cx| {
-                    editor.set_value("SELECT 2", window, cx)
-                });
+                view.sql
+                    .update(cx, |editor, cx| editor.set_value("SELECT 2", window, cx));
                 view.run_sql(window, cx);
                 assert_eq!(view.current().last_sql, None);
                 assert!(!view.busy());
