@@ -9,6 +9,20 @@ use lsp_types::{
 use rowglide_core::Source;
 use std::rc::Rc;
 
+/// DuckDB's reserved keywords (`duckdb_keywords()` with category `reserved`), which a
+/// column name must quote to be read as an identifier.
+const RESERVED: &[&str] = &[
+    "all", "analyse", "analyze", "and", "any", "array", "as", "asc", "asymmetric", "both",
+    "case", "cast", "check", "collate", "column", "constraint", "create", "default",
+    "deferrable", "desc", "describe", "distinct", "do", "else", "end", "except", "false",
+    "fetch", "for", "foreign", "from", "group", "having", "in", "initially", "intersect",
+    "into", "lambda", "lateral", "leading", "limit", "not", "null", "offset", "on", "only",
+    "or", "order", "pivot", "pivot_longer", "pivot_wider", "placing", "primary", "qualify",
+    "references", "returning", "select", "show", "some", "summarize", "symmetric", "table",
+    "then", "to", "trailing", "true", "union", "unique", "unpivot", "using", "variadic", "when",
+    "where", "window", "with",
+];
+
 const KEYWORDS: &[&str] = &[
     "SELECT",
     "FROM",
@@ -112,10 +126,11 @@ impl SqlCompletionProvider {
         let columns = source
             .into_iter()
             .flat_map(|source| source.schema.fields().iter())
-            .map(|field| {
-                let name = quote_identifier(field.name());
-                item(
-                    &name,
+            .map(|field| CompletionItem {
+                // Match what the user types (the bare name), insert the quoted form.
+                filter_text: Some(field.name().clone()),
+                ..item(
+                    &quote_identifier(field.name()),
                     CompletionItemKind::FIELD,
                     Some(field.data_type().to_string()),
                 )
@@ -218,22 +233,31 @@ fn identifier_start(text: &str, offset: usize) -> usize {
         .map_or(0, |(index, character)| index + character.len_utf8())
 }
 
-/// Filter completion items by a case-insensitive ASCII prefix.
+/// Filter completion items by a case-insensitive prefix of their filter text (the
+/// bare column name for columns, otherwise the label). A leading `"` the user typed to
+/// start a quoted name is ignored.
 fn filtered(items: &[CompletionItem], query: &str) -> Vec<CompletionItem> {
+    let query = query.trim_start_matches('"').to_lowercase();
     items
         .iter()
-        .filter(|item| item.label.to_ascii_lowercase().starts_with(query))
+        .filter(|item| {
+            item.filter_text
+                .as_deref()
+                .unwrap_or(&item.label)
+                .to_lowercase()
+                .starts_with(&query)
+        })
         .cloned()
         .collect()
 }
 
-/// Quote a column name when it is not a plain SQL identifier.
+/// Quote a column name unless it is a plain SQL identifier that is not reserved.
 fn quote_identifier(name: &str) -> String {
     let plain = name.chars().enumerate().all(|(index, character)| {
         character == '_'
             || character.is_ascii_alphanumeric() && index > 0
             || character.is_ascii_alphabetic() && index == 0
-    });
+    }) && !RESERVED.contains(&name.to_ascii_lowercase().as_str());
     if plain {
         name.to_owned()
     } else {
@@ -273,5 +297,41 @@ mod tests {
     fn quotes_non_plain_column_names() {
         assert_eq!(quote_identifier("city"), "city");
         assert_eq!(quote_identifier("publish date"), "\"publish date\"");
+        assert_eq!(quote_identifier("Order"), "\"Order\"");
+        assert_eq!(quote_identifier("group"), "\"group\"");
+        assert_eq!(quote_identifier("orders"), "orders");
+    }
+
+    /// Quoted column names match the bare text the user types, with or without the
+    /// opening quote.
+    #[test]
+    fn quoted_columns_match_their_names() -> Result<(), &'static str> {
+        use arrow_schema::{DataType, Field, Schema};
+        use rowglide_core::Backend;
+        use std::sync::Arc;
+        let mut source = rowglide_core::MockBackend
+            .sources()
+            .into_iter()
+            .next()
+            .ok_or("Mock backend has no source")?;
+        source.schema = Arc::new(Schema::new(vec![
+            Field::new("publish date", DataType::Utf8, true),
+            Field::new("order", DataType::Int64, true),
+            Field::new("城市", DataType::Utf8, true),
+        ]));
+        let provider = SqlCompletionProvider::new(Some(&source));
+        for (text, label) in [
+            ("SELECT pu", "\"publish date\""),
+            ("SELECT \"pu", "\"publish date\""),
+            ("SELECT ord", "\"order\""),
+        ] {
+            let (_, items) = provider.matching_items(text, text.len());
+            assert_eq!(
+                items.first().map(|item| item.label.as_str()),
+                Some(label),
+                "{text}"
+            );
+        }
+        Ok(())
     }
 }
