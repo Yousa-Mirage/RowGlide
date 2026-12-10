@@ -10,6 +10,15 @@ use std::sync::Arc;
 pub(super) fn fixture(
     cx: &mut TestAppContext,
 ) -> Result<(gpui_kit::AnyWindowHandle, Entity<Workspace>), Box<dyn std::error::Error>> {
+    fixture_with(cx, Arc::new(MockBackend))
+}
+
+/// Open the [`fixture`] workspace over `backend`, which must expose the mock sources;
+/// the retained rows still come from [`MockBackend`].
+pub(super) fn fixture_with(
+    cx: &mut TestAppContext,
+    backend: Arc<dyn Backend>,
+) -> Result<(gpui_kit::AnyWindowHandle, Entity<Workspace>), Box<dyn std::error::Error>> {
     let store = ResultStore::new(CacheLimits::default())?;
     let cancel = Cancellation::default();
     let preview = Preview::collect(
@@ -21,8 +30,7 @@ pub(super) fn fixture(
         super::init(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| {
-                let mut view =
-                    Workspace::new(Arc::new(MockBackend), store, Vec::new(), None, window, cx);
+                let mut view = Workspace::new(backend, store, Vec::new(), None, window, cx);
                 let stamp = view.next_generation();
                 view.current_mut().browse_result.request.stop(stamp);
                 view.table.update(cx, |table, cx| {

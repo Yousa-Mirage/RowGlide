@@ -6,6 +6,7 @@
 mod anchors;
 mod database;
 mod engine;
+mod export;
 mod filter;
 mod freshness;
 mod parquet;

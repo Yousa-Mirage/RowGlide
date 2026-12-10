@@ -75,6 +75,15 @@ impl Target {
         }
     }
 
+    /// Whether canonical `path` is a file this target reads or was opened from: the
+    /// file, the original of a converted file or its UTF-8 copy, or a dataset part.
+    pub(super) fn contains(&self, path: &Path) -> bool {
+        match self {
+            Self::Converted { original, .. } if original == path => true,
+            _ => self.files().iter().any(|file| file == path),
+        }
+    }
+
     /// Dataset parts, or `None` for a single file.
     pub(super) fn parts(&self) -> Option<&Parts> {
         match self {
@@ -1403,6 +1412,37 @@ impl Backend for DuckDbBackend {
             self.gate.clone(),
             self.database.clone(),
             self.anchors.clone(),
+        )
+    }
+
+    /// Copy the complete result of `query` into `path` with DuckDB; see
+    /// `export::run`. A Browse request whose schema revision is stale is rejected.
+    fn export(
+        &self,
+        query: Query,
+        path: &Path,
+        format: crate::ExportFormat,
+        cancel: Cancellation,
+    ) -> Result<u64, QueryError> {
+        cancel.check()?;
+        let file = self
+            .registry()?
+            .get(query.source())
+            .and_then(Clone::clone)
+            .ok_or_else(|| QueryError::from(RequestError::SourceUnavailable))?;
+        if let Query::Browse(browse) = &query
+            && browse.schema_revision != file.info.schema_revision
+        {
+            return Err(crate::FilterError::SchemaChanged.into());
+        }
+        super::export::run(
+            &file,
+            &query,
+            path,
+            format,
+            &cancel,
+            &self.gate,
+            &self.database,
         )
     }
 }

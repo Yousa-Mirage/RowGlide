@@ -310,6 +310,31 @@ impl From<SqlQuery> for Query {
     }
 }
 
+/// File format of an exported result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    /// Comma-separated text with a header row; nested values are written as text.
+    Csv,
+    /// Zstandard-compressed Parquet that keeps the result's column types.
+    Parquet,
+    /// One JSON object per line; nested values stay JSON arrays and objects.
+    JsonLines,
+}
+
+impl ExportFormat {
+    /// Every format, in the order menus offer them.
+    pub const ALL: [Self; 3] = [Self::Csv, Self::Parquet, Self::JsonLines];
+
+    /// Conventional file name extension, without the leading dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv => "csv",
+            Self::Parquet => "parquet",
+            Self::JsonLines => "jsonl",
+        }
+    }
+}
+
 /// Typed Arrow buffers retained for display, independent of source metadata.
 ///
 /// This container represents either a complete Browse page from `BrowsePage::load`

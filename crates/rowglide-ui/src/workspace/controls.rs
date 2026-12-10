@@ -10,6 +10,7 @@ use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenuItem},
     resizable::{HandleEdge, resize_handle},
     tab::{Tab, TabBar},
+    tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -310,6 +311,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .child(self.export_button(cx))
                     .when(tab.source.parquet.is_some(), |group| {
                         group.child(
                             Button::new("file-info-toggle")
@@ -455,6 +457,19 @@ impl Workspace {
                         .child(message),
                 )
             })
+            .when_some(self.export.message.clone(), |s, message| {
+                s.child(
+                    div()
+                        .id("export-status")
+                        .max_w(rems(30.))
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .text_xs()
+                        .child(message.clone())
+                        .tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx)),
+                )
+            })
+            .children(self.cancel_export_button(cx))
             .when(
                 !self.busy()
                     && !tab.changed

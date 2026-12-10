@@ -326,7 +326,9 @@
       "detect_encoding_unsupported": "The encoding of this file cannot be detected",
       "pad_rows_unsupported": "Missing columns cannot be filled in for this file",
       "widen_rows_unsupported": "Extra columns cannot be added for this file",
-      "read_long_lines_unsupported": "Long lines cannot be allowed for this file"
+      "read_long_lines_unsupported": "Long lines cannot be allowed for this file",
+      "export_unsupported": "This backend cannot export results",
+      "export_source": "Choose an export file other than the source file"
     },
     "limit": {
       "dataset_parts": "The folder contains more than %{parts} Parquet files",
@@ -342,7 +344,8 @@
     "engine": "Query engine error: %{error}",
     "format": "File format error: %{error}",
     "internal": "Internal error: %{error}",
-    "text_copy": "Cannot write the UTF-8 copy of the file (the disk may be full): %{error}"
+    "text_copy": "Cannot write the UTF-8 copy of the file (the disk may be full): %{error}",
+    "export": "Cannot write the export file: %{error}"
   },
   "memory": {
     "gib": "Memory %{value} GiB",
@@ -489,5 +492,18 @@
       "tool": "%{program} failed: %{detail}",
       "io": "A file operation failed: %{error}"
     }
+  },
+  "export": {
+    "button": "Export",
+    "tooltip_browse": "Save every row of the current search, filters and sort (not only this page) to a file",
+    "tooltip_sql": "Run the last executed SQL again and save its whole result to a file",
+    "csv": "CSV…",
+    "parquet": "Parquet…",
+    "jsonl": "JSON Lines…",
+    "running": "Exporting to %{file}…",
+    "done": "Exported %{rows} rows to %{file}",
+    "cancelled": "Export cancelled",
+    "failed": "Export failed: %{error}",
+    "cancel": "Cancel export"
   }
 }

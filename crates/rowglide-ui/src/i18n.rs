@@ -145,6 +145,7 @@ pub(crate) fn query_error(error: &QueryError) -> String {
         QueryError::Sql(source) => tr_string!("errors.sql", error = source),
         QueryError::CacheIo(source) => tr_string!("errors.cache", error = source),
         QueryError::TextCopy(source) => tr_string!("errors.text_copy", error = source),
+        QueryError::Export(source) => tr_string!("errors.export", error = source),
         QueryError::CacheRead(source) => {
             tr_string!("errors.cache_read", error = query_error(source))
         }
@@ -291,6 +292,10 @@ fn request_error(error: &rowglide_core::RequestError) -> String {
         RequestError::Unsupported(Operation::ReadLongLines) => {
             tr_string!("errors.request.read_long_lines_unsupported")
         }
+        RequestError::Unsupported(Operation::Export) => {
+            tr_string!("errors.request.export_unsupported")
+        }
+        RequestError::ExportOverwritesSource => tr_string!("errors.request.export_source"),
         RequestError::NotAFile => tr_string!("errors.request.not_a_file"),
         RequestError::UnsupportedFormat => tr_string!("errors.request.format"),
         RequestError::NonUtf8Path => tr_string!("errors.request.non_utf8_path"),

@@ -31,6 +31,8 @@ pub enum Operation {
     WidenRows,
     /// Rereading a delimited-text file with lines longer than the default limit allowed.
     ReadLongLines,
+    /// Writing a complete query result to a file.
+    Export,
 }
 
 /// Invalid or no-longer-applicable request that the caller can correct.
@@ -77,6 +79,10 @@ pub enum RequestError {
     /// A cache or result budget was zero.
     #[error("Cache budgets must be positive")]
     NonPositiveBudget,
+    /// The export destination is a file the source reads; replacing it would destroy
+    /// the data being exported.
+    #[error("Choose an export file other than the source file")]
+    ExportOverwritesSource,
     /// The requested result row has not been produced or lies outside the result.
     #[error("Result row is unavailable")]
     RowUnavailable,
@@ -346,6 +352,10 @@ pub enum QueryError {
     /// for example because the disk is full; retains the I/O error.
     #[error("Cannot write the UTF-8 copy of the file: {0}")]
     TextCopy(#[source] std::io::Error),
+    /// Creating, replacing or naming the exported file failed, for example because the
+    /// folder is not writable; retains the I/O error.
+    #[error("Cannot write the export file: {0}")]
+    Export(#[source] std::io::Error),
     /// Shared cache-read failure delivered to multiple waiters without losing its source.
     #[error("Cache read failed: {0}")]
     CacheRead(#[source] Arc<QueryError>),

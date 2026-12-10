@@ -4,6 +4,7 @@ mod actions;
 mod clipboard;
 mod columns;
 mod controls;
+mod export;
 mod file_info;
 mod files;
 mod filters;
@@ -127,6 +128,8 @@ pub(crate) struct Workspace {
 
     /// Copy worker and feedback, independent of query lifecycle and per-tab state.
     clipboard: clipboard::ClipboardState,
+    /// The running or last export of a complete result to a file, and its status text.
+    export: export::ExportState,
 
     // Status and shared request counter. Each tab owns its per-mode query lifecycle
     // (`state::Request`), so hidden tabs keep their work running.
@@ -369,6 +372,7 @@ impl Workspace {
             _source_watch_task: Self::watch_sources(cx),
             reload: freshness::ReloadState::default(),
             clipboard: clipboard::ClipboardState::default(),
+            export: export::ExportState::default(),
             sizing_task: None,
             opening_cancel: Cancellation::default(),
             generation: 0,

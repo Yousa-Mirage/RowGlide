@@ -24,6 +24,8 @@
   stream in batch by batch, with no hidden row limit.
 - **Inspect nested values**: open lists, structs and maps in a side panel, and copy
   any cell or selection as plain text or JSON at full precision.
+- **Export results**: save a filtered and sorted view or a SQL result as CSV,
+  Parquet or JSON Lines.
 - **Stay responsive**: reading, sorting, filtering and copying run off the UI thread;
   the table is virtualized and memory use is bounded.
 - **Feel at home**: light/dark themes, English and Chinese, interface zoom and full
@@ -158,6 +160,22 @@ use the original value, never the truncated display: full strings, full numeric
 precision, `null` for nulls, hex for binary data, and maps as a list of
 `{"key": …, "value": …}` entries. Drag or Shift-click to select a range, which copies as a tab-separated table
 with headers or as a JSON object of column arrays. Copies are limited to 16 MiB.
+
+## Exporting
+
+**Export** in the toolbar saves the current result to a file as **CSV**,
+**Parquet** (zstd-compressed) or **JSON Lines**:
+
+- In Browse it writes every row matching the applied search and filters, in the
+  current sort order, not only the displayed page; Limit and Offset are ignored.
+- In SQL it runs the last executed statement again and writes its whole result, so
+  the file is not limited by the memory or disk budget for displayed results.
+
+All columns are written, including hidden ones. CSV has a header row, and nested values
+are written as text; JSON Lines keeps them as JSON arrays and objects. A CSV or JSON
+Lines file name ending in `.gz` or `.zst` is compressed accordingly. The file appears
+only once it is complete and then replaces any existing file of that name; a failed
+or cancelled export leaves no partial file. The source file itself cannot be chosen.
 
 ## Text files (CSV, TSV, JSON Lines)
 

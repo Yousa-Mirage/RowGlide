@@ -6,7 +6,7 @@ use duckdb::types::Value;
 use sqlparser::{
     dialect::DuckDbDialect,
     parser::ParserError,
-    tokenizer::{Token, Tokenizer},
+    tokenizer::{Location, Token, Tokenizer},
 };
 
 /// Quote one SQL identifier, doubling embedded double quotes.
@@ -334,6 +334,128 @@ pub(super) fn browse(
     })
 }
 
+/// Build a statement producing the complete result of `query`, for writing to a file.
+///
+/// Browse requests keep their search, filters and sort but drop Limit and Offset (see
+/// `browse_all`); SQL text is reduced to its single statement by `single_statement`
+/// and placed on its own lines, so a trailing line comment cannot hide the caller's
+/// closing parenthesis. The statement carries no tie-break columns.
+pub(super) fn export(
+    query: &Query,
+    schema: &Schema,
+    source: &BrowseSource,
+) -> Result<Statement, QueryError> {
+    match query {
+        Query::Browse(query) => browse_all(query, schema, source),
+        Query::Sql(query) => Ok(Statement {
+            sql: format!("\n{}\n", single_statement(&query.text)?),
+            params: vec![],
+            ties: 0,
+        }),
+    }
+}
+
+/// Build the parameterized, unpaged Browse result over `source`.
+///
+/// Rows match the search and filters and follow the same order as Browse pages: the
+/// sort key with nulls last, then source order (`file_index, file_row_number`, or
+/// `row_number() OVER ()` in scan order), so the file lists rows exactly as paging
+/// through the view would. The ordering columns are not selected. Returns errors for
+/// invalid filters and missing sort columns.
+fn browse_all(
+    query: &BrowseQuery,
+    schema: &Schema,
+    source: &BrowseSource,
+) -> Result<Statement, QueryError> {
+    let (conditions, params) = super::filter::predicates(query, schema)?;
+    let mut sql = format!("SELECT {} FROM {}", source.columns, source.from);
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+    }
+    if let Some(sort) = query.sort {
+        let field = schema
+            .fields()
+            .get(sort.column)
+            .ok_or_else(|| QueryError::from(crate::RequestError::SortColumnMissing))?;
+        let direction = if sort.descending { "DESC" } else { "ASC" };
+        let tie_break = match source.tie_break {
+            TieBreak::FilePosition => "file_index, file_row_number",
+            TieBreak::ScanOrder => "row_number() OVER ()",
+        };
+        sql.push_str(&format!(
+            " ORDER BY {} {direction} NULLS LAST, {tie_break}",
+            identifier(field.name())
+        ));
+    }
+    Ok(Statement {
+        sql,
+        params,
+        ties: 0,
+    })
+}
+
+/// Return the text of the one statement in valid user SQL, without the semicolons and
+/// the whitespace or comments around it, so it can be nested in another statement.
+///
+/// Rejects text `validate_sql` rejects, and with `RequestError::NotSingleQuery` text
+/// whose parentheses do not balance, since an unmatched `)` would close the enclosing
+/// statement early. Comments after the statement but before its semicolon are kept.
+fn single_statement(sql: &str) -> Result<&str, QueryError> {
+    validate_sql(sql)?;
+    let tokens = Tokenizer::new(&DuckDbDialect {}, sql)
+        .tokenize_with_location()
+        .map_err(ParserError::from)?;
+    let position = |location: Location| {
+        byte_offset(sql, location)
+            .ok_or_else(|| QueryError::internal("SQL token position is outside the text"))
+    };
+    let unbalanced = || QueryError::from(crate::RequestError::NotSingleQuery);
+    let (mut start, mut end, mut depth) = (None, sql.len(), 0_usize);
+    for token in &tokens {
+        match &token.token {
+            Token::SemiColon if start.is_some() => {
+                end = position(token.span.start)?;
+                break;
+            }
+            Token::SemiColon | Token::Whitespace(_) => {}
+            other => {
+                if start.is_none() {
+                    start = Some(position(token.span.start)?);
+                }
+                match other {
+                    Token::LParen => depth += 1,
+                    Token::RParen => depth = depth.checked_sub(1).ok_or_else(unbalanced)?,
+                    _ => {}
+                }
+            }
+        }
+    }
+    if depth > 0 {
+        return Err(unbalanced());
+    }
+    let start = start.ok_or_else(unbalanced)?;
+    sql.get(start..end)
+        .ok_or_else(|| QueryError::internal("SQL statement bounds are not character boundaries"))
+}
+
+/// Byte offset in `sql` of a one-based tokenizer line and character column, or `None`
+/// when the location lies outside the text.
+fn byte_offset(sql: &str, location: Location) -> Option<usize> {
+    let line = usize::try_from(location.line).ok()?.checked_sub(1)?;
+    let column = usize::try_from(location.column).ok()?.checked_sub(1)?;
+    let mut start = 0;
+    for _ in 0..line {
+        start += sql.get(start..)?.find('\n')? + 1;
+    }
+    let rest = sql.get(start..)?;
+    rest.char_indices()
+        .map(|(index, _)| index)
+        .chain(std::iter::once(rest.len()))
+        .nth(column)
+        .map(|index| start + index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_sql;
@@ -400,5 +522,26 @@ mod tests {
             validate_sql("SELECT 'unterminated"),
             Err(QueryError::Sql(_))
         ));
+    }
+
+    /// The statement is cut from surrounding semicolons, whitespace and comments, keeps
+    /// non-ASCII text intact and rejects parentheses that would escape the wrapper.
+    #[test]
+    fn single_statement_is_extracted() -> Result<(), QueryError> {
+        use super::single_statement;
+        assert_eq!(single_statement("SELECT 1;")?, "SELECT 1");
+        assert_eq!(
+            single_statement(";\n  -- note\n SELECT 'é;' AS \"ü\" -- tail\n; ;")?,
+            "SELECT 'é;' AS \"ü\" -- tail\n"
+        );
+        assert_eq!(single_statement("FROM t /* x */")?, "FROM t /* x */");
+        for sql in [
+            "SELECT 1) TO 'x.csv' (FORMAT csv",
+            "SELECT (1",
+            "DELETE FROM t",
+        ] {
+            assert!(single_statement(sql).is_err(), "{sql}");
+        }
+        Ok(())
     }
 }

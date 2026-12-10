@@ -223,6 +223,26 @@ pub trait Backend: Send + Sync {
         Err(crate::RequestError::Unsupported(Operation::Metadata).into())
     }
 
+    /// Write the complete result of `query` to `path` in `format` and return the number
+    /// of rows written.
+    ///
+    /// A Browse request exports every row matching its search and filters, in its sort
+    /// order; its Limit and Offset are ignored. An SQL request runs the statement again
+    /// for the file, so the file holds its whole result rather than the rows retained
+    /// for display. Blocking: call off the GUI thread. The file appears at `path` only
+    /// after it was written completely, replacing an existing file; failure or
+    /// cancellation leaves `path` untouched and removes partial output. Backends
+    /// without a file writer return `Operation::Export` as unsupported.
+    fn export(
+        &self,
+        _query: Query,
+        _path: &Path,
+        _format: crate::ExportFormat,
+        _cancel: Cancellation,
+    ) -> Result<u64, QueryError> {
+        Err(crate::RequestError::Unsupported(Operation::Export).into())
+    }
+
     /// Start a query and return its owned, pull-based result cursor.
     ///
     /// Startup may block while inspecting the result schema or executing the query.

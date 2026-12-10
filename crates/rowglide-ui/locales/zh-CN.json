@@ -326,7 +326,9 @@
       "detect_encoding_unsupported": "此文件不能检测编码",
       "pad_rows_unsupported": "此文件不能把缺少的列读为空值",
       "widen_rows_unsupported": "此文件不能为多出的字段添加列",
-      "read_long_lines_unsupported": "此文件不能放宽行长度上限"
+      "read_long_lines_unsupported": "此文件不能放宽行长度上限",
+      "export_unsupported": "当前后端无法导出结果",
+      "export_source": "请选择与源文件不同的导出文件"
     },
     "limit": {
       "dataset_parts": "文件夹中的 Parquet 文件超过 %{parts} 个",
@@ -342,7 +344,8 @@
     "engine": "查询引擎错误：%{error}",
     "format": "文件格式错误：%{error}",
     "internal": "内部错误：%{error}",
-    "text_copy": "无法写入文件的 UTF-8 临时副本（磁盘可能已满）：%{error}"
+    "text_copy": "无法写入文件的 UTF-8 临时副本（磁盘可能已满）：%{error}",
+    "export": "无法写入导出文件：%{error}"
   },
   "memory": {
     "gib": "内存 %{value} GiB",
@@ -489,5 +492,18 @@
       "tool": "%{program} 执行失败：%{detail}",
       "io": "文件操作失败：%{error}"
     }
+  },
+  "export": {
+    "button": "导出",
+    "tooltip_browse": "将当前搜索、筛选和排序下的全部行（不限于当前页）保存到文件",
+    "tooltip_sql": "重新执行上次运行的 SQL，并将完整结果保存到文件",
+    "csv": "CSV…",
+    "parquet": "Parquet…",
+    "jsonl": "JSON Lines…",
+    "running": "正在导出到 %{file}…",
+    "done": "已导出 %{rows} 行到 %{file}",
+    "cancelled": "已取消导出",
+    "failed": "导出失败：%{error}",
+    "cancel": "取消导出"
   }
 }
