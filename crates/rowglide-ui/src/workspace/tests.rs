@@ -995,6 +995,42 @@ async fn rectangular_cell_copy(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// Paging after a mode round trip during an Apply pages the newly applied query.
+///
+/// Switching restores the previous applied query as the pending candidate; the page
+/// that arrives afterwards becomes the applied query, and Next must page that one.
+#[gpui_kit::test]
+fn paging_after_switch_uses_applied_query(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.limit
+                    .update(cx, |state, cx| state.set_value("5", window, cx));
+                view.apply_filter(window, cx);
+                view.switch_mode(window, cx);
+                view.switch_mode(window, cx);
+            });
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                assert_eq!(view.current().browse.limit, Some(5));
+                assert!(view.can_turn_page(true, cx));
+                view.turn_page(true, window, cx);
+                assert_eq!((view.query.limit, view.query.offset), (Some(5), 5));
+            });
+        })?;
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let browse = &view.read(cx).current().browse;
+            assert_eq!((browse.limit, browse.offset), (Some(5), 5));
+        });
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Tab-specific handlers are no-ops once no tab remains, instead of panicking on an index.
 ///
 /// Late events (sort clicks, completions, shortcuts) can arrive after the last tab closes.

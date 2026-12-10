@@ -240,7 +240,8 @@ impl Workspace {
 
     /// Navigate one page of the applied Browse query when its controls allow it.
     ///
-    /// Updates the query, saved offset draft and visible Offset input before reloading.
+    /// Starts from the tab's applied query rather than the pending candidate, then
+    /// updates the offset, saved offset draft and visible Offset input before reloading.
     /// An unavailable navigation is ignored; range overflow becomes a visible error.
     /// The current result is replaced, not appended to.
     pub(super) fn turn_page(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -256,6 +257,9 @@ impl Workspace {
         });
         match range {
             Ok(page) => {
+                // Page the applied query: the candidate can still hold an older query
+                // restored while that query's replacement was loading.
+                self.load_applied_query();
                 self.query.offset = page.offset();
 
                 if let Some(tab) = self.active_tab_mut() {
