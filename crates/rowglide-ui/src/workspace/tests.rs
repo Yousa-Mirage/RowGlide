@@ -1058,6 +1058,32 @@ fn pending_page_stays_loading_after_switch(cx: &mut TestAppContext) {
     assert!(outcome.is_ok(), "{outcome:?}");
 }
 
+/// Run is ignored while the file is being repaired: the statement does not become the
+/// executed one that export and statistics would rerun.
+#[gpui_kit::test]
+fn run_during_repair_keeps_executed_sql(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.switch_mode(window, cx);
+                view.reload.source = Some(view.current().source.id);
+                view.sql.update(cx, |editor, cx| {
+                    editor.set_value("SELECT 2", window, cx)
+                });
+                view.run_sql(window, cx);
+                assert_eq!(view.current().last_sql, None);
+                assert!(!view.busy());
+                view.reload.source = None;
+                view.run_sql(window, cx);
+                assert_eq!(view.current().last_sql.as_deref(), Some("SELECT 2"));
+            });
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
 /// Tab-specific handlers are no-ops once no tab remains, instead of panicking on an index.
 ///
 /// Late events (sort clicks, completions, shortcuts) can arrive after the last tab closes.

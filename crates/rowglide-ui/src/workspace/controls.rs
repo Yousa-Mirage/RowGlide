@@ -386,7 +386,9 @@ impl Workspace {
                     .child(
                         div().absolute().right_3().bottom_2().child(
                             Button::new("run")
-                                .disabled(tab.changed)
+                                .disabled(
+                                    tab.changed || self.reload.source == Some(tab.source.id),
+                                )
                                 .small()
                                 .primary()
                                 .label(tr!("sql.run"))

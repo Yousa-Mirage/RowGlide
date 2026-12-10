@@ -682,13 +682,15 @@ impl Workspace {
 
     /// Snapshot the SQL editor text as the last executed statement and start a request.
     ///
-    /// Only operates in SQL mode. The query is rebuilt from the tab's SQL state so
+    /// Only operates in SQL mode, on a current source that is not being reloaded or
+    /// repaired. The query is rebuilt from the tab's SQL state so
     /// Browse filtering, sorting and range settings are excluded.
     pub(super) fn run_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self
-            .active_tab()
-            .is_some_and(|tab| tab.mode == TabMode::Sql && !tab.changed)
-        {
+        // While the file is repaired `run` would do nothing, so the statement must not
+        // become the executed one that export and statistics rerun.
+        if !self.active_tab().is_some_and(|tab| {
+            tab.mode == TabMode::Sql && !tab.changed && self.reload.source != Some(tab.source.id)
+        }) {
             return;
         }
         let sql = self.sql.read(cx).value().to_string();
