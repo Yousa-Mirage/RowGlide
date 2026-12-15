@@ -9,6 +9,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod arguments;
+#[cfg(any(windows, test))]
+mod associations;
 mod config;
 mod launch;
 
@@ -39,7 +41,8 @@ enum StartupError {
 ///
 /// Backend selection happens here so the UI can also be launched with another
 /// implementation of the same contract, such as the deterministic mock backend.
-/// Startup cache recovery runs in the background and preserves other live instances.
+/// Startup cache recovery runs in the background and preserves other live instances;
+/// on Windows, release builds also register their file types for the current user there.
 /// Parse startup paths first so help, version and argument errors do not initialize
 /// the backend or GUI. Typed paths are resolved against the current and home
 /// directories. From a terminal, missing paths are reported on stderr and skipped
@@ -84,6 +87,10 @@ fn main() -> Result<(), StartupError> {
                 eprintln!("Cannot reclaim temporary cache: {error}");
             }
             cleanup_update_leftovers();
+            #[cfg(windows)]
+            if let Err(error) = associations::register() {
+                eprintln!("Cannot register file types: {error}");
+            }
         })
     {
         eprintln!("Cannot start temporary cache recovery: {error}");

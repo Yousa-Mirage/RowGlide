@@ -102,7 +102,11 @@ its tab.
 - **Default app**: on macOS, Finder lists RowGlide under **Open With** for Parquet,
   CSV, TSV and JSON Lines files; to open a type with RowGlide on double-click, choose
   **Get Info → Open with → RowGlide → Change All…**. Files opened from Finder while
-  RowGlide runs open as tabs in its window.
+  RowGlide runs open as tabs in its window. On Windows, each start registers RowGlide
+  for these file types for your user account (no administrator rights needed): it then
+  appears under **Open with** and in **Settings → Apps → Default apps**, and opens
+  Parquet files on double-click if no other program claims them. Start it again after
+  moving the `.exe` so the registration follows it.
 - **Large Parquet files**: above 1 GiB, Rowglide first asks which top-level columns to
   load and can remember the choice for that file.
 - **Row counts**: Parquet row counts come from the file footer and are shown as
