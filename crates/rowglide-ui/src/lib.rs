@@ -9,6 +9,7 @@ mod cells;
 mod clipboard;
 mod i18n;
 mod menu;
+mod opened;
 mod preferences;
 mod sql_completion;
 mod sql_help;
@@ -35,6 +36,10 @@ use std::{path::PathBuf, sync::Arc};
 /// the same background path as the file picker; an empty list leaves the normal
 /// initial view unchanged.
 ///
+/// Files the operating system asks to open later (on macOS, documents opened from
+/// Finder, whether or not that launched the app) go through the same opener as
+/// startup paths and bring the window to the front.
+///
 /// `releases` answers the Help menu's update check; when the user enabled the startup
 /// check, it is also asked once after the window opens. Its outcome only offers the
 /// release page; nothing is downloaded.
@@ -45,7 +50,16 @@ pub fn run(
     releases: Arc<dyn rowglide_core::ReleaseFeed>,
     files: Vec<PathBuf>,
 ) {
-    application().with_assets(assets::Assets).run(move |cx| {
+    let (opened, requests) = opened::queue();
+    let app = application().with_assets(assets::Assets);
+    app.on_open_urls(move |urls| {
+        let paths = opened::file_paths(&urls);
+        if !paths.is_empty() {
+            // Fails only once the workspace has closed and the app is quitting.
+            let _ = opened.try_send(paths);
+        }
+    });
+    app.run(move |cx| {
         // Install the store, then load the persisted language before creating controls.
         let recent = preferences.recent_files().map(Arc::new);
         preferences::install(preferences, cx);
@@ -82,8 +96,12 @@ pub fn run(
             // Apply the OS appearance before constructing the view so the first
             // frame already uses the correct light or dark palette.
             theme::sync_selected_theme(window, cx);
-            let view =
-                cx.new(|cx| workspace::Workspace::new(backend, results, files, recent, window, cx));
+            let view = cx.new(|cx| {
+                let mut workspace =
+                    workspace::Workspace::new(backend, results, files, recent, window, cx);
+                workspace.follow_open_requests(requests, window, cx);
+                workspace
+            });
             if updates::automatic(cx) {
                 updates::check(false, window, cx);
             }

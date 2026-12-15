@@ -59,16 +59,19 @@ def write_bundle(root: Path, binary: Path, contents: Path, version: str, target:
     """Assemble `RowGlide.app/Contents` from the built executable and committed icon.
 
     `contents` must not exist yet. The bundle carries `build-info.json` in its
-    resources, so provenance travels with the app inside the disk image.
+    resources, so provenance travels with the app inside the disk image. The file
+    types Finder may open with RowGlide come from `assets/macos/document-types.plist`.
     """
     (contents / "MacOS").mkdir(parents=True)
     resources = contents / "Resources"
     resources.mkdir()
     shutil.copy2(root / "assets" / "icons" / "RowGlide.icns", resources / "RowGlide.icns")
     (resources / "build-info.json").write_text(build_info(version, target), encoding="utf-8")
+    with (root / "assets" / "macos" / "document-types.plist").open("rb") as stream:
+        document_types = plistlib.load(stream)
     with (contents / "Info.plist").open("wb") as stream:
         plistlib.dump(
-            {
+            document_types | {
                 "CFBundleName": "RowGlide",
                 "CFBundleDisplayName": "RowGlide",
                 "CFBundleIdentifier": "dev.rowglide.app",

@@ -6788,6 +6788,7 @@ dependencies = [
  "arrow-array",
  "arrow-cast",
  "arrow-schema",
+ "async-channel",
  "futures-lite",
  "gpui-kit",
  "jiff",
@@ -6799,6 +6800,7 @@ dependencies = [
  "sysinfo 0.40.5",
  "tempfile",
  "tokio",
+ "url",
 ]
 
 [[package]]

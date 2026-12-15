@@ -90,7 +90,8 @@ instead.
 
 Text formats may also end in `.gz` or `.zst`. Open files with **File → Open files…**
 or **Open folder…**, by dropping them onto the window, from the five **recent files**
-on the welcome page, or from the command line. Each file gets its own tab with
+on the welcome page, from the command line, or from your file manager (see **Default
+app** below). Each file gets its own tab with
 separate Browse and SQL sessions; opening a file that is already open switches to
 its tab.
 
@@ -98,6 +99,10 @@ its tab.
   `key=value` folders become partition columns, and every shard must share the
   first shard's columns and types (up to 10,000 shards). Delta and Iceberg tables
   are not supported.
+- **Default app**: on macOS, Finder lists RowGlide under **Open With** for Parquet,
+  CSV, TSV and JSON Lines files; to open a type with RowGlide on double-click, choose
+  **Get Info → Open with → RowGlide → Change All…**. Files opened from Finder while
+  RowGlide runs open as tabs in its window.
 - **Large Parquet files**: above 1 GiB, Rowglide first asks which top-level columns to
   load and can remember the choice for that file.
 - **Row counts**: Parquet row counts come from the file footer and are shown as

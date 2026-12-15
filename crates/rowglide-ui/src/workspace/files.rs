@@ -31,6 +31,35 @@ impl Workspace {
         self.open_paths(paths.paths().to_vec(), window, cx);
     }
 
+    /// Open the paths the operating system sends, for as long as the window lives.
+    ///
+    /// Requests queued before the window existed are handled first. Requests waiting
+    /// together are merged into one batch, because each `open_paths` call cancels the
+    /// inspection started by the previous one. Each batch brings the window to the
+    /// front. The loop ends when the queue's sender is dropped or the workspace closes.
+    pub(crate) fn follow_open_requests(
+        &mut self,
+        requests: async_channel::Receiver<Vec<PathBuf>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(mut paths) = requests.recv().await {
+                while let Ok(more) = requests.try_recv() {
+                    paths.extend(more);
+                }
+                let opened = this.update_in(cx, |this, window, cx| {
+                    window.activate_window();
+                    this.open_paths(paths, window, cx);
+                });
+                if opened.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Render a layout-neutral hint only while OS file paths hover over the workspace.
     /// GPUI owns drag lifetime, so leaving or ending a drag clears this without retained UI state.
     /// Internal divider drags use another payload type and never activate this overlay.

@@ -25,5 +25,7 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+# The file types Finder may open with RowGlide; shared with the release packaging.
+/usr/libexec/PlistBuddy -c "Merge assets/macos/document-types.plist" "$bundle/Contents/Info.plist"
 codesign --force --sign - "$bundle"
 printf '%s\n' "Built $bundle ($version)"
