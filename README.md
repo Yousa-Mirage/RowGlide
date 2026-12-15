@@ -253,7 +253,8 @@ exists, RowGlide shows its notes and offers **Download and Install**:
   and removed at the next start; if the swap fails, the old program is put back.
 
 What gets replaced is the `.exe` on Windows, the `rowglide` program on Linux and
-`RowGlide.app` on macOS. Its folder must be writable by you: an installation in a
+`RowGlide.app` on macOS, under its current name: if you renamed it (say to
+`RowGlide.exe`), the new version keeps that name. Its folder must be writable by you: an installation in a
 protected folder (such as `Program Files`) is offered the release page instead. On
 macOS, move RowGlide to Applications before updating; an app opened straight from
 the download location runs from a temporary read-only copy and cannot replace

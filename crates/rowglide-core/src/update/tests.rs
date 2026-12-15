@@ -471,25 +471,31 @@ fn names(directory: &Path) -> io::Result<Vec<String>> {
 }
 
 /// An executable release file is downloaded with progress, verified, staged under a
-/// lock next to the program and swapped in; the old program is kept until cleanup.
+/// lock next to the program and swapped in under the program's own name (here one the
+/// user renamed), not the release file's; the old program is kept until cleanup.
 #[test]
 fn executables_are_staged_and_swapped_in() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let program = directory.path().join("rowglide.exe");
+    let program = directory.path().join("RowGlide.exe");
     fs::write(&program, b"old program")?;
     let new = b"new program".repeat(1000);
     let (base, server) = serve_routes(vec![(
-        "/download/rowglide-test.exe",
+        "/download/rowglide-x86_64-pc-windows-msvc.exe",
         bytes_response("200 OK", "", &new),
     )])?;
-    let release = release_with(&base, "rowglide-test.exe", &new, Some(sha256(&new)))?;
+    let release = release_with(
+        &base,
+        "rowglide-x86_64-pc-windows-msvc.exe",
+        &new,
+        Some(sha256(&new)),
+    )?;
     let feed = installing_feed(
         &base,
         Installation::Executable(program.clone()),
-        "rowglide-test.exe",
+        "rowglide-x86_64-pc-windows-msvc.exe",
     );
     feed.installable(&release)?;
-    assert_eq!(names(directory.path())?, ["rowglide.exe"]);
+    assert_eq!(names(directory.path())?, ["RowGlide.exe"]);
 
     let received = AtomicU64::new(0);
     let staged = feed.stage(
@@ -530,7 +536,7 @@ fn executables_are_staged_and_swapped_in() -> TestResult {
         .ok_or("old program missing")?;
     assert_eq!(fs::read(directory.path().join(old))?, b"old program");
     cleanup(directory.path());
-    assert_eq!(names(directory.path())?, ["rowglide.exe"]);
+    assert_eq!(names(directory.path())?, ["RowGlide.exe"]);
     Ok(())
 }
 
