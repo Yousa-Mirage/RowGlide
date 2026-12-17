@@ -4,7 +4,7 @@ use super::super::Workspace;
 use gpui_kit::test::{TestAppContextExt, TestWindowExt};
 use gpui_kit::{
     AnyWindowHandle, AppContext, Entity, ExternalPaths, FileDropEvent, Focusable, InputEvent,
-    TestAppContext, WindowOptions,
+    TestAppContext,
 };
 use rowglide_core::{
     Backend, BatchCursor, BrowseQuery, CacheLimits, Cancellation, MockBackend, Query, QueryError,
@@ -136,12 +136,12 @@ fn fixture_with_history(
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
     let results = ResultStore::new(CacheLimits::default())?;
     let backend = Arc::new(OpeningBackend::default());
-    let (window, view) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         super::super::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| Workspace::new(backend.clone(), results, Vec::new(), history, window, cx))
-        })
+    });
+    let (window, view) = super::super::tests::open_root_window(cx, |window, cx| {
+        cx.new(|cx| Workspace::new(backend.clone(), results, Vec::new(), history, window, cx))
     })?;
     Ok(Fixture {
         window,

@@ -5,7 +5,7 @@ members = ["crates/rowglide-app", "crates/rowglide-core", "crates/rowglide-ui"]
 [workspace.package]
 version = "0.3.1"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
@@ -29,7 +29,7 @@ encoding_rs = "0.8.35"
 flate2 = "1.1"
 duckdb = { version = "=1.20001.0", features = ["bundled", "json", "parquet"] }
 futures-lite = "2.6"
-gpui-kit = { version = "=0.12.0", features = ["tree-sitter-sql"] }
+gpui-kit = { version = "=1.0.0", features = ["tree-sitter-sql"] }
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lsp-types = "0.97"
 serde_json = "1"

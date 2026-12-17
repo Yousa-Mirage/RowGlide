@@ -2,7 +2,7 @@
 
 use super::{Workspace, state::TabMode};
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AppContext, Entity, Focusable, TestAppContext, WindowOptions};
+use gpui_kit::{AppContext, Entity, Focusable, TestAppContext};
 use rowglide_core::{Backend, CacheLimits, Cancellation, MockBackend, Preview, Query, ResultStore};
 use std::sync::Arc;
 
@@ -28,21 +28,44 @@ pub(super) fn fixture_with(
     cx.update(|cx| {
         gpui_kit::init(cx);
         super::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let mut view = Workspace::new(backend, store, Vec::new(), None, window, cx);
-                let stamp = view.next_generation();
-                view.current_mut().browse_result.request.stop(stamp);
-                view.table.update(cx, |table, cx| {
-                    table.delegate_mut().preview = Some(preview);
-                    table.delegate_mut().loading = false;
-                    table.refresh(cx);
-                });
-                view
-            })
+    });
+    open_root_window(cx, |window, cx| {
+        cx.new(|cx| {
+            let mut view = Workspace::new(backend, store, Vec::new(), None, window, cx);
+            let stamp = view.next_generation();
+            view.current_mut().browse_result.request.stop(stamp);
+            view.table.update(cx, |table, cx| {
+                table.delegate_mut().preview = Some(preview);
+                table.delegate_mut().loading = false;
+                table.refresh(cx);
+            });
+            view
         })
     })
-    .map_err(Into::into)
+}
+
+/// Open the view `build` returns in a test window wrapped in GPUI Kit's Base `Root`,
+/// as `gpui_kit::open_window` does in the application.
+///
+/// `gpui_kit::open_window` opens its window on a later turn of the event loop and needs
+/// a `'static` builder, while fixtures need the window at once and build from test
+/// locals, so this uses the synchronous test window instead. The window has GPUI's
+/// default size, as `WindowOptions::default()` gives, rather than the maximized test
+/// display, so layouts such as overflowing tab strips match the application's first
+/// window. Initialize GPUI Kit before calling. Returns the window handle and the
+/// content view; fails only if the builder did not run.
+pub(super) fn open_root_window<V: gpui_kit::Render>(
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> Entity<V>,
+) -> Result<(gpui_kit::AnyWindowHandle, Entity<V>), Box<dyn std::error::Error>> {
+    let mut content = None;
+    let window = cx.open_window(gpui_kit::DEFAULT_WINDOW_SIZE, |window, cx| {
+        let view = build(window, cx);
+        content = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let view = content.ok_or("the test window did not run its builder")?;
+    Ok((window.into(), view))
 }
 
 /// Element ID gpui-kit gives the body cell at zero-based `row` and `column`.

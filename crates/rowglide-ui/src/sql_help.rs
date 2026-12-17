@@ -193,7 +193,7 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
         }),
         ..Default::default()
     };
-    let result = open_window(options, cx, |window, cx| {
+    let opening = open_window(options, cx, |window, cx| {
         theme::sync_selected_theme(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("sql.help_search")));
         let snippets = SECTIONS
@@ -233,9 +233,14 @@ pub(crate) fn open(_window: &mut Window, cx: &mut App) {
             }
         })
     });
-    if let Err(error) = result {
-        eprintln!("failed to open SQL handbook: {error}");
-    }
+    // The window opens on a later turn of the event loop; dropping the task would
+    // cancel it, so a detached task waits and reports a failure.
+    cx.spawn(async move |_| {
+        if let Err(error) = opening.await {
+            eprintln!("failed to open SQL handbook: {error}");
+        }
+    })
+    .detach();
 }
 
 impl Render for SqlHelp {

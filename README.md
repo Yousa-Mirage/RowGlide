@@ -233,7 +233,7 @@ check, so avoid opening files that another program is still writing.
 - **Language**: English or Chinese, from the Theme menu; the default follows the
   system.
 - **Zoom**: the View menu scales the whole interface from 50% to 200% and lists
-  common levels. Tab labels stop growing at 125%.
+  common levels.
 
 All three choices are saved for the next launch.
 
@@ -316,7 +316,7 @@ leftovers from a crash are cleaned up at the next launch.
 
 ### Build and run
 
-Requirements: Rust 1.99 or newer and a C++ toolchain (DuckDB is compiled from
+Requirements: Rust 1.100 or newer and a C++ toolchain (DuckDB is compiled from
 source, so the first build takes a while).
 
 ```sh

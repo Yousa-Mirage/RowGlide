@@ -57,10 +57,7 @@ impl Workspace {
                 this.tabs_scroll.scroll_to_item(index);
                 cx.notify();
             }))
-            // Folder Tabs have fixed pixel heights, so their rem-sized labels stop
-            // growing at 125 % zoom instead of overflowing the tabs.
-            .child(crate::zoom::limit_rems(
-                crate::zoom::TAB_REM_LIMIT,
+            .child(
                 TabBar::new("open-file-tabs")
                     .track_scroll(&self.tabs_scroll)
                     .folder()
@@ -92,7 +89,7 @@ impl Workspace {
                     .on_click(cx.listener(|this, index: &usize, window, cx| {
                         this.switch_tab(*index, window, cx);
                     })),
-            ))
+            )
     }
 
     /// Remove or restore display columns together without changing the query or its Arrow batches.

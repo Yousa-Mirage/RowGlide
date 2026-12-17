@@ -65,9 +65,7 @@ impl Workspace {
                         this.info_tabs_scroll.scroll_to_item(next);
                         cx.notify();
                     }))
-                    // Fixed-height underline tabs: cap their label size like the file tabs.
-                    .child(crate::zoom::limit_rems(
-                        crate::zoom::TAB_REM_LIMIT,
+                    .child(
                         TabBar::new("file-info-sections")
                             .track_scroll(&self.info_tabs_scroll)
                             .small()
@@ -84,7 +82,7 @@ impl Workspace {
                             .on_click(cx.listener(|this, index: &usize, _, cx| {
                                 this.select_info_section(*index, cx);
                             })),
-                    )),
+                    ),
             );
         if !section {
             return panel

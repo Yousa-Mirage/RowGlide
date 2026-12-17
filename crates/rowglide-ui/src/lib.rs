@@ -92,7 +92,9 @@ pub fn run(
             ..Default::default()
         };
 
-        if let Err(error) = open_window(options, cx, move |window, cx| {
+        // GPUI opens the window on a later turn of the event loop; dropping the
+        // returned task would cancel it, so a detached task waits for the outcome.
+        let opening = open_window(options, cx, move |window, cx| {
             // Apply the OS appearance before constructing the view so the first
             // frame already uses the correct light or dark palette.
             theme::sync_selected_theme(window, cx);
@@ -106,10 +108,14 @@ pub fn run(
                 updates::check(false, window, cx);
             }
             view
-        }) {
-            eprintln!("{}", i18n::tr!("errors.open_window", error = error));
-            cx.quit();
-        }
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opening.await {
+                eprintln!("{}", i18n::tr!("errors.open_window", error = error));
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
 
         cx.activate(true);
     });
