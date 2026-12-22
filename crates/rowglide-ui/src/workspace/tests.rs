@@ -1602,3 +1602,69 @@ async fn cell_quick_filter_applies_exact_value(cx: &mut TestAppContext) {
     .await;
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Default-program access returning a fixed outcome and counting requests.
+struct FixedDefaultApp {
+    /// Produces the outcome of each request.
+    outcome: fn() -> Result<rowglide_core::DefaultAppOutcome, rowglide_core::DefaultAppError>,
+    /// Number of requests made.
+    requests: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl rowglide_core::DefaultApp for FixedDefaultApp {
+    /// Count the request and return the fixed outcome.
+    fn make_default(
+        &self,
+    ) -> Result<rowglide_core::DefaultAppOutcome, rowglide_core::DefaultAppError> {
+        self.requests
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (self.outcome)()
+    }
+}
+
+/// The menu command asks the system once even when repeated while running, explains
+/// every kind of outcome in a dialog, and can be used again afterwards.
+#[gpui_kit::test]
+fn default_app_command_reports_every_outcome(cx: &mut TestAppContext) {
+    use gpui_kit::component::WindowExt;
+    use rowglide_core::{DefaultAppError, DefaultAppOutcome};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let outcomes: [fn() -> Result<DefaultAppOutcome, DefaultAppError>; 3] = [
+            || Ok(DefaultAppOutcome::Set),
+            || {
+                Ok(DefaultAppOutcome::ChooseInSettings {
+                    page: "ms-settings:defaultapps".into(),
+                })
+            },
+            || Err(DefaultAppError::Refused(vec!["CSV"])),
+        ];
+        for outcome in outcomes {
+            let (handle, _) = fixture(cx)?;
+            let requests = Arc::new(AtomicUsize::new(0));
+            let system = Arc::new(FixedDefaultApp {
+                outcome,
+                requests: requests.clone(),
+            });
+            cx.update(|cx| crate::default_app::init(system, cx));
+            for expected in [1, 2] {
+                cx.update_window(handle, |_, window, cx| {
+                    window.dispatch_action(Box::new(crate::default_app::MakeDefaultApp), cx);
+                    window.dispatch_action(Box::new(crate::default_app::MakeDefaultApp), cx);
+                })?;
+                cx.run_until_parked();
+                let shown = cx.update_window(handle, |_, window, cx| {
+                    let shown = window.has_active_dialog(cx);
+                    window.close_all_dialogs(cx);
+                    shown
+                })?;
+                assert!(shown);
+                assert_eq!(requests.load(Ordering::Relaxed), expected);
+            }
+            cx.update_window(handle, |_, window, _| window.remove_window())?;
+            cx.run_until_parked();
+        }
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

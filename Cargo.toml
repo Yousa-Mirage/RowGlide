@@ -22,6 +22,7 @@ parquet = { version = "60", default-features = false, features = ["arrow"] }
 arrow-schema = "60"
 anyhow = "1"
 async-channel = "2.5"
+block2 = "0.6.2"
 argh = { version = "0.1", default-features = false, features = ["help"] }
 dirs = "7"
 embed-resource = "3.0.12"
@@ -32,6 +33,9 @@ futures-lite = "2.6"
 gpui-kit = { version = "=1.0.0", features = ["tree-sitter-sql"] }
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lsp-types = "0.97"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "block2", "objc2-uniform-type-identifiers"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSBundle", "NSError", "NSString", "NSURL"] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 serde_json = "1"
 rust-i18n = "4.2.4"
 sys-locale = "0.3.2"

@@ -7,6 +7,7 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 mod cells;
 mod clipboard;
+mod default_app;
 mod i18n;
 mod menu;
 mod opened;
@@ -43,11 +44,15 @@ use std::{path::PathBuf, sync::Arc};
 /// `releases` answers the Help menu's update check; when the user enabled the startup
 /// check, it is also asked once after the window opens. Its outcome only offers the
 /// release page; nothing is downloaded.
+///
+/// `default_app` carries out the File menu's command that makes RowGlide the default
+/// program for its main formats; it is used only when the user picks that command.
 pub fn run(
     backend: Arc<dyn rowglide_core::Backend>,
     results: Arc<rowglide_core::ResultStore>,
     preferences: Arc<rowglide_core::Preferences>,
     releases: Arc<dyn rowglide_core::ReleaseFeed>,
+    default_app: Arc<dyn rowglide_core::DefaultApp>,
     files: Vec<PathBuf>,
 ) {
     let (opened, requests) = opened::queue();
@@ -65,6 +70,7 @@ pub fn run(
         preferences::install(preferences, cx);
         i18n::initialize(cx);
         updates::init(releases, cx);
+        default_app::init(default_app, cx);
         init(cx);
         workspace::init(cx);
         menu::init(cx);

@@ -133,6 +133,11 @@ pub(crate) fn refresh(paths: &[PathBuf], has_tabs: bool, cx: &mut App) {
             MenuItem::submenu(recent),
             MenuItem::action(tr!("menu.close_tab"), CloseTab).disabled(!has_tabs),
             MenuItem::separator(),
+            MenuItem::action(
+                tr!("menu.make_default_app"),
+                crate::default_app::MakeDefaultApp,
+            ),
+            MenuItem::separator(),
             MenuItem::action(tr!("menu.quit"), Quit),
         ]),
         view,

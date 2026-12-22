@@ -7,6 +7,7 @@
 mod backend;
 mod dataset;
 mod decoding;
+mod default_app;
 mod duckdb;
 #[cfg(any(test, feature = "test-support"))]
 mod mock;
@@ -22,6 +23,7 @@ mod temporary;
 pub use temporary::{DiskQuota, cleanup_temporary_storage};
 
 pub use backend::{Backend, BatchCursor, Cancellation};
+pub use default_app::{DefaultApp, DefaultAppError, DefaultAppOutcome};
 
 mod error;
 pub use duckdb::{DuckDbBackend, EngineLimits};

@@ -99,7 +99,11 @@ its tab.
   `key=value` folders become partition columns, and every shard must share the
   first shard's columns and types (up to 10,000 shards). Delta and Iceberg tables
   are not supported.
-- **Default app**: on macOS, Finder lists RowGlide under **Open With** for Parquet,
+- **Default app**: **File → Make Default App for Parquet, CSV and JSON Lines** changes
+  the default on macOS and on Linux desktops (which need `xdg-utils` and
+  `shared-mime-info`; run it again after moving the program). Windows lets only you make
+  that choice, so there the command opens the Default apps settings page to pick RowGlide.
+  To change one type yourself: on macOS, Finder lists RowGlide under **Open With** for Parquet,
   CSV, TSV and JSON Lines files; to open a type with RowGlide on double-click, choose
   **Get Info → Open with → RowGlide → Change All…**. Files opened from Finder while
   RowGlide runs open as tabs in its window. On Windows, each start registers RowGlide

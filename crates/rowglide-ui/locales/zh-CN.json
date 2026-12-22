@@ -4,6 +4,7 @@
     "file": "文件",
     "recent": "最近打开的文件",
     "close_tab": "关闭当前标签页",
+    "make_default_app": "设为 Parquet、CSV、JSON Lines 的默认打开方式",
     "quit": "退出",
     "help": "帮助",
     "theme": "主题",
@@ -22,6 +23,23 @@
     "actual_size": "实际大小",
     "check_updates": "检查更新…",
     "check_at_startup": "启动时检查更新"
+  },
+  "default_app": {
+    "set_title": "已设为默认打开方式",
+    "set": "Parquet、CSV 和 JSON Lines 文件（.parquet、.pq、.csv、.jsonl、.ndjson）现在默认用 RowGlide 打开。",
+    "choose_title": "请在系统设置中选择 RowGlide",
+    "choose": "Windows 只允许用户自己更改默认应用。请在设置页面中，将 .parquet、.pq、.csv、.jsonl 和 .ndjson 的默认应用选为 RowGlide；如果页面列出的是所有应用，请先点开 RowGlide。",
+    "open_settings": "打开设置",
+    "failed_title": "未能设为默认打开方式",
+    "errors": {
+      "not_bundled": "macOS 只能用应用程序包打开文件。请从 RowGlide.app 启动后重试。",
+      "refused": "macOS 没有更改以下格式的默认打开方式：%{formats}。如果是你拒绝了更改，重新执行此命令即可；否则请先将 RowGlide 移到“应用程序”文件夹。",
+      "missing_tool": "此命令需要 %{program}，但系统中没有安装。请安装 xdg-utils 和 shared-mime-info 软件包后重试。",
+      "tool": "%{program} 执行失败：%{detail}",
+      "location": "无法使用 RowGlide 所在的位置或用户数据文件夹。",
+      "unsupported": "此系统没有受支持的默认应用设置方式。",
+      "io": "无法保存文件关联：%{error}"
+    }
   },
   "welcome": {
     "subtitle": "打开文件，轻松探索数据。",

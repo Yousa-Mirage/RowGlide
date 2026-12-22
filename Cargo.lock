@@ -6855,7 +6855,12 @@ name = "rowglide-app"
 version = "0.3.2"
 dependencies = [
  "argh",
+ "block2 0.6.2",
+ "dirs 7.0.0",
  "embed-resource",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-uniform-type-identifiers",
  "rowglide-core",
  "rowglide-ui",
  "sysinfo 0.40.5",

@@ -5,7 +5,8 @@
   scripts/bundle-macos.sh and scripts/package-build.py. Finder lists RowGlide under
   "Open With" for these types and offers it as the default for Parquet; CSV, TSV and
   JSON Lines stay with their current default application until the user picks
-  RowGlide. Parquet and JSON Lines have no system type, so they are declared here.
+  RowGlide. Parquet and JSON Lines have no system type, so they are declared here;
+  newer macOS versions assign .ndjson files their own public.ndjson type instead.
 -->
 <plist version="1.0">
 <dict>
@@ -46,6 +47,7 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>org.jsonlines.jsonl</string>
+                <string>public.ndjson</string>
             </array>
         </dict>
     </array>

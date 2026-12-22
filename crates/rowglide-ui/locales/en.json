@@ -4,6 +4,7 @@
     "file": "File",
     "recent": "Open Recent",
     "close_tab": "Close Current Tab",
+    "make_default_app": "Make Default App for Parquet, CSV and JSON Lines",
     "quit": "Quit",
     "help": "Help",
     "theme": "Theme",
@@ -22,6 +23,23 @@
     "actual_size": "Actual Size",
     "check_updates": "Check for Updates…",
     "check_at_startup": "Check for Updates at Startup"
+  },
+  "default_app": {
+    "set_title": "RowGlide is now the default app",
+    "set": "Parquet, CSV and JSON Lines files (.parquet, .pq, .csv, .jsonl, .ndjson) now open with RowGlide.",
+    "choose_title": "Choose RowGlide in Settings",
+    "choose": "Windows lets only you change default apps. On the settings page, choose RowGlide for .parquet, .pq, .csv, .jsonl and .ndjson. If the page lists all apps, open RowGlide first.",
+    "open_settings": "Open Settings",
+    "failed_title": "Could not set the default app",
+    "errors": {
+      "not_bundled": "macOS can only open files with an application bundle. Start RowGlide from RowGlide.app and try again.",
+      "refused": "macOS did not change the default app for: %{formats}. If you declined the change, run the command again; otherwise move RowGlide to the Applications folder first.",
+      "missing_tool": "This command needs %{program}, which is not installed. Install the xdg-utils and shared-mime-info packages and try again.",
+      "tool": "%{program} failed: %{detail}",
+      "location": "The location of RowGlide or of your data folder cannot be used.",
+      "unsupported": "This system has no supported way to choose default apps.",
+      "io": "The file associations could not be saved: %{error}"
+    }
   },
   "welcome": {
     "subtitle": "Explore your data, one file at a time.",

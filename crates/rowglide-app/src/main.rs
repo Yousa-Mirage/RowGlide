@@ -12,6 +12,7 @@ mod arguments;
 #[cfg(any(windows, test))]
 mod associations;
 mod config;
+mod default_app;
 mod launch;
 
 use rowglide_core::{
@@ -87,7 +88,8 @@ fn main() -> Result<(), StartupError> {
                 eprintln!("Cannot reclaim temporary cache: {error}");
             }
             cleanup_update_leftovers();
-            #[cfg(windows)]
+            // A development build must not replace the installed release's commands.
+            #[cfg(all(windows, not(debug_assertions)))]
             if let Err(error) = associations::register() {
                 eprintln!("Cannot register file types: {error}");
             }
@@ -100,6 +102,7 @@ fn main() -> Result<(), StartupError> {
         results,
         Arc::new(Preferences::for_user()),
         Arc::new(GitHubReleases::default()),
+        Arc::new(default_app::SystemDefaultApp),
         files,
     );
     Ok(())

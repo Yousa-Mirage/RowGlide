@@ -16,6 +16,11 @@ const APPLICATION: &str = "RowGlide";
 /// Registry path of RowGlide's capabilities, below `HKEY_CURRENT_USER`.
 const CAPABILITIES: &str = r"Software\RowGlide\Capabilities";
 
+/// Settings page listing the extensions RowGlide registered, where the user can choose it;
+/// Windows versions without per-app pages open the general Default apps page.
+#[cfg(windows)]
+pub(super) const SETTINGS_PAGE: &str = "ms-settings:defaultapps?registeredAppUser=RowGlide";
+
 /// A format RowGlide opens: its ProgID, the description Explorer shows for such files
 /// when RowGlide is their default, and its extensions with the leading dot.
 struct Format {
@@ -141,8 +146,8 @@ pub(super) fn entries(path: &str, file: &str) -> Vec<Entry> {
 
 /// Register the running executable's file associations for the current user.
 ///
-/// Does nothing in debug builds, so a development build never replaces the installed
-/// release's commands. Writes every value of `entries`, then makes RowGlide the
+/// Release builds call this on every start, any build when the user asks to make
+/// RowGlide the default app. Writes every value of `entries`, then makes RowGlide the
 /// default program of each extension whose merged `HKEY_CLASSES_ROOT` key names no
 /// ProgID. Blocks on registry calls; call it off the GUI thread. Failures are returned
 /// for the caller to report, leaving earlier values written.
@@ -154,9 +159,6 @@ pub(super) fn register() -> std::io::Result<()> {
         enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RegType},
     };
 
-    if cfg!(debug_assertions) {
-        return Ok(());
-    }
     let executable = std::env::current_exe()?;
     let (Some(path), Some(file)) = (
         executable.to_str(),
