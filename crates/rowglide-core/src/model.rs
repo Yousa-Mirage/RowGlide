@@ -235,8 +235,9 @@ pub struct BrowseQuery {
     pub source: usize,
     /// Case-insensitive substring searched across supported text columns.
     pub search: String,
-    /// AND-connected typed predicates applied before sorting and paging.
-    pub filters: Vec<crate::FilterCondition>,
+    /// AND-connected groups of alternative typed predicates, applied before sorting and
+    /// paging.
+    pub filters: Vec<crate::FilterGroup>,
     /// Expected source schema revision; a mismatch rejects the request as stale.
     pub schema_revision: u64,
     /// Optional global sort; `None` retains source order.
@@ -245,6 +246,13 @@ pub struct BrowseQuery {
     pub limit: Option<usize>,
     /// Rows skipped after filtering and sorting, before retaining the page.
     pub offset: usize,
+}
+
+impl BrowseQuery {
+    /// Every filter condition in editor order, regardless of its group.
+    pub fn conditions(&self) -> impl Iterator<Item = &crate::FilterCondition> {
+        self.filters.iter().flat_map(crate::FilterGroup::conditions)
+    }
 }
 
 /// User-authored SQL executed against one source exposed as `current_file`.

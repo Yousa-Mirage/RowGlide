@@ -5,7 +5,8 @@ use crate::i18n::tr_string;
 
 use arrow_array::ArrayRef;
 use rowglide_core::{
-    BrowsePage, BrowseQuery, Cancellation, Preview, Query, QueryError, QueryResult, Source,
+    BrowsePage, BrowseQuery, Cancellation, FilterError, FilterGroup, Preview, Query, QueryError,
+    QueryResult, Source,
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -50,6 +51,9 @@ pub(super) struct RequestKey {
 pub(super) struct FilterDraft {
     /// Stable editor identity; never derived from the row's current list position.
     pub(super) id: usize,
+    /// Whether this row is an alternative (OR) to the row above instead of starting a new
+    /// group; false on the first row.
+    pub(super) or: bool,
     /// Index into the source schema, never into the visible SQL schema.
     pub(super) column: usize,
     /// Decoded source data type captured when the column is selected.
@@ -64,9 +68,7 @@ pub(super) struct FilterDraft {
 
 impl FilterDraft {
     /// Parse one raw row without mutating controls; backend validation checks the schema again.
-    pub(super) fn condition(
-        &self,
-    ) -> Result<rowglide_core::FilterCondition, rowglide_core::FilterError> {
+    pub(super) fn condition(&self) -> Result<rowglide_core::FilterCondition, FilterError> {
         Ok(if let Some(op) = self.op {
             rowglide_core::FilterCondition::Compare {
                 column: self.column,
@@ -111,6 +113,27 @@ impl Default for BrowseDraft {
 }
 
 impl BrowseDraft {
+    /// Parse the rows into groups, starting one at every row that is not an alternative.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first row that cannot be parsed, with its one-based position.
+    pub(super) fn filter_groups(&self) -> Result<Vec<FilterGroup>, FilterError> {
+        let mut groups: Vec<FilterGroup> = Vec::new();
+        for (index, row) in self.filters.iter().enumerate() {
+            let condition = row.condition().map_err(|source| FilterError::Condition {
+                index: index + 1,
+                source: Box::new(source),
+            })?;
+            let group = match groups.pop_if(|_| row.or) {
+                Some(group) => group.or(condition),
+                None => condition.into(),
+            };
+            groups.push(group);
+        }
+        Ok(groups)
+    }
+
     /// Parse range drafts into a validated positive-limit Browse page.
     ///
     /// Whitespace is ignored; blank Limit/Offset resolve to 1,000/0. Returns errors for
@@ -139,10 +162,7 @@ impl BrowseDraft {
     pub(super) fn matches_query(&self, query: &BrowseQuery) -> bool {
         self.search.trim() == query.search
             && self
-                .filters
-                .iter()
-                .map(FilterDraft::condition)
-                .collect::<Result<Vec<_>, _>>()
+                .filter_groups()
                 .is_ok_and(|filters| filters == query.filters)
             && self.page().is_ok_and(|page| {
                 Some(page.limit()) == query.limit && page.offset() == query.offset

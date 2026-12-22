@@ -52,7 +52,7 @@ fn browse(
         Query::Browse(BrowseQuery {
             source: source.0,
             schema_revision: source.1,
-            filters,
+            filters: filters.into_iter().map(Into::into).collect(),
             sort: Some(Sort {
                 column: 0,
                 descending: true,

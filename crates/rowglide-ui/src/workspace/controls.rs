@@ -214,7 +214,10 @@ impl Workspace {
             .child(
                 Button::new("filters-toggle")
                     .small()
-                    .label(tr!("filters.count", count = tab.browse.filters.len()))
+                    .label(tr!(
+                        "filters.count",
+                        count = tab.browse.conditions().count()
+                    ))
                     .disabled(sql_mode || blocked)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(tab) = this.active_tab_mut() {
@@ -530,11 +533,10 @@ impl Workspace {
                 },
             )
             .when(!self.sql_open && !tab.browse.filters.is_empty(), |bar| {
-                bar.child(
-                    div()
-                        .text_xs()
-                        .child(tr!("filters.count", count = tab.browse.filters.len())),
-                )
+                bar.child(div().text_xs().child(tr!(
+                    "filters.count",
+                    count = tab.browse.conditions().count()
+                )))
             })
             .child(self.render_memory(cx))
     }

@@ -100,7 +100,7 @@ impl FilterValue {
     }
 }
 
-/// A top-level source-schema condition; the complete list is combined with AND.
+/// A top-level source-schema condition; a [`FilterGroup`] combines conditions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FilterCondition {
     /// Compare a column to a typed, non-null value.
@@ -126,6 +126,36 @@ impl FilterCondition {
     pub fn column(&self) -> usize {
         match self {
             Self::Compare { column, .. } | Self::IsNull { column, .. } => *column,
+        }
+    }
+}
+
+/// Conditions of which a row must satisfy at least one; a query's groups are combined
+/// with AND. A group always holds a condition, and its conditions may use any columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterGroup {
+    /// The alternatives in editor order; never empty.
+    conditions: Vec<FilterCondition>,
+}
+
+impl FilterGroup {
+    /// Add `condition` as a further alternative.
+    pub fn or(mut self, condition: FilterCondition) -> Self {
+        self.conditions.push(condition);
+        self
+    }
+
+    /// The alternatives in editor order, at least one.
+    pub fn conditions(&self) -> &[FilterCondition] {
+        &self.conditions
+    }
+}
+
+impl From<FilterCondition> for FilterGroup {
+    /// A group that requires `condition` itself.
+    fn from(condition: FilterCondition) -> Self {
+        Self {
+            conditions: vec![condition],
         }
     }
 }
@@ -157,7 +187,7 @@ pub enum FilterError {
     /// Preserve the failed row number and typed validation cause.
     #[error("Filter {index}: {source}")]
     Condition {
-        /// One-based editor row, independent of the source column index.
+        /// One-based editor row counted across groups, not the source column index.
         index: usize,
         /// Specific validation failure for this row.
         #[source]
@@ -284,20 +314,29 @@ pub fn filter_operators(data_type: &DataType) -> &'static [CompareOp] {
     }
 }
 
-/// Validate all conditions against source types and return canonical literals in input order.
+/// Validate all conditions against source types and return the same groups with canonical
+/// literals. Conditions are numbered across groups in errors, like the editor's rows.
 /// Backends call this even for already-parsed UI requests; illegal variants cannot bypass parsing.
 pub fn validate_filters(
     schema: &Schema,
-    filters: &[FilterCondition],
-) -> Result<Vec<FilterCondition>, FilterError> {
+    filters: &[FilterGroup],
+) -> Result<Vec<FilterGroup>, FilterError> {
+    let mut index = 0;
     filters
         .iter()
-        .enumerate()
-        .map(|(index, condition)| {
-            validate_condition(schema, condition).map_err(|source| FilterError::Condition {
-                index: index + 1,
-                source: Box::new(source),
-            })
+        .map(|group| {
+            let conditions = group
+                .conditions
+                .iter()
+                .map(|condition| {
+                    index += 1;
+                    validate_condition(schema, condition).map_err(|source| FilterError::Condition {
+                        index,
+                        source: Box::new(source),
+                    })
+                })
+                .collect::<Result<_, _>>()?;
+            Ok(FilterGroup { conditions })
         })
         .collect()
 }
@@ -366,16 +405,19 @@ mod tests {
                     column: 0,
                     op: CompareOp::Contains,
                     value: FilterValue::Text(" London ".into()),
-                },
+                }
+                .into(),
                 FilterCondition::Compare {
                     column: 1,
                     op: CompareOp::GreaterThanOrEqual,
                     value: FilterValue::Unsigned(u64::MAX),
-                },
+                }
+                .into(),
                 FilterCondition::IsNull {
                     column: 0,
                     negated: false,
-                },
+                }
+                .into(),
             ],
         )?;
         assert_eq!(
@@ -385,6 +427,7 @@ mod tests {
                 op: CompareOp::Contains,
                 value: FilterValue::Text(" London ".into())
             }
+            .into()
         );
         assert!(
             validate_filters(
@@ -393,7 +436,8 @@ mod tests {
                     column: 3,
                     op: CompareOp::Equals,
                     value: FilterValue::Text("x".into())
-                }]
+                }
+                .into()]
             )
             .is_err()
         );
@@ -404,7 +448,8 @@ mod tests {
                     column: 1,
                     op: CompareOp::Equals,
                     value: FilterValue::Integer(1)
-                }]
+                }
+                .into()]
             )
             .is_err()
         );
@@ -454,7 +499,8 @@ mod tests {
                     column: 0,
                     op: CompareOp::GreaterThan,
                     value: FilterValue::Text("x".into())
-                }]
+                }
+                .into()]
             ),
             Err(FilterError::Condition { .. })
         ));
@@ -464,7 +510,8 @@ mod tests {
                 &[FilterCondition::IsNull {
                     column: 9,
                     negated: false
-                }]
+                }
+                .into()]
             ),
             Err(FilterError::Condition { .. })
         ));
@@ -474,6 +521,7 @@ mod tests {
                 negated: false,
             })
             .collect::<Vec<_>>();
-        assert_eq!(validate_filters(&schema, &conditions), Ok(conditions));
+        let groups: Vec<_> = conditions.into_iter().map(FilterGroup::from).collect();
+        assert_eq!(validate_filters(&schema, &groups), Ok(groups));
     }
 }

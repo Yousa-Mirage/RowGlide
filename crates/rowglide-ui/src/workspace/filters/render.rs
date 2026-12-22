@@ -1,6 +1,6 @@
 //! Compact filter panel layout using the existing GPUI Kit controls.
 
-use super::{DayPicker, Edit, operator_label};
+use super::{DayPicker, Edit, alternatives_exclude_nothing, operator_label};
 use crate::{
     i18n::tr,
     workspace::{Workspace, state::FilterDraft},
@@ -17,6 +17,12 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rowglide_core::{FilterKind, filter_kind, filter_operators};
+
+/// Width of the leading AND / OR labels, reserved in every row so controls line up.
+const GUTTER: Rems = rems(1.75);
+
+/// Width of the column selects, including an alternative's indentation.
+const COLUMN: Rems = rems(13.75);
 
 impl Workspace {
     /// Build a height-bounded, scrollable editor; every control modifies drafts only.
@@ -79,7 +85,8 @@ impl Workspace {
                         .gap_2()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
-                        .child(div().w(rems(13.75)).child(tr!("filters.column")))
+                        .child(div().w(GUTTER))
+                        .child(div().w(COLUMN).child(tr!("filters.column")))
                         .child(div().w(rems(9.0)).child(tr!("filters.operator")))
                         .child(div().flex_1().child(tr!("filters.value"))),
                 )
@@ -96,8 +103,11 @@ impl Workspace {
                     .children(
                         tab.drafts
                             .filters
-                            .iter()
-                            .map(|row| self.render_filter_row(tab, row, blocked, cx)),
+                            .chunk_by(|_, next| next.or)
+                            .enumerate()
+                            .map(|(index, group)| {
+                                self.render_filter_group(tab, index, group, blocked, cx)
+                            }),
                     ),
             )
             .child(
@@ -158,13 +168,55 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Render the alternatives of group number `index`, warning when they exclude nothing.
+    ///
+    /// `tab` is the active tab that owns `group`.
+    fn render_filter_group(
+        &self,
+        tab: &crate::workspace::state::TabState,
+        index: usize,
+        group: &[FilterDraft],
+        blocked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children(group.iter().enumerate().map(|(position, row)| {
+                let joined = match (index, position) {
+                    (0, 0) => None,
+                    (_, 0) => Some(tr!("filters.and")),
+                    _ => Some(tr!("filters.or")),
+                };
+                self.render_filter_row(tab, row, position > 0, joined, blocked, cx)
+            }))
+            .when(alternatives_exclude_nothing(group), |rows| {
+                rows.child(
+                    div()
+                        .id(("filter-group-hint", index))
+                        .test_support()
+                        .pl(GUTTER)
+                        .ml_2()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(tr!("filters.or_not_equals")),
+                )
+            })
+            .into_any_element()
+    }
+
     /// Render one stable row with type-dependent operators and a raw or boolean value editor.
     ///
-    /// `tab` is the active tab that owns `row`.
+    /// `tab` is the active tab that owns `row`. Rows after a group's first are `indented`;
+    /// `joined` is the word connecting the row to the one above, absent on the first row.
     fn render_filter_row(
         &self,
         tab: &crate::workspace::state::TabState,
         row: &FilterDraft,
+        indented: bool,
+        joined: Option<SharedString>,
         blocked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -287,9 +339,36 @@ impl Workspace {
             .items_center()
             .gap_2()
             .flex_wrap()
-            .child(div().w(rems(13.75)).overflow_hidden().child(columns))
+            .child(
+                div()
+                    .w(GUTTER)
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .when(indented, |label| label.text_right())
+                    .children(joined),
+            )
+            .child(
+                div()
+                    .w(COLUMN)
+                    .when(indented, |column| column.pl_4())
+                    .overflow_hidden()
+                    .child(columns),
+            )
             .child(div().w(rems(9.0)).child(operators))
             .child(value)
+            .child(
+                Button::new(("add-alternative", id))
+                    .small()
+                    .ghost()
+                    .label(tr!("filters.add_or"))
+                    .tooltip(tr!("filters.add_or_hint"))
+                    .disabled(blocked)
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.add_alternative(id, window, cx)
+                        }),
+                    ),
+            )
             .child(
                 Button::new(("remove-filter", id))
                     .small()
@@ -298,13 +377,7 @@ impl Workspace {
                     .accessibility_label(tr!("filters.remove"))
                     .tooltip(tr!("filters.remove"))
                     .disabled(blocked)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(tab) = this.active_tab_mut() {
-                            tab.drafts.filters.retain(|row| row.id != id);
-                        }
-                        this.filter_editors.retain(|editor| editor.id != id);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_filter(id, cx))),
             )
             .into_any_element()
     }

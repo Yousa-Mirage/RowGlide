@@ -269,28 +269,71 @@ impl Workspace {
             return;
         };
         let data_type = field.data_type().clone();
-        let kind = filter_kind(&data_type);
         tab.drafts.filters.push(FilterDraft {
             id,
+            or: false,
             column,
-            data_type,
-            op: Some(if kind == Some(FilterKind::Text) {
-                CompareOp::Contains
-            } else {
-                CompareOp::Equals
-            }),
+            op: Some(default_operator(&data_type)),
             negated: false,
-            value: if kind == Some(FilterKind::Boolean) {
-                "true".into()
-            } else {
-                String::new()
-            },
+            value: default_value(&data_type),
+            data_type,
         });
         self.next_filter_id += 1;
         self.sync_filter_editors(window, cx);
         if let Some(editor) = self.filter_editors.last() {
             editor.input.focus_handle(cx).focus(window, cx);
         }
+        cx.notify();
+    }
+
+    /// Insert an alternative (OR) below row `id` and focus its value input.
+    ///
+    /// It starts with the same column and operator, except that null tests and ≠ (whose
+    /// alternatives would match nearly every row) give way to the column's usual operator.
+    /// Stale row IDs are ignored.
+    fn add_alternative(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let mut drafts = self.browse_draft(cx);
+        let Some(position) = drafts.filters.iter().position(|row| row.id == id) else {
+            return;
+        };
+        let new = self.next_filter_id;
+        let row = &drafts.filters[position];
+        let row = FilterDraft {
+            id: new,
+            or: true,
+            column: row.column,
+            op: row
+                .op
+                .filter(|op| *op != CompareOp::NotEquals)
+                .or(Some(default_operator(&row.data_type))),
+            negated: false,
+            value: default_value(&row.data_type),
+            data_type: row.data_type.clone(),
+        };
+        drafts.filters.insert(position + 1, row);
+        if let Some(tab) = self.active_tab_mut() {
+            tab.drafts = drafts;
+        }
+        self.next_filter_id += 1;
+        self.sync_filter_editors(window, cx);
+        if let Some(editor) = self.filter_editors.iter().find(|editor| editor.id == new) {
+            editor.input.focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Remove row `id`. When it started a group, its first alternative takes its place, so
+    /// the remaining alternatives never join the group above.
+    fn remove_filter(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab_mut()
+            && let Some(position) = tab.drafts.filters.iter().position(|row| row.id == id)
+        {
+            let removed = tab.drafts.filters.remove(position);
+            if let Some(next) = tab.drafts.filters.get_mut(position) {
+                next.or &= removed.or;
+            }
+        }
+        self.filter_editors.retain(|editor| editor.id != id);
         cx.notify();
     }
 
@@ -334,11 +377,7 @@ impl Workspace {
                     row.op = Some(CompareOp::Equals);
                 }
                 if previous != Some(kind) {
-                    row.value = if kind == FilterKind::Boolean {
-                        "true".into()
-                    } else {
-                        String::new()
-                    };
+                    row.value = default_value(&row.data_type);
                 }
             }
             Edit::Operator(op, negated) => {
@@ -357,8 +396,8 @@ impl Workspace {
     /// Add a cell's quick filter to the active tab's drafts and apply them.
     ///
     /// Ignores requests from a stale table session, outside Browse and for a changed
-    /// source. The condition is appended after the current drafts (including unapplied
-    /// edits) unless an equal condition is already drafted, then the drafts are applied
+    /// source. The condition is appended as its own group after the current drafts
+    /// (including unapplied edits) unless an equal single-condition group is drafted, then the drafts are applied
     /// exactly like Apply: every row is validated, Quick Search text is included, the
     /// offset returns to zero because the conditions changed, and sorting is kept. An
     /// invalid unapplied row reports its error and leaves the previous result in place,
@@ -384,8 +423,8 @@ impl Workspace {
         let mut drafts = self.browse_draft(cx);
         if !drafts
             .filters
-            .iter()
-            .any(|draft| draft.condition().as_ref() == Ok(&event.condition))
+            .chunk_by(|_, next| next.or)
+            .any(|group| matches!(group, [row] if row.condition().as_ref() == Ok(&event.condition)))
         {
             drafts.filters.push(row);
             self.next_filter_id += 1;
@@ -406,12 +445,16 @@ impl Workspace {
         let query = tab.browse.clone();
         let schema = tab.source.schema.clone();
         let mut filters = Vec::new();
-        for condition in &query.filters {
-            let Some(row) = draft_of(condition, &schema, self.next_filter_id) else {
-                continue;
-            };
-            filters.push(row);
-            self.next_filter_id += 1;
+        for group in &query.filters {
+            let start = filters.len();
+            for condition in group.conditions() {
+                let Some(mut row) = draft_of(condition, &schema, self.next_filter_id) else {
+                    continue;
+                };
+                row.or = filters.len() > start;
+                filters.push(row);
+                self.next_filter_id += 1;
+            }
         }
         if let Some(tab) = self.active_tab_mut() {
             tab.drafts = BrowseDraft {
@@ -441,23 +484,20 @@ impl Workspace {
         if !tab.browse.search.is_empty() {
             labels.push(format!("{} {:?}", tr!("filters.search"), tab.browse.search));
         }
-        for condition in &tab.browse.filters {
-            let Some(field) = tab.source.schema.fields().get(condition.column()) else {
-                continue;
-            };
-            let (op, value) = match condition {
-                FilterCondition::Compare { op, value, .. } => (
-                    operator_label(Some(*op), false),
-                    match value {
-                        rowglide_core::FilterValue::Text(text) => format!(" {text:?}"),
-                        _ => format!(" {}", value.input()),
-                    },
-                ),
-                FilterCondition::IsNull { negated, .. } => {
-                    (operator_label(None, *negated), String::new())
-                }
-            };
-            labels.push(format!("{} {}{}", field.name(), op, value));
+        for group in &tab.browse.filters {
+            let alternatives = group
+                .conditions()
+                .iter()
+                .filter_map(|condition| condition_label(condition, &tab.source.schema))
+                .collect::<Vec<_>>();
+            match alternatives.as_slice() {
+                [] => {}
+                [label] => labels.push(label.clone()),
+                _ => labels.push(format!(
+                    "({})",
+                    alternatives.join(&format!(" {} ", tr!("filters.or")))
+                )),
+            }
         }
         if labels.is_empty() {
             String::new()
@@ -467,7 +507,54 @@ impl Workspace {
     }
 }
 
-/// Recreate an editable draft row with identity `id` from a validated condition.
+/// Format an applied condition with quoted text; `None` when its column no longer exists.
+fn condition_label(condition: &FilterCondition, schema: &arrow_schema::Schema) -> Option<String> {
+    let field = schema.fields().get(condition.column())?;
+    let (op, value) = match condition {
+        FilterCondition::Compare { op, value, .. } => (
+            operator_label(Some(*op), false),
+            match value {
+                rowglide_core::FilterValue::Text(text) => format!(" {text:?}"),
+                _ => format!(" {}", value.input()),
+            },
+        ),
+        FilterCondition::IsNull { negated, .. } => (operator_label(None, *negated), String::new()),
+    };
+    Some(format!("{} {}{}", field.name(), op, value))
+}
+
+/// Operator a new condition on a column of this type starts with.
+fn default_operator(data_type: &arrow_schema::DataType) -> CompareOp {
+    if filter_kind(data_type) == Some(FilterKind::Text) {
+        CompareOp::Contains
+    } else {
+        CompareOp::Equals
+    }
+}
+
+/// Literal a new condition starts with: a selected boolean, otherwise empty text.
+fn default_value(data_type: &arrow_schema::DataType) -> String {
+    if filter_kind(data_type) == Some(FilterKind::Boolean) {
+        "true".into()
+    } else {
+        String::new()
+    }
+}
+
+/// Whether one group offers several ≠ conditions on the same column as alternatives.
+/// Such a group matches nearly every non-null row, which is rarely what was meant.
+fn alternatives_exclude_nothing(group: &[FilterDraft]) -> bool {
+    let mut columns = group
+        .iter()
+        .filter(|row| row.op == Some(CompareOp::NotEquals))
+        .map(|row| row.column)
+        .collect::<Vec<_>>();
+    columns.sort_unstable();
+    columns.windows(2).any(|pair| pair[0] == pair[1])
+}
+
+/// Recreate an editable draft row with identity `id`, starting its own group, from a
+/// validated condition.
 ///
 /// The value is the condition's canonical literal text. Returns `None` when the
 /// condition's column no longer exists in `schema`.
@@ -483,6 +570,7 @@ fn draft_of(
     };
     Some(FilterDraft {
         id,
+        or: false,
         column: condition.column(),
         data_type: field.data_type().clone(),
         op,

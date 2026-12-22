@@ -128,11 +128,14 @@ memory grows with Limit and row width.
   continues from where the previous page ended, so the next page of a deep offset
   is about as fast as the first page.
 - **Quick Search**: case-insensitive search across all text columns.
-- **Filters**: open **Filters (0)** to add conditions on top-level columns, joined
-  with AND. Conditions are typed: text (contains, starts/ends with, equals, wildcard
+- **Filters**: open **Filters (0)** to add conditions on top-level columns. A row
+  must match all of them; **+ Or** adds an alternative below a condition, and any one
+  condition of such a group is enough (`year < 1999` or `year > 2020`), on the same
+  column or another. Conditions are typed: text (contains, starts/ends with, equals, wildcard
   match), integers, decimals, floats, booleans, dates and timestamps (with a date
   picker), and **is null / is not null**. Values are checked against the column
-  type before anything runs. Use SQL for OR conditions or nested fields.
+  type before anything runs. Use SQL for nested
+  fields and for combinations such as (A and B) or (C and D).
 - **Filter by a cell**: right-click a cell and choose **Filter to this value** or
   **Exclude this value** (**Show only null values / Exclude null values** for a null
   cell) to add an exact condition on that column and apply it. Like `≠`, excluding a

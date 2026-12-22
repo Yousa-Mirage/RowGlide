@@ -343,3 +343,116 @@ fn calendar_fills_the_picked_day(cx: &mut TestAppContext) {
     })();
     assert!(outcome.is_ok(), "{outcome:?}");
 }
+
+/// Alternatives are inserted inside their group, apply as one OR group and survive Cancel;
+/// removing a group's first row promotes the next one instead of joining the group above.
+#[gpui_kit::test]
+fn alternatives_form_groups(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        let compare = |op, value: f64| FilterCondition::Compare {
+            column: 3,
+            op,
+            value: rowglide_core::FilterValue::Float(value),
+        };
+        let outside = rowglide_core::FilterGroup::from(compare(CompareOp::LessThan, 10.0))
+            .or(compare(CompareOp::GreaterThan, 90.0));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("filters-toggle", cx);
+            window.click("add-filter", cx);
+            let first = view.read(cx).current().drafts.filters[0].id;
+            view.update(cx, |this, cx| {
+                this.edit_filter(0, first, Edit::Column(3), window, cx);
+                let less = Edit::Operator(Some(CompareOp::LessThan), false);
+                this.edit_filter(0, first, less, window, cx);
+                this.add_filter(window, cx);
+            });
+            window.render_frame(cx);
+            window.click(("add-alternative", first), cx);
+            view.update(cx, |this, cx| {
+                let rows = &this.current().drafts.filters;
+                assert_eq!(
+                    rows.iter().map(|row| row.or).collect::<Vec<_>>(),
+                    [false, true, false]
+                );
+                assert_eq!((rows[1].column, rows[1].op), (3, Some(CompareOp::LessThan)));
+                let (second, last) = (rows[1].id, rows[2].id);
+                let editor = &this.filter_editors[1];
+                assert!(editor.input.focus_handle(cx).is_focused(window));
+                this.remove_filter(last, cx);
+                let greater = Edit::Operator(Some(CompareOp::GreaterThan), false);
+                this.edit_filter(0, second, greater, window, cx);
+                for (index, text) in ["10", "90"].into_iter().enumerate() {
+                    let input = this.filter_editors[index].input.clone();
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+                this.apply_filter(window, cx);
+                assert!(!this.error, "{}", this.status);
+                assert_eq!(this.query.filters, vec![outside.clone()]);
+            });
+        })?;
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                assert_eq!(this.current().browse.filters, vec![outside.clone()]);
+                assert!(this.applied_filters_label().contains("(amount < 10 "));
+                this.discard_filter_drafts(window, cx);
+                assert_eq!(
+                    this.current().drafts.filter_groups(),
+                    Ok(vec![outside.clone()])
+                );
+                // A second group whose first row is removed keeps its own group.
+                this.add_filter(window, cx);
+                let head = this.current().drafts.filters[2].id;
+                this.add_alternative(head, window, cx);
+                this.remove_filter(head, cx);
+                let rows = &this.current().drafts.filters;
+                assert_eq!(
+                    rows.iter().map(|row| row.or).collect::<Vec<_>>(),
+                    [false, true, false]
+                );
+            });
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}
+
+/// Several ≠ alternatives on one column show a warning; the suggested operator for a new
+/// alternative to ≠ avoids it.
+#[gpui_kit::test]
+fn not_equal_alternatives_are_explained(cx: &mut TestAppContext) {
+    let outcome = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let (handle, view) = fixture(cx)?;
+        cx.update_window(handle, |_, window, cx| {
+            view.update(cx, |this, cx| {
+                this.current_mut().filters_open = true;
+                this.add_filter(window, cx);
+                let first = this.current().drafts.filters[0].id;
+                let unequal = || Edit::Operator(Some(CompareOp::NotEquals), false);
+                this.edit_filter(0, first, unequal(), window, cx);
+                this.add_alternative(first, window, cx);
+                assert!(!super::alternatives_exclude_nothing(
+                    &this.current().drafts.filters
+                ));
+                let second = this.current().drafts.filters[1].id;
+                this.edit_filter(0, second, unequal(), window, cx);
+                assert!(super::alternatives_exclude_nothing(
+                    &this.current().drafts.filters
+                ));
+            });
+            window.render_frame(cx);
+            assert!(
+                window
+                    .find(("filter-group-hint", 0usize))
+                    .bounds()
+                    .size
+                    .height
+                    > gpui_kit::px(0.)
+            );
+        })?;
+        Ok(())
+    })();
+    assert!(outcome.is_ok(), "{outcome:?}");
+}

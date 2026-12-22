@@ -15,7 +15,7 @@ pub(crate) fn matching_rows(
     query: &BrowseQuery,
     cancel: &Cancellation,
 ) -> Result<Vec<usize>, QueryError> {
-    let conditions = validate_filters(batch.schema().as_ref(), &query.filters)?;
+    let groups = validate_filters(batch.schema().as_ref(), &query.filters)?;
     let arrays = batch
         .columns()
         .iter()
@@ -60,14 +60,20 @@ pub(crate) fn matching_rows(
         if !matches {
             continue;
         }
-        for condition in &conditions {
-            let array = arrays[condition.column()].as_ref();
-            let pass = match condition {
-                FilterCondition::IsNull { negated, .. } => array.is_null(row) != *negated,
-                FilterCondition::Compare { op, value, .. } => {
-                    !array.is_null(row) && compare(array, row, *op, value)?
+        for group in &groups {
+            let mut pass = false;
+            for condition in group.conditions() {
+                let array = arrays[condition.column()].as_ref();
+                pass = match condition {
+                    FilterCondition::IsNull { negated, .. } => array.is_null(row) != *negated,
+                    FilterCondition::Compare { op, value, .. } => {
+                        !array.is_null(row) && compare(array, row, *op, value)?
+                    }
+                };
+                if pass {
+                    break;
                 }
-            };
+            }
             if !pass {
                 matches = false;
                 break;
@@ -281,7 +287,7 @@ mod tests {
             ),
         ] {
             let query = BrowseQuery {
-                filters: vec![condition],
+                filters: vec![condition.into()],
                 ..BrowseQuery::default()
             };
             assert_eq!(
@@ -343,7 +349,7 @@ mod tests {
             ),
         ] {
             let query = BrowseQuery {
-                filters: vec![FilterCondition::Compare { column, op, value }],
+                filters: vec![FilterCondition::Compare { column, op, value }.into()],
                 ..BrowseQuery::default()
             };
             let expected = matching_rows(&batch, &query, &Cancellation::default())?;
@@ -422,11 +428,14 @@ mod tests {
                     CompareOp::LessThanOrEqual,
                 ] {
                     let query = BrowseQuery {
-                        filters: vec![FilterCondition::Compare {
-                            column,
-                            op,
-                            value: value.clone(),
-                        }],
+                        filters: vec![
+                            FilterCondition::Compare {
+                                column,
+                                op,
+                                value: value.clone(),
+                            }
+                            .into(),
+                        ],
                         ..BrowseQuery::default()
                     };
                     let expected = matching_rows(&batch, &query, &Cancellation::default())?;

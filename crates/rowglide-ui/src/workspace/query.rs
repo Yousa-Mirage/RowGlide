@@ -161,19 +161,7 @@ impl Workspace {
         let draft = self.browse_draft(cx);
         let validation = (|| -> Result<BrowseQuery, QueryError> {
             let page = draft.page()?;
-            let conditions = draft
-                .filters
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    row.condition()
-                        .map_err(|source| rowglide_core::FilterError::Condition {
-                            index: index + 1,
-                            source: Box::new(source),
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let filters = rowglide_core::validate_filters(&schema, &conditions)?;
+            let filters = rowglide_core::validate_filters(&schema, &draft.filter_groups()?)?;
             let search = draft.search.trim().to_owned();
             if !search.is_empty()
                 && !schema.fields().iter().any(|field| {
@@ -381,12 +369,9 @@ impl Workspace {
         let normalize = (ranges_match || predicates_changed || draft.matches_query(&applied))
             && draft.search.trim() == candidate.search
             && draft
-                .filters
-                .iter()
-                .map(super::state::FilterDraft::condition)
-                .collect::<Result<Vec<_>, _>>()
-                .and_then(|conditions| rowglide_core::validate_filters(&schema, &conditions))
-                .is_ok_and(|conditions| conditions == candidate.filters);
+                .filter_groups()
+                .and_then(|groups| rowglide_core::validate_filters(&schema, &groups))
+                .is_ok_and(|groups| groups == candidate.filters);
         self.error = false;
         self.status = Status::Message("query.loading");
         self.table.update(cx, |table, cx| {
@@ -427,7 +412,7 @@ impl Workspace {
                                 .to_string();
                             tab.drafts.offset = candidate.offset.to_string();
                             for (row, condition) in
-                                tab.drafts.filters.iter_mut().zip(&candidate.filters)
+                                tab.drafts.filters.iter_mut().zip(candidate.conditions())
                             {
                                 if let rowglide_core::FilterCondition::Compare { value, .. } =
                                     condition

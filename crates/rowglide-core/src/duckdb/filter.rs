@@ -9,7 +9,8 @@ use crate::{
 use arrow_schema::{DataType, Schema, TimeUnit};
 use duckdb::types::Value;
 
-/// Append a parenthesized Quick Search and ordered AND conditions with matching parameters.
+/// Build AND clauses with matching parameters: the Quick Search, then each filter group.
+/// Clauses combining alternatives with OR are parenthesized, so callers can join them.
 /// Validation precedes construction; no user value or arbitrary type name becomes SQL text.
 pub(super) fn predicates(
     query: &BrowseQuery,
@@ -32,45 +33,56 @@ pub(super) fn predicates(
         params.extend(columns.iter().map(|_| Value::Text(search.into())));
         clauses.push(format!("({})", columns.join(" OR ")));
     }
-    for condition in filters {
-        let field = &schema.fields()[condition.column()];
-        let name = if filter_kind(field.data_type()) == Some(FilterKind::Text) {
-            text(field.name())
-        } else {
-            identifier(field.name())
-        };
-        match condition {
-            FilterCondition::IsNull { negated, .. } => clauses.push(format!(
-                "{name} IS {}NULL",
-                if negated { "NOT " } else { "" }
-            )),
-            FilterCondition::Compare { op, value, .. } => {
-                let data_type = filter_data_type(field.data_type());
-                if let FilterValue::Date(literal)
-                | FilterValue::Timestamp(literal)
-                | FilterValue::Time(literal) = &value
-                {
-                    let (sql, bound) = temporal(&name, op, literal, data_type)?;
-                    clauses.push(sql);
-                    params.extend(bound);
-                    continue;
-                }
-                let (bound, expression) = parameter(value, data_type)?;
-                let sql = match op {
-                    CompareOp::Contains => format!("contains(lower({name}), lower({expression}))"),
-                    CompareOp::StartsWith => {
-                        format!("starts_with(lower({name}), lower({expression}))")
-                    }
-                    CompareOp::Like => format!("{name} LIKE {expression}"),
-                    CompareOp::EndsWith => format!("ends_with(lower({name}), lower({expression}))"),
-                    _ => format!("{name} {} {expression}", symbol(op)?),
-                };
-                clauses.push(sql);
-                params.push(bound);
-            }
+    for group in &filters {
+        let mut alternatives = Vec::new();
+        for condition in group.conditions() {
+            let (sql, bound) = predicate(condition, schema)?;
+            alternatives.push(sql);
+            params.extend(bound);
         }
+        clauses.push(if alternatives.len() > 1 {
+            format!("({})", alternatives.join(" OR "))
+        } else {
+            alternatives.concat()
+        });
     }
     Ok((clauses, params))
+}
+
+/// Render one validated condition with its bind values in order.
+fn predicate(
+    condition: &FilterCondition,
+    schema: &Schema,
+) -> Result<(String, Vec<Value>), QueryError> {
+    let field = &schema.fields()[condition.column()];
+    let name = if filter_kind(field.data_type()) == Some(FilterKind::Text) {
+        text(field.name())
+    } else {
+        identifier(field.name())
+    };
+    let (op, value) = match condition {
+        FilterCondition::IsNull { negated, .. } => {
+            let not = if *negated { "NOT " } else { "" };
+            return Ok((format!("{name} IS {not}NULL"), Vec::new()));
+        }
+        FilterCondition::Compare { op, value, .. } => (*op, value),
+    };
+    let data_type = filter_data_type(field.data_type());
+    if let FilterValue::Date(literal)
+    | FilterValue::Timestamp(literal)
+    | FilterValue::Time(literal) = value
+    {
+        return temporal(&name, op, literal, data_type);
+    }
+    let (bound, expression) = parameter(value.clone(), data_type)?;
+    let sql = match op {
+        CompareOp::Contains => format!("contains(lower({name}), lower({expression}))"),
+        CompareOp::StartsWith => format!("starts_with(lower({name}), lower({expression}))"),
+        CompareOp::Like => format!("{name} LIKE {expression}"),
+        CompareOp::EndsWith => format!("ends_with(lower({name}), lower({expression}))"),
+        _ => format!("{name} {} {expression}", symbol(op)?),
+    };
+    Ok((sql, vec![bound]))
 }
 
 /// Quoted reference to text column `name` cast to VARCHAR.

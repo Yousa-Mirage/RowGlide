@@ -61,7 +61,7 @@ pub use preferences::{Preferences, Setting, write_atomically};
 
 mod filter;
 pub use filter::{
-    CompareOp, FilterCondition, FilterError, FilterKind, FilterValue, ValueProblem,
+    CompareOp, FilterCondition, FilterError, FilterGroup, FilterKind, FilterValue, ValueProblem,
     cell_filter_value, filter_data_type, filter_kind, filter_operators, parse_filter_value,
     validate_filters,
 };

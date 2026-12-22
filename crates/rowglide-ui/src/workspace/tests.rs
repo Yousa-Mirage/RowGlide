@@ -504,6 +504,7 @@ async fn filter_apply_preserves_old_page_until_success(cx: &mut TestAppContext) 
                     .filters
                     .push(super::state::FilterDraft {
                         id: 1,
+                        or: false,
                         column: 3,
                         data_type: arrow_schema::DataType::Float64,
                         op: Some(rowglide_core::CompareOp::GreaterThan),
@@ -1567,7 +1568,10 @@ async fn cell_quick_filter_applies_exact_value(cx: &mut TestAppContext) {
         cx.update_window(window, |_, window, cx| {
             view.update(cx, |view, cx| {
                 assert!(!view.error, "{}", view.status);
-                assert_eq!(view.current().browse.filters, vec![condition.clone()]);
+                assert_eq!(
+                    view.current().browse.filters,
+                    vec![condition.clone().into()]
+                );
                 assert_eq!(view.current().browse.offset, 0);
                 let grid = view.table.read(cx).delegate();
                 let rows = grid.preview.as_ref().map_or(0, |preview| preview.rows);

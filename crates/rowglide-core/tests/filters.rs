@@ -4,7 +4,7 @@ use arrow_array::{Array, UInt64Array};
 use rowglide_core::BrowseQuery;
 use rowglide_core::{
     Backend, BrowsePage, Cancellation, CompareOp, DuckDbBackend, FilterCondition, FilterError,
-    FilterValue, Query, QueryError,
+    FilterGroup, FilterValue, Query, QueryError,
 };
 use std::{error::Error, path::Path};
 
@@ -128,7 +128,7 @@ fn exact_types_and_nulls() -> Result<(), Box<dyn Error>> {
                 &backend,
                 BrowseQuery {
                     source: source.id,
-                    filters: vec![condition.clone()],
+                    filters: vec![condition.clone().into()],
                     ..BrowseQuery::default()
                 }
             )?,
@@ -150,7 +150,7 @@ fn predicates_precede_paging_and_sql_is_independent() -> Result<(), Box<dyn Erro
     let query = BrowseQuery {
         source: source.id,
         search: " London ".into(),
-        filters: vec![compare(6, CompareOp::Equals, FilterValue::Boolean(false))],
+        filters: vec![compare(6, CompareOp::Equals, FilterValue::Boolean(false)).into()],
         limit: Some(1),
         ..BrowseQuery::default()
     };
@@ -210,12 +210,14 @@ fn hostile_identifiers_and_zoned_time() -> Result<(), Box<dyn Error>> {
                 1,
                 CompareOp::Equals,
                 FilterValue::Text("x' OR true --".into()),
-            ),
+            )
+            .into(),
             compare(
                 2,
                 CompareOp::Equals,
                 FilterValue::Timestamp("2026-01-01T08:00:00.123456+08:00".into()),
-            ),
+            )
+            .into(),
         ],
         ..BrowseQuery::default()
     };
@@ -225,14 +227,16 @@ fn hostile_identifiers_and_zoned_time() -> Result<(), Box<dyn Error>> {
         1,
         CompareOp::Equals,
         FilterValue::Text("' OR 1=1 --".into()),
-    );
+    )
+    .into();
     assert!(ids(&backend, nonmatch)?.is_empty());
     let mut lossy = query;
     lossy.filters[1] = compare(
         2,
         CompareOp::Equals,
         FilterValue::Timestamp("2026-01-01T00:00:00.123456789Z".into()),
-    );
+    )
+    .into();
     assert!(matches!(
         backend.query(lossy.into(), Cancellation::default()),
         Err(QueryError::Filter(_))
@@ -259,11 +263,9 @@ fn empty_source_still_validates_filters() -> Result<(), Box<dyn Error>> {
             &backend,
             BrowseQuery {
                 source: source.id,
-                filters: vec![compare(
-                    1,
-                    CompareOp::Equals,
-                    FilterValue::Text(String::new())
-                )],
+                filters: vec![
+                    compare(1, CompareOp::Equals, FilterValue::Text(String::new())).into()
+                ],
                 ..BrowseQuery::default()
             }
         )?
@@ -273,10 +275,13 @@ fn empty_source_still_validates_filters() -> Result<(), Box<dyn Error>> {
         backend.query(
             BrowseQuery {
                 source: source.id,
-                filters: vec![FilterCondition::IsNull {
-                    column: 2,
-                    negated: false
-                }],
+                filters: vec![
+                    FilterCondition::IsNull {
+                        column: 2,
+                        negated: false
+                    }
+                    .into()
+                ],
                 ..BrowseQuery::default()
             }
             .into(),
@@ -293,11 +298,7 @@ fn mock_global_predicates_and_sql_isolation() -> Result<(), Box<dyn Error>> {
     use arrow_array::Int64Array;
     use rowglide_core::{MockBackend, Preview, Sort};
     let query = BrowseQuery {
-        filters: vec![compare(
-            0,
-            CompareOp::GreaterThan,
-            FilterValue::Integer(49000),
-        )],
+        filters: vec![compare(0, CompareOp::GreaterThan, FilterValue::Integer(49000)).into()],
         sort: Some(Sort {
             column: 0,
             descending: true,
@@ -345,11 +346,7 @@ fn sparse_source_filtering_and_cancellation() -> Result<(), Box<dyn Error>> {
     let source = backend.open(&path, Cancellation::default())?;
     let query = BrowseQuery {
         source: source.id,
-        filters: vec![compare(
-            0,
-            CompareOp::GreaterThan,
-            FilterValue::Unsigned(199990),
-        )],
+        filters: vec![compare(0, CompareOp::GreaterThan, FilterValue::Unsigned(199990)).into()],
         sort: Some(rowglide_core::Sort {
             column: 0,
             descending: true,
@@ -409,7 +406,7 @@ fn temporal_periods_on_parquet() -> Result<(), Box<dyn Error>> {
     ] {
         let query = BrowseQuery {
             source: source.id,
-            filters: vec![compare(column, op, value(column, text)?)],
+            filters: vec![compare(column, op, value(column, text)?).into()],
             ..BrowseQuery::default()
         };
         assert_eq!(
@@ -439,7 +436,7 @@ fn non_varchar_text_columns_are_searchable() -> Result<(), Box<dyn Error>> {
     )?;
     let backend = DuckDbBackend::default();
     let source = backend.open(&path, Cancellation::default())?;
-    let browse = |search: &str, filters: Vec<FilterCondition>| BrowseQuery {
+    let browse = |search: &str, filters: Vec<FilterGroup>| BrowseQuery {
         source: source.id,
         search: search.into(),
         filters,
@@ -461,7 +458,7 @@ fn non_varchar_text_columns_are_searchable() -> Result<(), Box<dyn Error>> {
         ),
     ] {
         assert_eq!(
-            ids(&backend, browse("", vec![condition.clone()]))?,
+            ids(&backend, browse("", vec![condition.clone().into()]))?,
             expected,
             "{condition:?}"
         );
@@ -536,7 +533,7 @@ fn cell_values_filter_exactly() -> Result<(), Box<dyn Error>> {
             assert!(expected.contains(&(row as u64 + 1)));
             let query = BrowseQuery {
                 source: source.id,
-                filters: vec![condition.clone()],
+                filters: vec![condition.clone().into()],
                 ..BrowseQuery::default()
             };
             assert_eq!(
@@ -550,4 +547,132 @@ fn cell_values_filter_exactly() -> Result<(), Box<dyn Error>> {
         assert_ne!(values[0], values[1], "{}", fields[column].name());
     }
     Ok(())
+}
+
+/// Alternatives match when any of them does, groups must all match, and null cells follow
+/// SQL: they satisfy only an explicit null test. Works with search, sorting and temporal
+/// periods, and the bind values stay in order.
+#[test]
+fn groups_combine_alternatives_with_or() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("groups.parquet");
+    let conn = duckdb::Connection::open_in_memory()?;
+    conn.execute(
+        "SET VARIABLE output = ?",
+        [path.to_str().ok_or("Invalid path")?],
+    )?;
+    conn.execute_batch(
+        "COPY (SELECT * FROM (VALUES
+          (1::UBIGINT, 1990, 'Austria', DATE '1990-05-01'),
+          (2::UBIGINT, 1999, 'Brazil', DATE '1999-05-01'),
+          (3::UBIGINT, 2010, 'Chile', DATE '2010-05-01'),
+          (4::UBIGINT, 2021, 'Brazil', DATE '2021-05-01'),
+          (5::UBIGINT, NULL, NULL, NULL)
+        ) t(id, year, country, day)) TO (getvariable('output')) (FORMAT PARQUET)",
+    )?;
+    let backend = DuckDbBackend::default();
+    let source = backend.open(&path, Cancellation::default())?;
+    let year = |op, value| compare(1, op, FilterValue::Integer(value));
+    let country = |text: &str| compare(2, CompareOp::Contains, FilterValue::Text(text.into()));
+    let null = |column| FilterCondition::IsNull {
+        column,
+        negated: false,
+    };
+    let outside =
+        FilterGroup::from(year(CompareOp::LessThan, 1999)).or(year(CompareOp::GreaterThan, 2020));
+    for (case, (search, filters, expected)) in [
+        ("", vec![outside.clone()], vec![1, 4]),
+        (
+            "",
+            vec![
+                year(CompareOp::GreaterThanOrEqual, 1999).into(),
+                year(CompareOp::LessThanOrEqual, 2020).into(),
+            ],
+            vec![2, 3],
+        ),
+        (
+            "",
+            vec![FilterGroup::from(country("aus")).or(country("chi"))],
+            vec![1, 3],
+        ),
+        (
+            "",
+            vec![FilterGroup::from(country("chile")).or(null(2))],
+            vec![3, 5],
+        ),
+        (
+            "",
+            vec![FilterGroup::from(country("chile")).or(year(CompareOp::GreaterThan, 2020))],
+            vec![3, 4],
+        ),
+        ("brazil", vec![outside.clone()], vec![4]),
+        (
+            "",
+            vec![
+                outside,
+                FilterGroup::from(country("bra")).or(country("chi")),
+            ],
+            vec![4],
+        ),
+        (
+            "",
+            vec![
+                FilterGroup::from(compare(
+                    3,
+                    CompareOp::Equals,
+                    FilterValue::Date("1999".into()),
+                ))
+                .or(compare(
+                    3,
+                    CompareOp::Equals,
+                    FilterValue::Date("2021-05".into()),
+                )),
+            ],
+            vec![2, 4],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for sort in [
+            None,
+            Some(rowglide_core::Sort {
+                column: 0,
+                descending: false,
+            }),
+        ] {
+            let query = BrowseQuery {
+                source: source.id,
+                search: search.into(),
+                filters: filters.clone(),
+                sort,
+                ..BrowseQuery::default()
+            };
+            assert_eq!(ids(&backend, query)?, expected, "case {case}");
+        }
+    }
+    Ok(())
+}
+
+/// A rejected condition is reported by its row number across groups.
+#[test]
+fn errors_number_conditions_across_groups() {
+    use arrow_schema::{DataType, Field, Schema};
+    let schema = Schema::new(vec![Field::new("flag", DataType::Boolean, true)]);
+    let valid = || compare(0, CompareOp::Equals, FilterValue::Boolean(true));
+    let groups = [
+        FilterGroup::from(valid()).or(valid()),
+        FilterGroup::from(valid()).or(compare(
+            0,
+            CompareOp::Contains,
+            FilterValue::Text("t".into()),
+        )),
+    ];
+    assert_eq!(
+        rowglide_core::validate_filters(&schema, &groups),
+        Err(FilterError::Condition {
+            index: 4,
+            source: Box::new(FilterError::Operator),
+        })
+    );
 }

@@ -66,11 +66,14 @@ fn browse_exports_the_whole_filtered_sorted_view() -> Result<(), Box<dyn Error>>
     let query = Query::Browse(BrowseQuery {
         source: source.id,
         schema_revision: source.schema_revision,
-        filters: vec![FilterCondition::Compare {
-            column: 0,
-            op: CompareOp::NotEquals,
-            value: FilterValue::Integer(2),
-        }],
+        filters: vec![
+            FilterCondition::Compare {
+                column: 0,
+                op: CompareOp::NotEquals,
+                value: FilterValue::Integer(2),
+            }
+            .into(),
+        ],
         sort: Some(Sort {
             column: 2,
             descending: false,
