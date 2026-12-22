@@ -71,7 +71,8 @@ def write_bundle(root: Path, binary: Path, contents: Path, version: str, target:
         document_types = plistlib.load(stream)
     with (contents / "Info.plist").open("wb") as stream:
         plistlib.dump(
-            document_types | {
+            document_types
+            | {
                 "CFBundleName": "RowGlide",
                 "CFBundleDisplayName": "RowGlide",
                 "CFBundleIdentifier": "dev.rowglide.app",
@@ -96,12 +97,18 @@ def create_dmg(source: Path, volume: str, image: Path) -> None:
     `CalledProcessError` once every attempt has failed.
     """
     command = [
-        "hdiutil", "create",
-        "-volname", volume,
-        "-srcfolder", str(source),
-        "-fs", "HFS+",
-        "-format", "UDZO",
-        "-ov", str(image),
+        "hdiutil",
+        "create",
+        "-volname",
+        volume,
+        "-srcfolder",
+        str(source),
+        "-fs",
+        "HFS+",
+        "-format",
+        "UDZO",
+        "-ov",
+        str(image),
     ]
     for attempt in range(1, DMG_ATTEMPTS + 1):
         try:
@@ -120,7 +127,7 @@ def package(root: Path, target: str) -> Path:
     for the target. macOS ships a disk image holding the ad-hoc signed, unnotarized
     `RowGlide.app`, an Applications link for drag installation and the license.
     Linux ships a tar archive, which preserves executable permissions, with the
-    license, the English and Chinese READMEs and build information. Temporary staging is removed even after
+    license, the English and Chinese READMEs and user guides, and build information. Temporary staging is removed even after
     failures. Returns the path of the written file.
     """
     windows = target.endswith("windows-msvc")
@@ -154,8 +161,8 @@ def package(root: Path, target: str) -> Path:
         destination = staging / executable
         shutil.copy2(binary, destination)
         destination.chmod(0o755)
-        for readme in ("README.md", "README-zh.md"):
-            shutil.copy2(root / readme, staging / readme)
+        for document in ("README.md", "README-zh.md", "guide.md", "guide-zh.md"):
+            shutil.copy2(root / document, staging / document)
         (staging / "build-info.json").write_text(build_info(version, target), encoding="utf-8")
         artifact = output / f"{name}.tar.gz"
         with tarfile.open(artifact, "w:gz") as stream:
