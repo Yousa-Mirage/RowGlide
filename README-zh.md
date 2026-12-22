@@ -27,6 +27,12 @@
 | Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` |
 | Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` |
 
+macOS 也可以用 Homebrew 安装：
+
+```sh
+brew install --cask yousa-mirage/tap/rowglide
+```
+
 然后把文件拖进窗口即可；也可以选择**文件 → 设为 Parquet、CSV、JSON Lines 的默认打开方式**，以后双击就能打开数据文件。
 
 命令行、快捷键、格式细节、内存上限等内容，见[使用指南](guide-zh.md)。

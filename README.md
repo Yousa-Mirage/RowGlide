@@ -28,6 +28,12 @@ Download the file for your platform from
 | Windows x64 | `rowglide-x86_64-pc-windows-msvc.exe` |
 | Linux x64 | `rowglide-x86_64-unknown-linux-gnu.tar.gz` |
 
+On macOS you can also install with Homebrew:
+
+```sh
+brew install --cask yousa-mirage/tap/rowglide
+```
+
 Then drop a file onto the window, or choose **File → Make Default App for Parquet, CSV
 and JSON Lines** to open data files with a double-click.
 
